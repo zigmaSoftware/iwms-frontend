@@ -76,6 +76,11 @@ const {
   encScheduleSetup,
   encScheduleOperations,
   encFuel,
+  encSpareCategory,
+  encSpareItem,
+  encSpareStock,
+  encSpareIssues,
+  encVehicleService,
   encVehicleCreation,
   encVehicleHistory,
   encVehicleTrack,
@@ -123,6 +128,7 @@ const {
   encVehicleBreakdown,
   encTripRetripRequest,
   encTripDelayReport,
+  encTripFirstCollectionDelay,
 } = getEncryptedRoute();
 
 export type NavMatchable = {
@@ -593,6 +599,31 @@ export const transportMastersItems: NavItem[] = [
         path: `/${encTransportMaster}/${encFuel}`,
         ...permissionFor("transport-masters", "fuels"),
       },
+      {
+        nameKey: "admin.nav.spare_category",
+        path: `/${encTransportMaster}/${encSpareCategory}`,
+        ...permissionFor("transport-masters", "spare-categories"),
+      },
+      {
+        nameKey: "admin.nav.spare_item",
+        path: `/${encTransportMaster}/${encSpareItem}`,
+        ...permissionFor("transport-masters", "spare-items"),
+      },
+      {
+        nameKey: "admin.nav.spare_stock",
+        path: `/${encTransportMaster}/${encSpareStock}`,
+        ...permissionFor("transport-masters", "spare-stocks"),
+      },
+      {
+        nameKey: "admin.nav.spare_issues",
+        path: `/${encTransportMaster}/${encSpareIssues}`,
+        ...permissionFor("transport-masters", "spare-issues"),
+      },
+      {
+        nameKey: "admin.nav.tyre_battery",
+        path: `/${encTransportMaster}/${encVehicleService}`,
+        ...permissionFor("transport-masters", "vehicle-services"),
+      },
     ],
   },
 ];
@@ -676,6 +707,11 @@ export const scheduleOperationsItems: NavItem[] = [
         nameKey: "Trip Delays",
         path: `/${encScheduleOperations}/${encTripDelayReport}`,
         ...permissionFor("schedule-operations", "trip-delay-reports"),
+      },
+      {
+        nameKey: "First Collection Delay",
+        path: `/${encReport}/${encTripFirstCollectionDelay}`,
+        ...permissionFor("reports", "trip-first-collection-delay"),
       },
     ],
   },

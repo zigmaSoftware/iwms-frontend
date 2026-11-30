@@ -41,6 +41,7 @@ import {
   type ExcelTemplateColumn,
 } from "@/utils/exportExcel";
 import BulkUploadResultDialog from "@/components/common/BulkUploadResultDialog";
+import VehicleMaintenanceHistoryDialog from "./VehicleMaintenanceHistoryDialog";
 import BulkRejectedPanel from "@/components/common/BulkRejectedPanel";
 import {
   clearBulkResult,
@@ -268,6 +269,7 @@ export default function VehicleCreationListPage() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [modalImage, setModalImage] = useState<string | null>(null);
   const [historyVehicle, setHistoryVehicle] = useState<VehicleCreationRecord | null>(null);
+  const [maintenanceVehicle, setMaintenanceVehicle] = useState<VehicleCreationRecord | null>(null);
   const [historyRows, setHistoryRows] = useState<VehicleDocumentHistoryRecord[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyError, setHistoryError] = useState<string | null>(null);
@@ -622,6 +624,12 @@ export default function VehicleCreationListPage() {
             icon: <span className="pi pi-history text-sm" aria-hidden="true" />,
             onClick: () => void openDocumentHistory(row),
           },
+          {
+            key: "maintenance-history",
+            label: "Spare & Service History",
+            icon: <span className="pi pi-wrench text-sm" aria-hidden="true" />,
+            onClick: () => setMaintenanceVehicle(row),
+          },
         ]}
       />
     </div>
@@ -874,6 +882,10 @@ export default function VehicleCreationListPage() {
             <img src={modalImage} className="w-[400px] h-[400px] rounded" />
           </div>
         </div>
+      )}
+
+      {maintenanceVehicle && (
+        <VehicleMaintenanceHistoryDialog vehicle={maintenanceVehicle} onClose={() => setMaintenanceVehicle(null)} />
       )}
 
       {historyVehicle && (

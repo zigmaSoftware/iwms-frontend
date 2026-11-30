@@ -166,6 +166,14 @@ export const adminEndpoints = {
   vehicleTypes: "transport-masters/vehicle-type",
   vehicleCreations: "transport-masters/vehicle-creation",
   fuels: "transport-masters/fuels",
+  spareCategories: "transport-masters/spare-categories",
+  spareItems: "transport-masters/spare-items",
+  spareStocks: "transport-masters/spare-stocks",
+  spareIssues: "transport-masters/spare-issues",
+  transactionTypes: "transport-masters/transaction-types",
+  spareIssueReturns: "transport-masters/spare-issue-returns",
+  vehicleRepairs: "transport-masters/vehicle-repairs",
+  vehicleServices: "transport-masters/vehicle-services",
 
   /* =========================
      DASHBOARD

@@ -39,7 +39,18 @@ export type EncryptedRoutes = {
   encCustomerMaster: string;
   encDistricts: string;
   encFeedback: string;
-  encFuel: string;
+encFuel: string;
+  encSpareCategory: string;
+  encSpareItem: string;
+  encSpareStock: string;
+  encSpareIssue: string;
+  encSpareIssues: string;
+  encSpareIssueReturn: string;
+  encVehicleRepair: string;
+  encVehicleRepairHistory: string;
+  encVehicleService: string;
+  encSpareReports: string;
+  encSpareStocks: string;
   encMainComplaintCategory: string;
   encMasters: string;
   encStaffMasters: string;
@@ -77,6 +88,7 @@ export type EncryptedRoutes = {
   encWasteCollectedSummary: string;
   encMonthlyWasteComparison: string;
   encComplaintsReport: string;
+  encTripFirstCollectionDelay: string;
   encWasteManagementMaster: string;
   encWards: string;
   encCollectionPoints: string;
@@ -181,7 +193,18 @@ const plainRoutes: EncryptedRoutes = {
   encProjectCreation: "project-creation",
   encDistricts: "districts",
   encFeedback: "feedback",
-  encFuel: "fuel",
+encFuel: "fuel",
+  encSpareCategory: "spare-category",
+  encSpareItem: "spare-item",
+  encSpareStock: "spare-stocks",
+  encSpareIssue: "spare-issue",
+  encSpareIssues: "spare-issues",
+  encSpareIssueReturn: "spare-issue-return",
+  encVehicleRepair: "vehicle-repair",
+  encVehicleRepairHistory: "vehicle-repair-history",
+  encVehicleService: "vehicle-services",
+  encSpareReports: "spare-reports",
+  encSpareStocks: "spare-stocks",
   encMainComplaintCategory: "main-complaint-category",
   encMasters: "masters",
   encStaffMasters: "staff-masters",
@@ -212,6 +235,7 @@ const plainRoutes: EncryptedRoutes = {
   encWasteCollectedSummary: "waste-collected-summary",
   encMonthlyWasteComparison: "monthly-waste-comparison",
   encComplaintsReport: "complaints-report",
+  encTripFirstCollectionDelay: "trip-first-collection-delay",
   encWasteManagementMaster: "waste-management",
   encWards: "wards",
   encCollectionPoints: "collection-points",

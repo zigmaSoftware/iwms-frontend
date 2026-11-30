@@ -2478,7 +2478,6 @@ const taResource = {
         "search_placeholder": "மாற்று டெம்ப்ளேட்டுகளை தேடவும்",
         "empty_message": "மாற்று பணியாளர் டெம்ப்ளேட்டுகள் இல்லை",
         "error_same_driver_operator": "டிரைவர் மற்றும் ஆபரேட்டர் ஒரே நபராக இருக்க முடியாது.",
-        "approved_locked": "Approved records cannot be modified.",
         "staff_template": "பணியாளர் டெம்ப்ளேட்",
         "effective_date": "செயல்படும் தேதி",
         "driver": "டிரைவர்",

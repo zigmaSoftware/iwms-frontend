@@ -26,6 +26,7 @@ const GLOBAL_FIELDS = [
   "employee_name",
   "recognition_date",
   "recognition_time",
+  "records",
   "punch_type",
 ];
 
@@ -58,6 +59,35 @@ const text = (row: AttendanceRecord, ...keys: string[]) => {
       return String(value);
   }
   return "-";
+};
+
+/** "2026-11-30 00:00:00" / "2026-11-30T05:45:20" → "2026-11-30". */
+const recognitionDate = (row: AttendanceRecord) => {
+  const value = text(row, "recognition_date", "date", "records");
+  return value === "-" ? value : value.split(/[ T]/)[0];
+};
+
+/** Seconds since midnight (the provider's `recognition_time`, e.g. 20720)
+ *  → "05:45:20". */
+const secondsToClock = (seconds: number) =>
+  [Math.floor(seconds / 3600), Math.floor((seconds % 3600) / 60), Math.floor(seconds % 60)]
+    .map((n) => String(n).padStart(2, "0"))
+    .join(":");
+
+/** The actual punch time. The provider sends it in `records`
+ *  ("2026-11-30 05:45:20"); `recognition_time` is the same instant as
+ *  seconds since midnight and is only the fallback. */
+const punchTime = (row: AttendanceRecord) => {
+  const records = text(row, "records");
+  if (records !== "-") {
+    const time = records.split(/[ T]/)[1];
+    if (time) return time.slice(0, 8);
+  }
+  const raw = row.recognition_time ?? row.time;
+  if (typeof raw === "number" || (typeof raw === "string" && /^\d+$/.test(raw))) {
+    return secondsToClock(Number(raw));
+  }
+  return text(row, "recognition_time", "time");
 };
 
 export default function ExternalAttendanceList() {
@@ -228,6 +258,7 @@ export default function ExternalAttendanceList() {
           "name",
           "recognition_date",
           "recognition_time",
+          "records",
           "punch_type",
         ]}
         renderHeaderWithActions={renderHeader}
@@ -268,26 +299,29 @@ export default function ExternalAttendanceList() {
         />
         <Column
           field="recognition_date"
-          header="Date & Time"
+          header="Date"
           sortable
-          style={{ width: "18%" }}
-          body={(row: AttendanceRecord) => (
-            <StackCell
-              primary={text(row, "recognition_date", "date")}
-              lines={[
-                {
-                  icon: "pi-clock",
-                  value: text(row, "recognition_time", "time"),
-                },
-              ]}
-            />
-          )}
+          style={{ width: "14%" }}
+          body={(row: AttendanceRecord) => recognitionDate(row)}
         />
         <Column
-          field="punch_type"
-          header="Punch"
-          body={(row: AttendanceRecord) => text(row, "punch_type", "type")}
-          style={{ width: "14%" }}
+          field="records"
+          header="Punch Time"
+          sortable
+          style={{ width: "18%" }}
+          body={(row: AttendanceRecord) => {
+            const punchType = text(row, "punch_type", "type");
+            return (
+              <StackCell
+                primary={punchTime(row)}
+                lines={
+                  punchType === "-"
+                    ? []
+                    : [{ icon: "pi-sign-in", value: punchType }]
+                }
+              />
+            );
+          }}
         />
         <Column
           field="similarity_score"

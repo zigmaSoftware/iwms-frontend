@@ -2478,7 +2478,6 @@ const hiResource = {
         "search_placeholder": "वैकल्पिक टेम्पलेट खोजें",
         "empty_message": "कोई वैकल्पिक स्टाफ टेम्पलेट नहीं मिला",
         "error_same_driver_operator": "ड्राइवर और ऑपरेटर समान नहीं हो सकते।",
-        "approved_locked": "Approved records cannot be modified.",
         "staff_template": "स्टाफ टेम्पलेट",
         "effective_date": "प्रभावी तिथि",
         "driver": "ड्राइवर",
