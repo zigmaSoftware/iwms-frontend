@@ -18,6 +18,7 @@ export type VehicleCreationRecord = {
   // Set by vehicle breakdowns; read-only here.
   operational_status?: "ACTIVE" | "BREAKDOWN" | null;
   fuel_tank_capacity?: string | null;
+  tare_weight_kg?: string | null;
   rc_expiry_date?: string | null;
   rc_upload?: string | null;
   vehicle_insurance_file?: string | null;

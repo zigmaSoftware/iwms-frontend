@@ -15,8 +15,8 @@ import { optionalString, requiredString } from "@/schemas/shared/fields";
  * component too, since neither is a plain per-field check.
  */
 
-const SQFT_MESSAGE = "Please enter a valid square feet value";
-const sqftField = z.coerce.number({ error: SQFT_MESSAGE }).positive(SQFT_MESSAGE);
+const SQM_MESSAGE = "Please enter a valid square metre value";
+const sqmField = z.coerce.number({ error: SQM_MESSAGE }).positive(SQM_MESSAGE);
 
 const nonNegativeIfPresent = (label: string) =>
   optionalString.refine(
@@ -41,7 +41,7 @@ export const customerCreationSchema = z.object({
   pincode: optionalString,
   latitude: optionalString,
   longitude: optionalString,
-  sqft: sqftField,
+  sqm: sqmField,
   water_consumption_lpd: nonNegativeIfPresent("Water Consumption"),
   waste_collection_kg_per_day: nonNegativeIfPresent("Waste Collection"),
   property_id: optionalString,

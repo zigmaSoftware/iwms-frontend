@@ -11,8 +11,8 @@ export type FormState = {
   bin_id: string;
   collection_date: string;
   collected_weight_kg: string;
-  // A5: status/status_reason — collected_weight_kg is now required only when
-  // status === "Collected" (nullable on the backend for Not Collected / Collect Later).
+  // collected_weight_kg is optional — blank until a weighbridge weighment
+  // fills it in; cleared for Not Collected / Collect Later.
   status: BinCollectionEventStatus;
   status_reason: string;
   driver_latitude: string;

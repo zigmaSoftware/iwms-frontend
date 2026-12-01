@@ -118,6 +118,7 @@ encFuel: string;
   encVehicleBreakdown: string;
   encTripRetripRequest: string;
   encTripDelayReport: string;
+  encTripWeighment: string;
 
   // dashboard
   encDashboardOverall: string;
@@ -269,6 +270,7 @@ encFuel: "fuel",
   encVehicleBreakdown: "vehicle-breakdowns",
   encTripRetripRequest: "retrip-requests",
   encTripDelayReport: "trip-delay-reports",
+  encTripWeighment: "trip-weighments",
 
   // palakkad
 

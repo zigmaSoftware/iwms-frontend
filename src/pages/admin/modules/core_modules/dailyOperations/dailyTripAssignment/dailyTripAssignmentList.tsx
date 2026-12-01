@@ -1608,7 +1608,7 @@ export default function DailyTripAssignmentList() {
               ],
               ["ID Proof Type", customer.id_proof_type],
               ["ID Number", customer.id_no],
-              ["Property Area (sq. ft.)", customer.sqft],
+              ["Property Area (sq.m)", customer.sqm],
               ["Water Consumption (LPD)", customer.water_consumption_lpd],
               ["Expected Waste (kg/day)", customer.waste_collection_kg_per_day],
               ["Waste Types", customerWasteTypes],

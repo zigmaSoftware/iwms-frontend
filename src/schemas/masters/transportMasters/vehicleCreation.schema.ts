@@ -22,6 +22,7 @@ export const vehicleCreationSchema = z.object({
   insurance_expiry_date: optionalString,
   vehicle_condition: optionalString,
   fuel_tank_capacity: optionalString,
+  tare_weight_kg: optionalString,
   is_active: optionalString,
 });
 

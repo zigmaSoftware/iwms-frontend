@@ -125,6 +125,7 @@ export function buildNavRouteMap(): RouteEntry[] {
     encVehicleBreakdown,
     encTripRetripRequest,
     encTripDelayReport,
+    encTripWeighment,
     encTripFirstCollectionDelay,
   } = getEncryptedRoute();
 
@@ -525,6 +526,11 @@ export function buildNavRouteMap(): RouteEntry[] {
     {
       path: `/${encScheduleOperations}/${encTripDelayReport}`,
       nameKey: "Trip Delays",
+      parentNameKey: "admin.nav.schedule_operations",
+    },
+    {
+      path: `/${encScheduleOperations}/${encTripWeighment}`,
+      nameKey: "Weighbridge Weighment",
       parentNameKey: "admin.nav.schedule_operations",
     },
     {

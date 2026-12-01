@@ -128,6 +128,7 @@ const {
   encVehicleBreakdown,
   encTripRetripRequest,
   encTripDelayReport,
+  encTripWeighment,
   encTripFirstCollectionDelay,
 } = getEncryptedRoute();
 
@@ -692,6 +693,11 @@ export const scheduleOperationsItems: NavItem[] = [
         nameKey: "admin.nav.daily_trip_log",
         path: `/${encScheduleOperations}/${encDailyTripLog}`,
         ...permissionFor("schedule-operations", "daily-trip-logs"),
+      },
+      {
+        nameKey: "Weighbridge Weighment",
+        path: `/${encScheduleOperations}/${encTripWeighment}`,
+        ...permissionFor("schedule-operations", "trip-weighments"),
       },
       {
         nameKey: "Vehicle Breakdown",
