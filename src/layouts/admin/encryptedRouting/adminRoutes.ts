@@ -54,12 +54,23 @@ const MonthlyDistance = lazy(() => import("@/pages/admin/modules/reports/monthly
 const WasteSummary = lazy(() => import("@/pages/admin/modules/reports/wasteCollectedSummary/wastesummary"));
 const MonthlyWasteComparisonListPage = lazy(() => import("@/pages/admin/modules/reports/wasteReports/monthlyWasteComparison/MonthlyWasteComparisonListPage"));
 const ComplaintsReportPage = lazy(() => import("@/pages/admin/modules/reports/complaintReports/ComplaintsReportPage"));
+const TripFirstCollectionDelayPage = lazy(() => import("@/pages/admin/modules/reports/tripFirstCollectionDelay/TripFirstCollectionDelayPage"));
 const TicketList = lazy(() => import("@/pages/admin/modules/core_modules/complaintManagement/tickets/TicketList"));
 const TicketForm = lazy(() => import("@/pages/admin/modules/core_modules/complaintManagement/tickets/TicketForm"));
 const TicketDetail = lazy(() => import("@/pages/admin/modules/core_modules/complaintManagement/tickets/TicketDetail"));
 const FeedbackList = lazy(() => import("@/pages/admin/modules/core_modules/complaintManagement/feedback/FeedbackList"));
 const FuelList = lazy(() => import("@/pages/admin/modules/masters/transportMasters/fuel/fuelListPage"));
 const FuelForm = lazy(() => import("@/pages/admin/modules/masters/transportMasters/fuel/fuelForm"));
+const SpareCategoryList = lazy(() => import("@/pages/admin/modules/masters/transportMasters/spareCategory/SpareCategoryList"));
+const SpareCategoryForm = lazy(() => import("@/pages/admin/modules/masters/transportMasters/spareCategory/SpareCategoryForm"));
+const SpareItemCreationListPage = lazy(() => import("@/pages/admin/modules/masters/transportMasters/spareItem/SpareItemCreationListPage"));
+const SpareItemCreationForm = lazy(() => import("@/pages/admin/modules/masters/transportMasters/spareItem/SpareItemCreationForm"));
+const SpareStockListPage = lazy(() => import("@/pages/admin/modules/masters/transportMasters/spareStock/SpareStockListPage"));
+const SpareStockForm = lazy(() => import("@/pages/admin/modules/masters/transportMasters/spareStock/SpareStockForm"));
+const SpareIssueCreationListPage = lazy(() => import("@/pages/admin/modules/masters/transportMasters/spareIssue/SpareIssueCreationListPage"));
+const SpareIssueCreationForm = lazy(() => import("@/pages/admin/modules/masters/transportMasters/spareIssue/SpareIssueCreationForm"));
+const VehicleServiceListPage = lazy(() => import("@/pages/admin/modules/masters/transportMasters/vehicleService/VehicleServiceListPage"));
+const VehicleServiceForm = lazy(() => import("@/pages/admin/modules/masters/transportMasters/vehicleService/VehicleServiceForm"));
 const VehicleTypeCreation = lazy(() => import("@/pages/admin/modules/masters/transportMasters/vehicleTypecreation/vehicle-typeCreationList"));
 const VehicleTypeCreationForm = lazy(() => import("@/pages/admin/modules/masters/transportMasters/vehicleTypecreation/vechicle-typeCreationForm"));
 const VehicleCreationListPage = lazy(() => import("@/pages/admin/modules/masters/transportMasters/vehicleCreation/vehicleCreationListPage"));
@@ -251,6 +262,11 @@ export const ROUTES: RouteMap = {
   },
   "transport-master": {
     fuel: { list: FuelList, form: FuelForm },
+    "spare-category": { list: SpareCategoryList, form: SpareCategoryForm },
+    "spare-item": { list: SpareItemCreationListPage, form: SpareItemCreationForm },
+    "spare-stocks": { list: SpareStockListPage, form: SpareStockForm },
+    "spare-issues": { list: SpareIssueCreationListPage, form: SpareIssueCreationForm },
+    "vehicle-services": { list: VehicleServiceListPage, form: VehicleServiceForm },
     "vehicle-type": {
       list: VehicleTypeCreation,
       form: VehicleTypeCreationForm,
@@ -380,6 +396,7 @@ export const ROUTES: RouteMap = {
     "monthly-waste-comparison": { list: MonthlyWasteComparisonListPage },
     "daily-waste-comparisons": { list: DailyWasteComparisonList },
     "complaints-report": { list: ComplaintsReportPage },
+    "trip-first-collection-delay": { list: TripFirstCollectionDelayPage },
   },
 };
 

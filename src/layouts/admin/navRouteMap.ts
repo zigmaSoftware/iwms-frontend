@@ -66,6 +66,11 @@ export function buildNavRouteMap(): RouteEntry[] {
     encFeedback,
     encTransportMaster,
     encFuel,
+    encSpareCategory,
+    encSpareItem,
+    encSpareStock,
+    encSpareIssues,
+    encVehicleService,
     encVehicleCreation,
     encVehicleHistory,
     encVehicleTrack,
@@ -120,6 +125,7 @@ export function buildNavRouteMap(): RouteEntry[] {
     encVehicleBreakdown,
     encTripRetripRequest,
     encTripDelayReport,
+    encTripFirstCollectionDelay,
   } = getEncryptedRoute();
 
   _cache = [
@@ -424,6 +430,31 @@ export function buildNavRouteMap(): RouteEntry[] {
       nameKey: "admin.nav.fuel",
       parentNameKey: "admin.nav.transport_masters",
     },
+    {
+      path: `/${encTransportMaster}/${encSpareCategory}`,
+      nameKey: "admin.nav.spare_category",
+      parentNameKey: "admin.nav.transport_masters",
+    },
+    {
+      path: `/${encTransportMaster}/${encSpareItem}`,
+      nameKey: "admin.nav.spare_item",
+      parentNameKey: "admin.nav.transport_masters",
+    },
+    {
+      path: `/${encTransportMaster}/${encSpareStock}`,
+      nameKey: "admin.nav.spare_stock",
+      parentNameKey: "admin.nav.transport_masters",
+    },
+    {
+      path: `/${encTransportMaster}/${encSpareIssues}`,
+      nameKey: "admin.nav.spare_issues",
+      parentNameKey: "admin.nav.transport_masters",
+    },
+    {
+      path: `/${encTransportMaster}/${encVehicleService}`,
+      nameKey: "admin.nav.tyre_battery",
+      parentNameKey: "admin.nav.transport_masters",
+    },
     // Schedule Setup (split from the legacy "schedule-masters" group)
     {
       path: `/${encScheduleSetup}/${encStaffTemplate}`,
@@ -494,6 +525,11 @@ export function buildNavRouteMap(): RouteEntry[] {
     {
       path: `/${encScheduleOperations}/${encTripDelayReport}`,
       nameKey: "Trip Delays",
+      parentNameKey: "admin.nav.schedule_operations",
+    },
+    {
+      path: `/${encReport}/${encTripFirstCollectionDelay}`,
+      nameKey: "First Collection Delay",
       parentNameKey: "admin.nav.schedule_operations",
     },
     {

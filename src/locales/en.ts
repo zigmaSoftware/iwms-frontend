@@ -1887,6 +1887,15 @@ const enResource = {
         "trip_instance": "Trip Instance",
         "trip_attendance": "Trip Attendance",
         "fuel": "Fuel",
+        "spare_category": "Spare Category Master",
+        "spare_item": "Spare Item Creation",
+        "spare_stock": "Spare Parts Inventory",
+        "spare_issues": "Spare Issue / Return",
+        "spare_issue_return": "Spare Issue / Return",
+        "vehicle_repair": "Vehicle Repair",
+        "vehicle_repair_history": "Vehicle Repair History",
+        "tyre_battery": "Vehicle Service",
+        "spare_reports": "Spare Reports",
         "daily_trip_plan": "Daily Trip Plan",
         "daily_trip_assignment": "Daily Trip Assignment",
         "daily_trip_collection_point": "Daily Trip Collection Point",
@@ -2171,6 +2180,21 @@ const enResource = {
         "title_add": "Add Fuel",
         "title_edit": "Edit Fuel",
         "load_failed_title": "Failed to load fuel type"
+      },
+      "spare_category": {
+        "add": "Add Spare Category"
+      },
+      "spare_item": {
+        "add": "Add Spare Item"
+      },
+      "spare_stock": {
+        "add": "Add Stock Receipt"
+      },
+      "spare_issue": {
+        "add": "Add Spare Issue / Return"
+      },
+      "tyre_battery": {
+        "add": "Add Vehicle Service"
       },
       "vehicle_type": {
         "title": "Vehicle Types",

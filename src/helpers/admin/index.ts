@@ -127,6 +127,7 @@ export const vehicleTypeApi = adminApi.vehicleTypes;
 export const vehicleCreationApi = adminApi.vehicleCreations;
 export const tripPlanApi = adminApi.tripPlans;
 export const fuelApi = adminApi.fuels;
+export const spareCategoryApi = adminApi.spareCategories;
 export const dailyTripAssignmentApi = adminApi.dailyTripAssignment;
 export const dailyTripLogApi = adminApi.dailyTripLog;
 export const dailyTripCollectionPointApi = adminApi.dailyTripCollectionPoint;
