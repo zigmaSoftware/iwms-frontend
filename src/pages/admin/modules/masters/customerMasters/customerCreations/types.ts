@@ -26,7 +26,7 @@ export interface FormDataType {
   pincode: string;
   latitude: string;
   longitude: string;
-  sqft: string;
+  sqm: string;
   water_consumption_lpd: string;
   waste_collection_kg_per_day: string;
   property_id: string;
@@ -76,7 +76,7 @@ export type Customer = {
   sub_property_name: string;
   id_proof_type: string;
   id_no: string;
-  sqft?: string | number | null;
+  sqm?: string | number | null;
   water_consumption_lpd?: string | number | null;
   waste_collection_kg_per_day?: string | number | null;
   waste_types?: Array<{ unique_id: string; waste_type_name: string }>;

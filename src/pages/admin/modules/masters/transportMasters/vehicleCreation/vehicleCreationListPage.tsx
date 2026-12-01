@@ -64,6 +64,7 @@ const VEHICLE_CREATION_COLUMN_FIELDS: Record<string, string[]> = {
   capacity: ["capacity"],
   mileage_per_liter: ["mileage_per_liter", "mileage"],
   fuel_tank_capacity: ["fuel_tank_capacity"],
+  tare_weight_kg: ["tare_weight_kg"],
   vehicle_condition: ["vehicle_condition"],
   insurance_expiry_date: ["insurance_expiry_date"],
   rc_upload: ["rc_upload"],
@@ -94,6 +95,7 @@ const VEHICLE_BULK_TEMPLATE_COLUMNS: ExcelTemplateColumn[] = [
   { field: "insurance_expiry_date", header: "insurance_expiry_date", sample: "2026-05-31" },
   { field: "vehicle_condition", header: "vehicle_condition", sample: "NEW" },
   { field: "fuel_tank_capacity", header: "fuel_tank_capacity", sample: "400" },
+  { field: "tare_weight_kg", header: "tare_weight_kg", sample: "8000", notes: "Empty vehicle weight in kg (weighbridge tare)." },
   { field: "is_active", header: "is_active", sample: "true" },
 ];
 
@@ -579,6 +581,7 @@ export default function VehicleCreationListPage() {
             insurance_expiry_date: row.insurance_expiry_date ?? null,
             vehicle_condition: row.vehicle_condition ?? "NEW",
             fuel_tank_capacity: row.fuel_tank_capacity ?? null,
+            tare_weight_kg: row.tare_weight_kg ?? null,
             is_active: value,
           }) as Record<string, unknown>,
         );
@@ -784,6 +787,10 @@ export default function VehicleCreationListPage() {
                 showCol("fuel_tank_capacity") && {
                   label: t("admin.vehicle_creation.fuel_tank_capacity"),
                   value: row.fuel_tank_capacity,
+                },
+                showCol("tare_weight_kg") && {
+                  label: t("admin.vehicle_creation.tare_weight_kg"),
+                  value: row.tare_weight_kg,
                 },
               ]}
             />

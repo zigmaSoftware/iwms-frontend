@@ -137,6 +137,8 @@ const BinCollectionEventForm = lazy(() => import("@/pages/admin/modules/core_mod
 const VehicleBreakdownList = lazy(() => import("@/pages/admin/modules/core_modules/dailyOperations/vehicleBreakdown/vehicleBreakdownList"));
 const TripDelayReportList = lazy(() => import("@/pages/admin/modules/core_modules/dailyOperations/tripDelayReport/tripDelayReportList"));
 const TripDelayReportForm = lazy(() => import("@/pages/admin/modules/core_modules/dailyOperations/tripDelayReport/tripDelayReportForm"));
+const TripWeighmentList = lazy(() => import("@/pages/admin/modules/core_modules/dailyOperations/tripWeighment/tripWeighmentList"));
+const TripWeighmentForm = lazy(() => import("@/pages/admin/modules/core_modules/dailyOperations/tripWeighment/tripWeighmentForm"));
 const TripRetripRequestList = lazy(() => import("@/pages/admin/modules/core_modules/dailyOperations/tripRetripRequest/tripRetripRequestList"));
 const TripRetripRequestForm = lazy(() => import("@/pages/admin/modules/core_modules/dailyOperations/tripRetripRequest/tripRetripRequestForm"));
 const VehicleBreakdownForm = lazy(() => import("@/pages/admin/modules/core_modules/dailyOperations/vehicleBreakdown/vehicleBreakdownForm"));
@@ -321,6 +323,8 @@ export const ROUTES: RouteMap = {
     "retrip-requests": { list: TripRetripRequestList, form: TripRetripRequestForm },
     // Filed from the driver app or, by an admin/supervisor, from the web form.
     "trip-delay-reports": { list: TripDelayReportList, form: TripDelayReportForm },
+    // Weighbridge reading split equally over a trip's collected secondary bins.
+    "trip-weighments": { list: TripWeighmentList, form: TripWeighmentForm },
     "scheduler-config": { component: SchedulerConfigPage },
   },
   // Legacy name — kept alive only for the reporting sub-resources, matching

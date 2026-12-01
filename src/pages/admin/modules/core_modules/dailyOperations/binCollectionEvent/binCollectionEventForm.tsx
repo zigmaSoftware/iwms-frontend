@@ -570,8 +570,11 @@ export default function BinCollectionEventForm() {
       };
       if (form.trip_collection_point_id) payload.trip_collection_point_id = form.trip_collection_point_id;
       if (form.collection_date) payload.collection_date = form.collection_date;
+      // Optional: blank means "weigh later at the weighbridge".
       payload.collected_weight_kg =
-        form.status === "Collected" ? Number(form.collected_weight_kg) : null;
+        form.status === "Collected" && form.collected_weight_kg.trim() !== ""
+          ? Number(form.collected_weight_kg)
+          : null;
       if (form.status_reason) payload.status_reason = form.status_reason;
       if (form.driver_latitude) payload.driver_latitude = form.driver_latitude;
       if (form.driver_longitude) payload.driver_longitude = form.driver_longitude;
@@ -763,7 +766,6 @@ export default function BinCollectionEventForm() {
             <div>
               <Label>
                 {t("admin.bin_collection_event.weight_kg")}
-                {form.status === "Collected" && <span className="text-red-500"> *</span>}
               </Label>
               <Input
                 type="number"
@@ -776,8 +778,12 @@ export default function BinCollectionEventForm() {
                 }}
                 placeholder={t("admin.bin_collection_event.weight_example")}
                 disabled={form.status !== "Collected"}
-                required={form.status === "Collected"}
               />
+              {form.status === "Collected" && (
+                <p className="text-xs text-gray-400 mt-1">
+                  Optional. Leave blank if the bin will be weighed at a weighbridge — the Weighbridge Weighment entry fills it in.
+                </p>
+              )}
               <FieldError message={fieldErrors.collected_weight_kg} />
             </div>
           </div>

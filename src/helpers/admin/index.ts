@@ -140,6 +140,7 @@ export const dailyWasteComparisonApi = adminApi.dailyWasteComparison;
 export const vehicleBreakdownApi = adminApi.vehicleBreakdown;
 export const retripRequestApi = adminApi.retripRequests;
 export const tripDelayReportApi = adminApi.tripDelayReports;
+export const tripWeighmentApi = adminApi.tripWeighments;
 
 /* =========================
    AUDITS

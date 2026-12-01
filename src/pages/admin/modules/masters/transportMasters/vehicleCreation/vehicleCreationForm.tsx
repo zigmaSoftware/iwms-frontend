@@ -38,6 +38,7 @@ const VEHICLE_CREATION_FIELDS: Record<string, string[]> = {
   insurance_expiry_date: ["insurance_expiry_date"],
   vehicle_condition: ["vehicle_condition"],
   fuel_tank_capacity: ["fuel_tank_capacity"],
+  tare_weight_kg: ["tare_weight_kg"],
   is_active: ["is_active", "status", "active_status"],
   company_id_input: ["company_id_input", "company_id", "company"],
   project_id_input: ["project_id_input", "project_id", "project"],
@@ -180,6 +181,7 @@ export default function VehicleCreationForm() {
     insuranceExpiryDate: "",
     vehicleCondition: "NEW",
     fuelTankCapacity: "",
+    tareWeightKg: "",
     isActive: "true",
   });
 
@@ -224,6 +226,7 @@ export default function VehicleCreationForm() {
       insuranceExpiryDate: toStr(res.insurance_expiry_date),
       vehicleCondition: toStr(res.vehicle_condition) || "NEW",
       fuelTankCapacity: toStr(res.fuel_tank_capacity),
+      tareWeightKg: toStr(res.tare_weight_kg),
       isActive: String(res.is_active ?? true),
     });
 
@@ -434,6 +437,7 @@ export default function VehicleCreationForm() {
       insurance_expiry_date: form.insuranceExpiryDate,
       vehicle_condition: form.vehicleCondition,
       fuel_tank_capacity: form.fuelTankCapacity,
+      tare_weight_kg: form.tareWeightKg,
       is_active: form.isActive,
     };
     const schema = requireWhenVisible(vehicleCreationSchema, showField);
@@ -474,6 +478,7 @@ export default function VehicleCreationForm() {
       insurance_expiry_date: form.insuranceExpiryDate || null,
       vehicle_condition: form.vehicleCondition,
       fuel_tank_capacity: form.fuelTankCapacity || null,
+      tare_weight_kg: form.tareWeightKg || null,
       is_active: form.isActive === "true",
       company_id_input: companyUniqueId,
       project_id_input: projectId || null,
@@ -726,6 +731,25 @@ export default function VehicleCreationForm() {
               value={form.fuelTankCapacity}
               onChange={(e) => update("fuelTankCapacity", e.target.value)}
               placeholder={t("admin.vehicle_creation.fuel_tank_capacity_placeholder")}
+              className="input-validate w-full"
+            />
+          </div>
+          )}
+
+          {/* Tare Weight — prefills the Weighbridge Weighment Entry form */}
+          {showField("tare_weight_kg") && (
+          <div>
+            <Label htmlFor="tareWeightKg">
+              {t("admin.vehicle_creation.tare_weight_kg")}
+            </Label>
+            <Input
+              id="tareWeightKg"
+              type="number"
+              min="0"
+              step="0.01"
+              value={form.tareWeightKg}
+              onChange={(e) => update("tareWeightKg", e.target.value)}
+              placeholder={t("admin.vehicle_creation.tare_weight_kg_placeholder")}
               className="input-validate w-full"
             />
           </div>

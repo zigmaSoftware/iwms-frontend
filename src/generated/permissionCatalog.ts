@@ -166,6 +166,7 @@ export const PERMISSION_CATALOG = {
       "static-route-map": { label: "Static Route Map", group: null },
       "bin-collection-events": { label: "Secondary Bin Collection Event", group: null },
       "daily-trip-logs": { label: "Daily Trip Logs", group: null },
+      "trip-weighments": { label: "Weighbridge Weighment Entry", group: null },
       "wastecollections": { label: "Household Collections", group: null },
       "vehicle-breakdowns": { label: "Vehicle Breakdown", group: null },
       "trip-delay-reports": { label: "Trip Delays", group: null },

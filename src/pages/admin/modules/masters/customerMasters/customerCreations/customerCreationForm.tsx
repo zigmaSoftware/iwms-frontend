@@ -60,7 +60,7 @@ const normalizeEntityId = (value: unknown): string => {
   return String(value).trim();
 };
 
-const BULK_WASTE_SQFT_THRESHOLD = 20000;
+const BULK_WASTE_SQM_THRESHOLD = 20000;
 const BULK_WASTE_WATER_LPD_THRESHOLD = 40000;
 const BULK_WASTE_COLLECTION_KG_THRESHOLD = 100;
 const RESIDENTIAL_WASTE_KEYWORDS = ["dry", "wet", "mixed", "sanitary"];
@@ -97,7 +97,7 @@ const WITHOUT_QR_HIDDEN_FIELDS = [
   "latitude",
   "longitude",
   // property info (extra fields)
-  "sqft",
+  "sqm",
   "water_consumption_lpd",
   "waste_collection_kg_per_day",
   "waste_type_ids",
@@ -122,7 +122,7 @@ const CUSTOMER_CREATION_FIELDS: Record<string, string[]> = {
   pincode: ["pincode"],
   latitude: ["latitude"],
   longitude: ["longitude"],
-  sqft: ["sqft"],
+  sqm: ["sqm"],
   water_consumption_lpd: ["water_consumption_lpd"],
   waste_collection_kg_per_day: ["waste_collection_kg_per_day"],
   property_id: ["property_id", "property"],
@@ -700,7 +700,7 @@ export default function CustomerCreationForm() {
     pincode: "",
     latitude: "",
     longitude: "",
-    sqft: "",
+    sqm: "",
     water_consumption_lpd: "",
     waste_collection_kg_per_day: "",
     property_id: "",
@@ -1164,7 +1164,7 @@ export default function CustomerCreationForm() {
       pincode: String(data.pincode ?? ""),
       latitude: String(data.latitude ?? ""),
       longitude: String(data.longitude ?? ""),
-      sqft: String(data.sqft ?? ""),
+      sqm: String(data.sqm ?? ""),
       is_without_qr: Boolean(data.is_without_qr),
       water_consumption_lpd: String(data.water_consumption_lpd ?? ""),
       waste_collection_kg_per_day: String(
@@ -1378,16 +1378,16 @@ export default function CustomerCreationForm() {
     [dropdowns.wasteTypes, isResidentialProperty],
   );
   const isBulkWasteThresholdMatched = useMemo(() => {
-    const sqft = Number(formData.sqft || 0);
+    const sqm = Number(formData.sqm || 0);
     const waterConsumption = Number(formData.water_consumption_lpd || 0);
     const wasteCollection = Number(formData.waste_collection_kg_per_day || 0);
     return (
-      sqft > BULK_WASTE_SQFT_THRESHOLD ||
+      sqm > BULK_WASTE_SQM_THRESHOLD ||
       waterConsumption > BULK_WASTE_WATER_LPD_THRESHOLD ||
       wasteCollection > BULK_WASTE_COLLECTION_KG_THRESHOLD
     );
   }, [
-    formData.sqft,
+    formData.sqm,
     formData.water_consumption_lpd,
     formData.waste_collection_kg_per_day,
   ]);
@@ -1425,7 +1425,7 @@ export default function CustomerCreationForm() {
   ================================ */
   const validateForm = (): boolean => {
     // Per-field required/format checks (customer_name, contact_no, email,
-    // username, pincode, latitude, longitude, sqft, id_proof_type, id_no,
+    // username, pincode, latitude, longitude, sqm, id_proof_type, id_no,
     // country/state/district/city, property/sub-property, and the
     // water/waste non-negative checks) now run through the shared Zod
     // schema, relaxed for fields hidden by column permissions or by the
@@ -1434,7 +1434,7 @@ export default function CustomerCreationForm() {
     const validation = parseWithSchema(schema, formData);
     if (!validation.success) {
       // Without QR hides these fields, so their errors must not block saving.
-      // With QR keeps every error (building_no and sqft stay required).
+      // With QR keeps every error (building_no and sqm stay required).
       const errors = Object.fromEntries(
         Object.entries(validation.errors).filter(
           ([key]) =>
@@ -1507,9 +1507,9 @@ export default function CustomerCreationForm() {
       longitude: showField("longitude")
         ? String(parseFloat(formData.longitude))
         : formData.longitude,
-      sqft: showField("sqft")
-        ? String(parseFloat(formData.sqft))
-        : formData.sqft,
+      sqm: showField("sqm")
+        ? String(parseFloat(formData.sqm))
+        : formData.sqm,
       water_consumption_lpd: formData.water_consumption_lpd
         ? String(parseFloat(formData.water_consumption_lpd))
         : null,
@@ -2259,17 +2259,17 @@ export default function CustomerCreationForm() {
               />
             )}
 
-            {showField("sqft") && (
+            {showField("sqm") && (
               <FormInput
                 label={
-                  t("admin.customer_creation.sqft") || "Square Feet (Sqft)"
+                  t("admin.customer_creation.sqm") || "Area (Sq.m)"
                 }
-                value={formData.sqft}
-                onChange={(e) => update("sqft", e.target.value)}
+                value={formData.sqm}
+                onChange={(e) => update("sqm", e.target.value)}
                 placeholder="e.g., 1200.50"
                 type="number"
                 step="0.01"
-                error={fieldErrors.sqft}
+                error={fieldErrors.sqm}
               />
             )}
             {showField("water_consumption_lpd") && (
@@ -2377,7 +2377,7 @@ export default function CustomerCreationForm() {
             )}
             {!formData.is_without_qr && (
               <div className="md:col-span-3 rounded-md border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
-                Bulk waste generator is auto-enabled when Sqft &gt; 20000, water
+                Bulk waste generator is auto-enabled when Area &gt; 20000 sq.m, water
                 consumption &gt; 40000 L/day, or waste collection &gt; 100
                 kg/day.
               </div>

@@ -73,6 +73,7 @@ export const adminEndpoints = {
   vehicleBreakdown: "schedule-operations/vehicle-breakdowns",
   retripRequests: "schedule-operations/retrip-requests",
   tripDelayReports: "schedule-operations/trip-delay-reports",
+  tripWeighments: "schedule-operations/trip-weighments",
   schedulerConfig:
     "schedule-operations/daily-trip-assignments/scheduler-config/",
   wasteCollections: "schedule-operations/wastecollections",

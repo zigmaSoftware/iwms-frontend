@@ -116,7 +116,7 @@ const CUSTOMER_BULK_TEMPLATE_COLUMNS: ExcelTemplateColumn[] = [
   { field: "pincode", header: "pincode", sample: "600040" },
   { field: "latitude", header: "latitude", sample: "13.0827" },
   { field: "longitude", header: "longitude", sample: "80.2707" },
-  { field: "sqft", header: "sqft", sample: "1200" },
+  { field: "sqm", header: "sqm", sample: "1200" },
   {
     field: "water_consumption_lpd",
     header: "water_consumption_lpd",

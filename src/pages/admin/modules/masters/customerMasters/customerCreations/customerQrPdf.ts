@@ -83,14 +83,14 @@ export const propertySpecificDetails = (customer: Customer): Array<[string, unkn
         ["Building No", customer.building_no],
         ["Street", customer.street],
         ["Area", customer.area],
-        ["House Sq. Ft.", customer.sqft],
+        ["House Sq.m", customer.sqm],
       ];
     default: {
       const availableAddressFields: Array<[string, unknown]> = [
         ["Building No", customer.building_no],
         ["Street", customer.street],
         ["Area", customer.area],
-        ["Property Sq. Ft.", customer.sqft],
+        ["Property Sq.m", customer.sqm],
       ];
       return availableAddressFields.filter(
         ([, value]) => value !== null && value !== undefined && String(value).trim(),

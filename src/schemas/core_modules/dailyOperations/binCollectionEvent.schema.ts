@@ -35,28 +35,18 @@ const requiredCoordinate = (
 /**
  * BinCollectionEventForm's submit handler guarded these fields before save:
  *  - trip_assignment_id / bin_id: always required (the top-level `if` check).
- *  - collected_weight_kg: required only when status is "Collected"
- *    (nullable on the backend for Not Collected / Collect Later).
+ *  - collected_weight_kg: optional — secondary bins are usually weighed
+ *    later at a weighbridge (Weighbridge Weighment Entry fills it in).
  * GPS coordinates are required for every manual secondary-bin event so the
  * collection record can be verified, regardless of its status.
  */
-export const binCollectionEventSchema = z
-  .object({
-    trip_assignment_id: requiredString("Trip Assignment"),
-    bin_id: requiredString("Bin"),
-    status: z.string(),
-    collected_weight_kg: z.string(),
-    driver_latitude: requiredCoordinate(latitudeField, "Latitude"),
-    driver_longitude: requiredCoordinate(longitudeField, "Longitude"),
-  })
-  .superRefine((data, ctx) => {
-    if (data.status === "Collected" && !data.collected_weight_kg.trim()) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["collected_weight_kg"],
-        message: "Collected weight is required when status is Collected.",
-      });
-    }
-  });
+export const binCollectionEventSchema = z.object({
+  trip_assignment_id: requiredString("Trip Assignment"),
+  bin_id: requiredString("Bin"),
+  status: z.string(),
+  collected_weight_kg: z.string(),
+  driver_latitude: requiredCoordinate(latitudeField, "Latitude"),
+  driver_longitude: requiredCoordinate(longitudeField, "Longitude"),
+});
 
 export type BinCollectionEventFormValues = z.infer<typeof binCollectionEventSchema>;
