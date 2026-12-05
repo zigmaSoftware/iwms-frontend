@@ -22,6 +22,7 @@ import { tripPlanSchema } from "@/schemas/core_modules/scheduleSetup/tripPlan.sc
 import { parseWithSchema, type FieldErrors } from "@/schemas/shared/parseFormErrors";
 import { FieldError } from "@/components/form/FieldError";
 import { FormSelect } from "@/components/common/FormSelect";
+import { FormDrawer, FormSection } from "@/components/common/kit";
 
 
 const statusOptions: SelectOption[] = [
@@ -188,13 +189,36 @@ const extractErrorMessage = (error: any): string | null => {
   return null;
 };
 
-export default function TripPlanForm() {
+export type TripPlanFormProps = {
+  variant?: "page" | "drawer";
+  open?: boolean;
+  recordId?: string | null;
+  initialCompanyId?: string | null;
+  initialProjectId?: string | null;
+  onCancel?: () => void;
+  onSaved?: () => void;
+};
+
+export default function TripPlanForm({
+  variant = "page",
+  open = true,
+  recordId: drawerRecordId,
+  initialCompanyId,
+  initialProjectId,
+  onCancel,
+  onSaved,
+}: TripPlanFormProps = {}) {
+  const isDrawer = variant === "drawer";
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const { id } = useParams<{ id?: string }>();
+  const params = useParams<{ id?: string }>();
+  const id = isDrawer ? (drawerRecordId ?? undefined) : params.id;
   const location = useLocation();
   const isEdit = Boolean(id);
-  const routeState = location.state as { companyUniqueId?: string; projectId?: string; record?: any } | null;
+  const pageRouteState = location.state as { companyUniqueId?: string; projectId?: string; record?: any } | null;
+  const routeState = isDrawer
+    ? { companyUniqueId: initialCompanyId ?? undefined, projectId: initialProjectId ?? undefined }
+    : pageRouteState;
 
   const {
     companyUniqueId,
@@ -981,7 +1005,8 @@ export default function TripPlanForm() {
       if (isEdit && id) await tripPlanApi.update(id, payload);
       else await tripPlanApi.create(payload);
       Swal.fire(t("common.success"), isEdit ? t("common.updated_success") : t("common.added_success"), "success");
-      navigate(listPath, { state: { companyUniqueId, projectId } });
+      if (onSaved) onSaved();
+      else navigate(listPath, { state: { companyUniqueId, projectId } });
     } catch (error: any) {
       Swal.fire(t("common.save_failed"), extractErrorMessage(error) ?? t("common.save_failed_desc"), "error");
     } finally {
@@ -989,9 +1014,12 @@ export default function TripPlanForm() {
     }
   };
 
-  return (
-    <div className="p-3">
-      <ComponentCard title={isEdit ? "Edit Trip Plan" : "New Trip Plan"} desc="Configure route geography, staff, vehicle, schedule, and stop list">
+  const closeForm = () => {
+    if (onCancel) onCancel();
+    else navigate(listPath, { state: { companyUniqueId, projectId } });
+  };
+
+  const formBody = (
         <form onSubmit={handleSubmit} className="space-y-6">
           {activeBreakdown && (
             <div className="flex flex-col gap-1 rounded-lg border border-orange-200 bg-orange-50 px-4 py-3">
@@ -1015,6 +1043,12 @@ export default function TripPlanForm() {
               </p>
             </div>
           )}
+          <FormSection
+            index={1}
+            title="Route and assignment"
+            description="Choose the service area, crew, vehicle, capacity and start time."
+            columns={1}
+          >
           <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
             <div>
               <Label>{t("admin.nav.company")}</Label>
@@ -1095,8 +1129,15 @@ export default function TripPlanForm() {
             <div><Label>Trigger Weight (kg)</Label><Input type="number" min={0} required value={formData.trip_trigger_weight_kg} onChange={(e) => setField("trip_trigger_weight_kg")(e.target.value)} /><FieldError message={fieldErrors.trip_trigger_weight_kg} /></div>
             <div><Label>Status</Label><Select value={formData.status} onChange={setField("status")} options={statusOptions} disabled={loading} /></div>
           </div>
+          </FormSection>
 
-          <div className="space-y-3 rounded-lg border border-gray-200 bg-white p-4">
+          <FormSection
+            index={2}
+            title="Collection stops"
+            description="Choose collection modes and arrange the secondary collection route."
+            columns={1}
+          >
+          <div className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h2 className="text-base font-semibold text-gray-800">Collection Points</h2>
@@ -1256,8 +1297,15 @@ export default function TripPlanForm() {
             )}
           </div>
           </div>
+          </FormSection>
 
-          <div className="space-y-3 rounded-lg border border-gray-200 bg-white p-4">
+          <FormSection
+            index={3}
+            title="Scheduling"
+            description="Set recurring days and whether daily trip assignments are generated automatically."
+            columns={1}
+          >
+          <div className="space-y-3">
             <div>
               <label className="flex cursor-pointer items-center gap-2 text-sm font-medium text-gray-700">
                 <input
@@ -1301,19 +1349,28 @@ export default function TripPlanForm() {
               </div>
             )}
           </div>
+          </FormSection>
 
           <div className="flex justify-end gap-3">
             <button type="submit" disabled={submitting || loading} className="rounded-lg bg-green-custom px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-50">
               {submitting ? t("common.saving") : isEdit ? t("common.update") : t("common.save")}
             </button>
-            <button type="button" onClick={() => navigate(listPath, { state: { companyUniqueId, projectId } })} className="rounded-lg border border-gray-300 px-5 py-2.5 text-sm font-semibold text-gray-600">
+            <button type="button" onClick={closeForm} className="rounded-lg border border-gray-300 px-5 py-2.5 text-sm font-semibold text-gray-600">
               {t("common.cancel")}
             </button>
           </div>
 
 
         </form>
-      </ComponentCard>
-    </div>
   );
+
+  if (isDrawer) {
+    return (
+      <FormDrawer open={open} onOpenChange={(next) => !next && closeForm()} title={isEdit ? "Edit Trip Plan" : "New Trip Plan"} description="Configure route geography, staff, vehicle, schedule, and stop list" width="xl">
+        {formBody}
+      </FormDrawer>
+    );
+  }
+
+  return <div className="p-3"><ComponentCard title={isEdit ? "Edit Trip Plan" : "New Trip Plan"} desc="Configure route geography, staff, vehicle, schedule, and stop list">{formBody}</ComponentCard></div>;
 }

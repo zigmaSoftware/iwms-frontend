@@ -1,31 +1,39 @@
 import type { VehicleCreationRecord, VehicleDocumentHistoryRecord } from "./types";
-import { createCrudRoutePaths } from "@/utils/routePaths";
-import { useEffect, useRef, useState } from "react";
-import { useNavigate, useLocation } from "react-router-dom";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { useLocation } from "react-router-dom";
 import Swal from "@/lib/notify";
 import { confirmDeleteWithReason, withDeleteReason } from "@/utils/deleteReason";
 
-import { DataTable } from "@/components/common/SafeDataTable";
 import type { DataTableFilterEvent } from "@/components/common/SafeDataTable";
 import { Column } from "primereact/column";
-import { Button } from "primereact/button";
 import { Dialog } from "primereact/dialog";
 import { FilterMatchMode } from "primereact/api";
 import type { DataTableFilterMeta } from "primereact/datatable";
 import { FilterBar } from "@/components/common/FilterBar";
-import { StackCell } from "@/components/common/TableCells";
+import {
+  ColumnVisibilityMenu,
+  ExpandableDataTable,
+  AddButton,
+  ExportSlot,
+  PageHeader,
+  StatCard,
+  StatGrid,
+  StatusBadge,
+  useColumnVisibility,
+  type DetailField,
+} from "@/components/common/kit";
+import { Gauge, History, ShieldAlert, Truck, Wrench, X } from "lucide-react";
 import { useCompanyProjectFilter } from "@/components/filters/useCompanyProjectFilter";
 import {
   combineFilters,
   useOptionFilter,
 } from "@/components/filters/useOptionFilter";
 
-import "primereact/resources/themes/lara-light-cyan/theme.css";
+import "primereact/resources/themes/lara-light-indigo/theme.css";
 import "primereact/resources/primereact.min.css";
 import "primeicons/primeicons.css";
 
 import { ActionMenu } from "@/components/ui/ActionMenu";
-import { getEncryptedRoute } from "@/utils/routeCache";
 import { Switch } from "@/components/ui/switch";
 import { useTranslation } from "react-i18next";
 import { useFieldVisibility } from "@/hooks/useFieldVisibility";
@@ -42,6 +50,7 @@ import {
 } from "@/utils/exportExcel";
 import BulkUploadResultDialog from "@/components/common/BulkUploadResultDialog";
 import VehicleMaintenanceHistoryDialog from "./VehicleMaintenanceHistoryDialog";
+import { VehicleTodaySummary } from "@/pages/admin/dashboards/vehicleStatus/VehicleTodaySummary";
 import BulkRejectedPanel from "@/components/common/BulkRejectedPanel";
 import {
   clearBulkResult,
@@ -53,6 +62,9 @@ import {
 import { runBulkUpload } from "@/utils/backgroundJobs";
 import { Can } from "@/contexts/ScreenPermissionContext";
 import { useScreenAccess } from "@/contexts/screenPermission";
+
+// Keep this sizeable form out of the list bundle until a user opens it.
+const VehicleCreationForm = lazy(() => import("./vehicleCreationForm"));
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -70,7 +82,14 @@ const VEHICLE_CREATION_COLUMN_FIELDS: Record<string, string[]> = {
   rc_upload: ["rc_upload"],
   vehicle_insurance_file: ["vehicle_insurance_file"],
   is_active: ["is_active", "status", "active_status"],
+  // Shown in the row's expand panel (redesign phase 1).
+  supervisor_name: ["supervisor_id", "supervisor"],
+  vehicle_insurance: ["vehicle_insurance"],
+  service_record: ["service_record"],
 };
+
+/** Optional main-row columns (Columns menu); unticked ones move to the expand panel. */
+const VEHICLE_OPTIONAL_COLUMNS = ["operational_status", "insurance_expiry_date", "fuel_type_name"] as const;
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
@@ -115,6 +134,23 @@ const isImageUrl = (url?: string | null) => {
   );
 };
 
+/** Whole days from today until `value` (negative once past), or null. */
+const daysUntil = (value?: string | null): number | null => {
+  if (!value) return null;
+  const date = new Date(`${String(value).split("T")[0]}T00:00:00`);
+  if (Number.isNaN(date.getTime())) return null;
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  return Math.round((date.getTime() - today.getTime()) / 86_400_000);
+};
+
+const INSURANCE_WARN_DAYS = 30;
+
+const toNumber = (value?: string | null) => {
+  const parsed = Number.parseFloat(String(value ?? ""));
+  return Number.isFinite(parsed) ? parsed : 0;
+};
+
 const toHistoryList = (value: unknown): VehicleDocumentHistoryRecord[] => {
   if (Array.isArray(value)) return value as VehicleDocumentHistoryRecord[];
   if (value && typeof value === "object" && Array.isArray((value as { results?: unknown }).results)) {
@@ -127,15 +163,17 @@ const toHistoryList = (value: unknown): VehicleDocumentHistoryRecord[] => {
 function FileActions({
   value,
   onOpenFile,
+  align = "center",
 }: {
   value?: string | null;
   onOpenFile: (fileUrl?: string | null) => void;
+  align?: "center" | "start";
 }) {
   const url = resolveMediaUrl(value);
   if (!url) return <span className="text-gray-400">-</span>;
   const name = fileNameFromUrl(value);
   return (
-    <div className="flex items-center justify-center gap-1.5">
+    <div className={`flex items-center gap-1.5 ${align === "start" ? "justify-start" : "justify-center"}`}>
       <button
         type="button"
         aria-label={`View ${name}`}
@@ -262,7 +300,6 @@ function DocumentHistoryDialog({
 export default function VehicleCreationListPage() {
   const { t } = useTranslation();
   const { canEdit, canAdd, canImport } = useScreenAccess();
-  const navigate = useNavigate();
   const { showColumn: showCol, filterPayload } = useFieldVisibility(
     "transport-master",
     "vehicle-creation",
@@ -319,6 +356,7 @@ export default function VehicleCreationListPage() {
     () => loadBulkResult(BULK_KEY),
   );
   const [resultOpen, setResultOpen] = useState(false);
+  const [exportSlot, setExportSlot] = useState<HTMLDivElement | null>(null);
 
   // ── Company / Project ─────────────────────────────────────────────────────
   const location = useLocation();
@@ -333,12 +371,17 @@ export default function VehicleCreationListPage() {
   const { companyId: companyUniqueId, projectId } = companyProject;
   const { companies, isSuperAdmin } = companyProject.selection;
 
-  // ── Routes ────────────────────────────────────────────────────────────────
-  const { encTransportMaster, encVehicleCreation } = getEncryptedRoute();
-  const { newPath: ENC_NEW_PATH, editPath: ENC_EDIT_PATH } = createCrudRoutePaths(
-    encTransportMaster,
-    encVehicleCreation,
-  );
+  // Add/Edit uses the same persistent, lazy-loaded drawer pattern as Ward.
+  // It preserves the list's company/project scope and refreshes only after save.
+  const [formDrawer, setFormDrawer] = useState<{ open: boolean; id: string | null; key: number }>({
+    open: false,
+    id: null,
+    key: 0,
+  });
+  const openFormDrawer = (id: string | null) =>
+    setFormDrawer((current) => ({ open: true, id, key: current.key + 1 }));
+  const closeFormDrawer = () =>
+    setFormDrawer((current) => ({ ...current, open: false }));
 
   // ── Load data ─────────────────────────────────────────────────────────────
   useEffect(() => {
@@ -395,10 +438,13 @@ export default function VehicleCreationListPage() {
 
   // Company/project scoping is now applied server-side via params above —
   // no client-side narrowing needed.
-  const rows: VehicleCreationRecord[] =
-    (isSuperAdmin && companies.length === 0) || (!companyUniqueId && !isSuperAdmin)
-      ? []
-      : allVehicles;
+  const rows: VehicleCreationRecord[] = useMemo(
+    () =>
+      (isSuperAdmin && companies.length === 0) || (!companyUniqueId && !isSuperAdmin)
+        ? []
+        : allVehicles,
+    [allVehicles, companies.length, companyUniqueId, isSuperAdmin],
+  );
 
   // Keeps exported Excel rows in sync with the currently displayed
   // (filtered/searched) rows rather than the full unfiltered set.
@@ -541,10 +587,6 @@ export default function VehicleCreationListPage() {
     }
   };
 
-  const renderFilePreview = (value?: string | null) => (
-    <FileActions value={value} onOpenFile={openFile} />
-  );
-
   const openDocumentHistory = async (row: VehicleCreationRecord) => {
     setHistoryVehicle(row);
     setHistoryRows([]);
@@ -592,6 +634,12 @@ export default function VehicleCreationListPage() {
               : item,
           ),
         );
+        Swal.fire({
+          icon: "success",
+          title: t("common.updated_success"),
+          text: row.vehicle_no,
+          timer: 2000,
+        });
       } catch (error) {
         console.error("Status update failed:", error);
         Swal.fire({
@@ -618,18 +666,18 @@ export default function VehicleCreationListPage() {
   const actionTemplate = (row: VehicleCreationRecord) => (
     <div className="flex justify-center">
       <ActionMenu
-        onEdit={() => navigate(ENC_EDIT_PATH(row.unique_id))}
+        onEdit={() => openFormDrawer(row.unique_id)}
         onDelete={() => void handleDelete(row.unique_id)}
         actions={[
           {
             key: "document-history",
-            label: "Document History",
+            label: t("admin.vehicle_creation.document_history"),
             icon: <span className="pi pi-history text-sm" aria-hidden="true" />,
             onClick: () => void openDocumentHistory(row),
           },
           {
             key: "maintenance-history",
-            label: "Spare & Service History",
+            label: t("admin.vehicle_creation.maintenance_history"),
             icon: <span className="pi pi-wrench text-sm" aria-hidden="true" />,
             onClick: () => setMaintenanceVehicle(row),
           },
@@ -645,6 +693,120 @@ export default function VehicleCreationListPage() {
     return value || "-";
   };
 
+  // ── Column visibility (per viewer) ────────────────────────────────────────
+  const columnState = useColumnVisibility(
+    "vehicle-creation",
+    useMemo(
+      () => [
+        { key: "vehicle_no", label: t("admin.vehicle_creation.vehicle_no"), locked: true },
+        ...VEHICLE_OPTIONAL_COLUMNS.filter((key) => showCol(key)).map((key) => ({
+          key,
+          label:
+            key === "operational_status"
+              ? t("admin.vehicle_creation.operational_status")
+              : key === "insurance_expiry_date"
+                ? t("admin.vehicle_creation.insurance_expiry_date")
+                : t("admin.vehicle_creation.fuel_type"),
+        })),
+        { key: "is_active", label: t("common.status"), locked: true },
+      ],
+      [showCol, t],
+    ),
+  );
+  const inRow = (key: (typeof VEHICLE_OPTIONAL_COLUMNS)[number]) =>
+    (key === "operational_status" || showCol(key)) && columnState.isVisible(key);
+
+  // ── Stats (computed from the loaded list; no aggregate endpoint) ─────────
+  const stats = useMemo(() => {
+    let active = 0;
+    let breakdown = 0;
+    let expiring = 0;
+    let expired = 0;
+    let capacity = 0;
+    rows.forEach((row) => {
+      if (row.is_active) {
+        active += 1;
+        capacity += toNumber(row.capacity);
+      }
+      if (row.operational_status === "BREAKDOWN") breakdown += 1;
+      const days = daysUntil(row.insurance_expiry_date);
+      if (days !== null && days < 0) expired += 1;
+      else if (days !== null && days <= INSURANCE_WARN_DAYS) expiring += 1;
+    });
+    return { active, inactive: rows.length - active, breakdown, expiring, expired, capacity };
+  }, [rows]);
+  const statsLoading = isLoading && rows.length === 0;
+
+  // ── Cells ─────────────────────────────────────────────────────────────────
+  const operationalBadge = (row: VehicleCreationRecord) =>
+    row.operational_status === "BREAKDOWN" ? (
+      <StatusBadge tone="danger" pulse>
+        {t("admin.vehicle_creation.operational_status_breakdown")}
+      </StatusBadge>
+    ) : (
+      <StatusBadge tone="success">{t("admin.vehicle_creation.operational_status_active")}</StatusBadge>
+    );
+
+  const insuranceCell = (row: VehicleCreationRecord) => {
+    const days = daysUntil(row.insurance_expiry_date);
+    if (days === null) return <span className="text-gray-400">-</span>;
+    return (
+      <div className="flex flex-col items-end gap-1 md:items-start">
+        <span className="font-medium tabular-nums">{formatDate(row.insurance_expiry_date)}</span>
+        {days < 0 ? (
+          <StatusBadge tone="danger">{t("admin.vehicle_creation.expired")}</StatusBadge>
+        ) : days <= INSURANCE_WARN_DAYS ? (
+          <StatusBadge tone="warning" pulse>
+            {t("admin.vehicle_creation.expires_in", { count: days })}
+          </StatusBadge>
+        ) : null}
+      </div>
+    );
+  };
+
+  // ── Expand panel: every field not in the main row ─────────────────────────
+  const specsGroup = t("admin.vehicle_creation.specifications");
+  const assignmentGroup = t("admin.vehicle_creation.assignment");
+  const documentsGroup = t("admin.vehicle_creation.documents");
+  const detailFields: DetailField<VehicleCreationRecord>[] = [
+    { key: "fuel", group: specsGroup, label: t("admin.vehicle_creation.fuel_type"), value: (r) => r.fuel_type_name, field: "fuel_type_name", hidden: !showCol("fuel_type_name") || inRow("fuel_type_name") },
+    { key: "condition", group: specsGroup, label: t("admin.vehicle_creation.vehicle_condition"), value: (r) => conditionLabel(r.vehicle_condition), field: "vehicle_condition", hidden: !showCol("vehicle_condition") },
+    { key: "capacity", group: specsGroup, label: t("admin.vehicle_creation.capacity"), value: (r) => r.capacity, field: "capacity", hidden: !showCol("capacity") },
+    { key: "mileage", group: specsGroup, label: t("admin.vehicle_creation.mileage_per_liter"), value: (r) => r.mileage_per_liter, field: "mileage_per_liter", hidden: !showCol("mileage_per_liter") },
+    { key: "tank", group: specsGroup, label: t("admin.vehicle_creation.fuel_tank_capacity"), value: (r) => r.fuel_tank_capacity, field: "fuel_tank_capacity", hidden: !showCol("fuel_tank_capacity") },
+    { key: "tare", group: specsGroup, label: t("admin.vehicle_creation.tare_weight_kg"), value: (r) => r.tare_weight_kg, field: "tare_weight_kg", hidden: !showCol("tare_weight_kg") },
+    { key: "operational", group: specsGroup, label: t("admin.vehicle_creation.operational_status"), value: operationalBadge, hidden: inRow("operational_status") },
+    { key: "supervisor", group: assignmentGroup, label: t("admin.vehicle_creation.supervisor"), value: (r) => r.supervisor_name, hidden: !showCol("supervisor_name") },
+    { key: "company", group: assignmentGroup, label: t("common.company"), value: (r) => r.company_name },
+    { key: "project", group: assignmentGroup, label: t("common.project"), value: (r) => r.project_name },
+    { key: "insurance", group: documentsGroup, label: t("admin.vehicle_creation.vehicle_insurance"), value: (r) => r.vehicle_insurance, hidden: !showCol("vehicle_insurance") },
+    { key: "insurance_expiry", group: documentsGroup, label: t("admin.vehicle_creation.insurance_expiry_date"), value: (r) => formatDate(r.insurance_expiry_date), tone: "warn", hidden: !showCol("insurance_expiry_date") || inRow("insurance_expiry_date") },
+    { key: "rc", group: documentsGroup, label: t("admin.vehicle_creation.rc_upload"), value: (r) => (r.rc_upload ? <FileActions value={r.rc_upload} onOpenFile={openFile} align="start" /> : null), hidden: !showCol("rc_upload") },
+    { key: "insurance_file", group: documentsGroup, label: t("admin.vehicle_creation.vehicle_insurance_file"), value: (r) => (r.vehicle_insurance_file ? <FileActions value={r.vehicle_insurance_file} onOpenFile={openFile} align="start" /> : null), hidden: !showCol("vehicle_insurance_file") },
+    { key: "service", group: documentsGroup, label: t("admin.vehicle_creation.service_record"), value: (r) => r.service_record, full: true, hidden: !showCol("service_record") },
+  ];
+
+  const detailFooter = (row: VehicleCreationRecord) => (
+    <>
+      <button
+        type="button"
+        onClick={() => void openDocumentHistory(row)}
+        className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-card px-3 py-1.5 text-xs font-semibold text-gray-700 transition-colors hover:border-green-300 hover:text-green-700 dark:text-gray-200"
+      >
+        <History className="h-3.5 w-3.5" aria-hidden />
+        {t("admin.vehicle_creation.document_history")}
+      </button>
+      <button
+        type="button"
+        onClick={() => setMaintenanceVehicle(row)}
+        className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-card px-3 py-1.5 text-xs font-semibold text-gray-700 transition-colors hover:border-green-300 hover:text-green-700 dark:text-gray-200"
+      >
+        <Wrench className="h-3.5 w-3.5" aria-hidden />
+        {t("admin.vehicle_creation.maintenance_history")}
+      </button>
+    </>
+  );
+
   // ── Table header ──────────────────────────────────────────────────────────
   const renderHeader = () => (
     <FilterBar
@@ -658,33 +820,72 @@ export default function VehicleCreationListPage() {
 
   // ── Render ────────────────────────────────────────────────────────────────
   return (
-    <div className="p-3">
-      {/* Page header */}
-      <div className="flex min-w-0 flex-wrap items-start justify-between gap-3 mb-4">
-        <div className="min-w-0 flex-1">
-          <h1 className="text-2xl font-semibold text-gray-800 mb-1">
-            {t("admin.vehicle_creation.title")}
-          </h1>
-          <p className="text-sm text-gray-500">
-            {t("admin.vehicle_creation.subtitle")}
-          </p>
-        </div>
+    <div className="p-3 sm:p-4">
+      <PageHeader
+        title={t("admin.vehicle_creation.title")}
+        subtitle={t("admin.vehicle_creation.subtitle")}
+        actions={
+          <>
+            <ExportSlot slotRef={setExportSlot} />
+            <Can action="add">
+              <AddButton
+                label={t("admin.vehicle_creation.add")}
+                onClick={() => openFormDrawer(null)}
+              />
+            </Can>
+          </>
+        }
+      />
 
-        <div className="flex items-center gap-3">
-          {/* Add button */}
-          <Can action="add">
-            <Button
-              label={t("admin.vehicle_creation.add")}
-              icon="pi pi-plus"
-              className="p-button-success"
-           
-              onClick={() =>
-                navigate(ENC_NEW_PATH, { state: { companyUniqueId, projectId } })
-              }
-            />
-          </Can>
-        </div>
-      </div>
+      <StatGrid>
+        <StatCard
+          index={0}
+          icon={Truck}
+          tone="primary"
+          label={t("admin.vehicle_creation.stat_active")}
+          value={stats.active}
+          loading={statsLoading}
+          trend={t("admin.vehicle_creation.stat_inactive", { count: stats.inactive })}
+          trendTone="neutral"
+        />
+        <StatCard
+          index={1}
+          icon={Wrench}
+          tone="red"
+          label={t("admin.vehicle_creation.stat_breakdown")}
+          value={stats.breakdown}
+          loading={statsLoading}
+          trend={
+            stats.breakdown > 0
+              ? t("admin.vehicle_creation.stat_review")
+              : t("admin.vehicle_creation.stat_breakdown_ok")
+          }
+          trendTone={stats.breakdown > 0 ? "red" : "neutral"}
+        />
+        <StatCard
+          index={2}
+          icon={ShieldAlert}
+          tone="amber"
+          label={t("admin.vehicle_creation.stat_insurance")}
+          value={stats.expiring}
+          loading={statsLoading}
+          trend={
+            stats.expired > 0
+              ? t("admin.vehicle_creation.stat_insurance_expired", { count: stats.expired })
+              : t("admin.vehicle_creation.stat_all_clear")
+          }
+          trendTone={stats.expired > 0 ? "red" : stats.expiring > 0 ? "amber" : "neutral"}
+        />
+        <StatCard
+          index={3}
+          icon={Gauge}
+          tone="secondary"
+          label={t("admin.vehicle_creation.stat_capacity")}
+          value={stats.capacity}
+          loading={statsLoading}
+          trend={t("admin.vehicle_creation.stat_capacity_hint")}
+        />
+      </StatGrid>
 
       {uploadResult && uploadResult.errors.length > 0 && (
         <BulkRejectedPanel
@@ -702,7 +903,7 @@ export default function VehicleCreationListPage() {
       )}
 
       {/* Table */}
-      <DataTable
+      <ExpandableDataTable<VehicleCreationRecord>
         value={rows}
         exportRows={filteredRows}
         onValueChange={(value) => setFilteredRows(value as VehicleCreationRecord[])}
@@ -716,6 +917,9 @@ export default function VehicleCreationListPage() {
         onFilter={onFilter}
         header={renderHeader()}
         filterPanel={combineFilters(companyProject, statusFilter)}
+        documentsSlot={exportSlot}
+        toolbarExtras={<ColumnVisibilityMenu state={columnState} compact />}
+        onRefresh={() => setRefetchTrigger((current) => current + 1)}
         documentActions={{
           // the vehicle bulk upload (CSV conversion + company/project inputs)
           downloadTemplate: { onClick: () => void downloadVehicleTemplate() },
@@ -723,7 +927,6 @@ export default function VehicleCreationListPage() {
         }}
         stripedRows
         showGridlines
-        fitWidth
         className="p-datatable-sm"
         globalFilterFields={[
           ...(showCol("vehicle_no") ? ["vehicle_no"] : []),
@@ -733,6 +936,17 @@ export default function VehicleCreationListPage() {
           "project_name",
         ]}
         emptyMessage={t("admin.vehicle_creation.empty_message")}
+        detailFields={detailFields}
+        detailFooter={detailFooter}
+        renderDetail={(row) =>
+          row.is_active ? (
+            <VehicleTodaySummary
+              vehicleId={row.unique_id}
+              projectId={row.project_unique_id ?? row.project_id}
+              companyId={row.company_unique_id ?? row.company_id}
+            />
+          ) : null
+        }
       >
         <Column
           header={t("common.s_no")}
@@ -740,110 +954,47 @@ export default function VehicleCreationListPage() {
             _: VehicleCreationRecord,
             { rowIndex }: { rowIndex: number },
           ) => rowIndex + 1}
-          style={{ width: "5%" }}
+          style={{ width: "4rem" }}
         />
         {showCol("vehicle_no") && (
           <Column
             field="vehicle_no"
             header={t("admin.vehicle_creation.vehicle_no")}
             sortable
-            style={{ width: "20%" }}
             body={(row: VehicleCreationRecord) => (
-              <StackCell
-                primary={row.vehicle_no}
-                lines={[
-                  showCol("vehicle_type_name") && {
-                    icon: "pi-truck",
-                    value: row.vehicle_type_name,
-                  },
-                  showCol("vehicle_condition") && {
-                    label: t("admin.vehicle_creation.vehicle_condition"),
-                    value: conditionLabel(row.vehicle_condition),
-                  },
-                ]}
-              />
+              <div className="min-w-0 text-right md:text-left">
+                <div className="truncate font-bold text-gray-900 dark:text-gray-50">{row.vehicle_no}</div>
+                {showCol("vehicle_type_name") && row.vehicle_type_name ? (
+                  <div className="truncate text-[11.5px] text-gray-500">{row.vehicle_type_name}</div>
+                ) : null}
+              </div>
             )}
           />
         )}
-        <Column
-          field="fuel_type_name"
-          header="Specifications"
-          style={{ width: "22%" }}
-          body={(row: VehicleCreationRecord) => (
-            <StackCell
-              lines={[
-                showCol("fuel_type_name") && {
-                  label: t("admin.vehicle_creation.fuel_type"),
-                  value: row.fuel_type_name,
-                },
-                showCol("capacity") && {
-                  label: t("admin.vehicle_creation.capacity"),
-                  value: row.capacity,
-                },
-                showCol("mileage_per_liter") && {
-                  label: t("admin.vehicle_creation.mileage_per_liter"),
-                  value: row.mileage_per_liter,
-                },
-                showCol("fuel_tank_capacity") && {
-                  label: t("admin.vehicle_creation.fuel_tank_capacity"),
-                  value: row.fuel_tank_capacity,
-                },
-                showCol("tare_weight_kg") && {
-                  label: t("admin.vehicle_creation.tare_weight_kg"),
-                  value: row.tare_weight_kg,
-                },
-              ]}
-            />
-          )}
-        />
-        <Column
-          field="operational_status"
-          header={t("admin.vehicle_creation.operational_status")}
-          style={{ width: "12%" }}
-          body={(row: VehicleCreationRecord) =>
-            row.operational_status === "BREAKDOWN" ? (
-              <span className="rounded-full bg-red-100 px-2 py-0.5 text-xs font-medium text-red-800">
-                {t("admin.vehicle_creation.operational_status_breakdown")}
-              </span>
-            ) : (
-              <span className="rounded-full bg-green-100 px-2 py-0.5 text-xs font-medium text-green-800">
-                {t("admin.vehicle_creation.operational_status_active")}
-              </span>
-            )
-          }
-          sortable
-        />
-        {showCol("insurance_expiry_date") && (
+        {inRow("fuel_type_name") && (
           <Column
-            field="insurance_expiry_date"
-            header={t("admin.vehicle_creation.insurance_expiry_date")}
-            style={{ width: "12%" }}
-            body={(row: VehicleCreationRecord) =>
-              formatDate(row.insurance_expiry_date)
-            }
+            field="fuel_type_name"
+            header={t("admin.vehicle_creation.fuel_type")}
+            sortable
+            style={{ width: "13%" }}
+          />
+        )}
+        {inRow("operational_status") && (
+          <Column
+            field="operational_status"
+            header={t("admin.vehicle_creation.operational_status")}
+            style={{ width: "17%" }}
+            body={operationalBadge}
             sortable
           />
         )}
-        {(showCol("rc_upload") || showCol("vehicle_insurance_file")) && (
+        {inRow("insurance_expiry_date") && (
           <Column
-            header="Documents"
-            style={{ width: "14%" }}
-            body={(row: VehicleCreationRecord) => (
-              <StackCell
-                lines={[
-                  showCol("rc_upload") && {
-                    label: t("admin.vehicle_creation.rc_upload"),
-                    value: row.rc_upload ? renderFilePreview(row.rc_upload) : null,
-                  },
-                  showCol("vehicle_insurance_file") && {
-                    label: t("admin.vehicle_creation.vehicle_insurance_file"),
-                    value: row.vehicle_insurance_file
-                      ? renderFilePreview(row.vehicle_insurance_file)
-                      : null,
-                  },
-                ]}
-              />
-            )}
+            field="insurance_expiry_date"
+            header={t("admin.vehicle_creation.insurance_expiry_date")}
+            style={{ width: "17%" }}
+            body={insuranceCell}
+            sortable
           />
         )}
         {showCol("is_active") && (
@@ -851,15 +1002,15 @@ export default function VehicleCreationListPage() {
             field="is_active"
             header={t("common.status")}
             body={statusTemplate}
-            style={{ width: "8%" }}
+            style={{ width: "7rem" }}
           />
         )}
         <Column
           header={t("common.actions")}
           body={actionTemplate}
-          style={{ width: "7%" }}
+          style={{ width: "6rem" }}
         />
-      </DataTable>
+      </ExpandableDataTable>
       <input
         ref={fileInputRef}
         type="file"
@@ -876,17 +1027,31 @@ export default function VehicleCreationListPage() {
         downloadFilename="vehicle_rejected.xlsx"
       />
 
-      {/* Image modal */}
+      {/* Image preview */}
       {modalImage && (
-        <div className="fixed inset-0 backdrop-blur-sm flex justify-center items-center z-50">
-          <div className="bg-white p-4 rounded shadow relative">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setModalImage(null)}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") setModalImage(null);
+          }}
+        >
+          <div
+            className="relative max-h-[90vh] w-full max-w-xl rounded-2xl bg-white p-3 shadow-2xl dark:bg-gray-900"
+            onClick={(event) => event.stopPropagation()}
+          >
             <button
-              className="absolute top-3 right-3 bg-red-500 text-white px-3 py-1 rounded"
+              type="button"
+              autoFocus
+              aria-label={t("common.ui_kit.close")}
+              className="absolute right-3 top-3 grid h-8 w-8 place-items-center rounded-lg bg-white/90 text-gray-600 shadow hover:text-gray-900 dark:bg-gray-800 dark:text-gray-300"
               onClick={() => setModalImage(null)}
             >
-              X
+              <X className="h-4 w-4" />
             </button>
-            <img src={modalImage} className="w-[400px] h-[400px] rounded" />
+            <img src={modalImage} alt="" className="max-h-[80vh] w-full rounded-xl object-contain" />
           </div>
         </div>
       )}
@@ -904,6 +1069,24 @@ export default function VehicleCreationListPage() {
           onClose={() => setHistoryVehicle(null)}
           onOpenFile={openFile}
         />
+      )}
+
+      {formDrawer.key > 0 && (
+        <Suspense fallback={null}>
+          <VehicleCreationForm
+            key={formDrawer.key}
+            variant="drawer"
+            open={formDrawer.open}
+            recordId={formDrawer.id}
+            initialCompanyId={companyUniqueId}
+            initialProjectId={projectId}
+            onCancel={closeFormDrawer}
+            onSaved={() => {
+              closeFormDrawer();
+              setRefetchTrigger((current) => current + 1);
+            }}
+          />
+        </Suspense>
       )}
     </div>
   );

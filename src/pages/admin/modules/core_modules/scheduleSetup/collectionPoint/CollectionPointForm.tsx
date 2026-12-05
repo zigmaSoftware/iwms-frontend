@@ -1,11 +1,11 @@
 import { createCrudRoutePaths } from "@/utils/routePaths";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { useNavigate, useParams, useLocation} from "react-router-dom";
 import Swal from "@/lib/notify";
 import { confirmDeleteWithReason, withDeleteReason } from "@/utils/deleteReason";
 import { useTranslation } from "react-i18next";
 
 import ComponentCard from "@/components/common/ComponentCard";
+import { FormDrawer, useDrawerForm, type DrawerFormProps } from "@/components/common/kit";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
@@ -27,6 +27,7 @@ import { collectionPointSchema } from "@/schemas/core_modules/scheduleSetup/coll
 import { requireWhenVisible } from "@/schemas/shared/visibility";
 import { parseWithSchema, type FieldErrors } from "@/schemas/shared/parseFormErrors";
 import { FieldError } from "@/components/form/FieldError";
+import { FormSection } from "@/components/common/kit";
 import type { SelectOption } from "@/types";
 import type {
   CollectionPointCollectionType,
@@ -121,16 +122,13 @@ const COLLECTION_POINT_FIELDS: Record<string, string[]> = {
   is_active: ["is_active"],
 };
 
-export default function CollectionPointForm() {
+export default function CollectionPointForm(props: DrawerFormProps = {}) {
   const { t } = useTranslation();
   const { showField, filterPayload, getMissingRequiredFields } =
     useFieldVisibility("schedule-masters", "collection-points", COLLECTION_POINT_FIELDS);
-  const navigate = useNavigate();
-  const { id } = useParams<{ id: string }>();
-  const isEdit = Boolean(id);
-
-  const location = useLocation();
-  const routeState = location.state as { companyUniqueId?: string; projectId?: string } | null;
+  // Page (routed) or right-hand sheet (from the list): same form either way.
+  const drawerForm = useDrawerForm(props, ENC_LIST_PATH);
+  const { id, isEdit, routeState } = drawerForm;
   const {
     companyUniqueId,
     projectId,
@@ -714,7 +712,7 @@ export default function CollectionPointForm() {
       );
 
       Swal.fire(t("common.success"), isEdit ? t("common.updated_success") : t("common.added_success"), "success");
-      navigate(ENC_LIST_PATH, { state: { companyUniqueId, projectId } });
+      drawerForm.finish({ companyUniqueId, projectId });
     } catch (error) {
       Swal.fire(t("common.save_failed"), extractErr(error), "error");
     } finally {
@@ -722,15 +720,18 @@ export default function CollectionPointForm() {
     }
   };
 
-  return (
-    <ComponentCard
-      title={
-        isEdit
-          ? t("common.edit_item", { item: t("admin.nav.collection_point") })
-          : t("common.add_item", { item: t("admin.nav.collection_point") })
-      }
-    >
-      <form onSubmit={handleSubmit} className="grid grid-cols-1 md:grid-cols-2 gap-6" noValidate>
+  const title = isEdit
+    ? t("common.edit_item", { item: t("admin.nav.collection_point") })
+    : t("common.add_item", { item: t("admin.nav.collection_point") });
+
+  const formBody = (
+      <form onSubmit={handleSubmit} className="space-y-4" noValidate>
+        <FormSection
+          index={1}
+          title={t("admin.collection_point.location_details", { defaultValue: "Location and collection point" })}
+          description={t("admin.collection_point.location_details_desc", { defaultValue: "Set the service area, collection point details and coordinates." })}
+          columns={2}
+        >
         <div>
           <Label>{t("admin.nav.company")} *</Label>
           <Select
@@ -1206,8 +1207,16 @@ export default function CollectionPointForm() {
         </div>}
         {/* ── END BINS SECTION ─────────────────────────────────────────────── */}
 
-        <div className="md:col-span-2 flex justify-end gap-3">
-          <Button type="submit" disabled={isSubmitting}>
+        </FormSection>
+        {/* Sticky on phones (and pinned in the sheet) so Save is always reachable */}
+        <div className="sticky bottom-0 z-10 -mx-4 flex flex-col-reverse gap-2 border-t border-gray-100 bg-white/95 px-4 py-3 backdrop-blur sm:static sm:mx-0 sm:flex-row sm:justify-end sm:border-0 sm:bg-transparent sm:px-0 sm:py-0 dark:border-white/10 dark:bg-transparent [&>*]:w-full sm:[&>*]:w-auto">
+          <Button type="button" variant="outline" className="rounded-lg" onClick={() => drawerForm.cancel({ companyUniqueId, projectId })}>
+            {t("common.cancel")}
+          </Button>
+          <Button type="submit" disabled={isSubmitting} className="rounded-lg">
+            {isSubmitting ? (
+              <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white" aria-hidden />
+            ) : null}
             {isSubmitting
               ? isEdit
                 ? t("common.updating")
@@ -1216,11 +1225,25 @@ export default function CollectionPointForm() {
                 ? t("common.update")
                 : t("common.save")}
           </Button>
-          <Button type="button" variant="destructive" onClick={() => navigate(ENC_LIST_PATH, { state: { companyUniqueId, projectId } })}>
-            {t("common.cancel")}
-          </Button>
         </div>
       </form>
-    </ComponentCard>
   );
+
+  if (drawerForm.isDrawer) {
+    return (
+      <FormDrawer
+        open={drawerForm.open}
+        onOpenChange={(next) => {
+          if (!next) drawerForm.cancel();
+        }}
+        title={title}
+        description={t("admin.collection_point.drawer_desc", "Location, coordinates and bins for this collection point; required fields are marked *.")}
+        width="full"
+      >
+        {formBody}
+      </FormDrawer>
+    );
+  }
+
+  return <ComponentCard title={title}>{formBody}</ComponentCard>;
 }

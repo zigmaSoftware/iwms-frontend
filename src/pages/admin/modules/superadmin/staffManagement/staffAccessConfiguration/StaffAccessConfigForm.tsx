@@ -5,7 +5,6 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { useNavigate, useParams, useLocation } from "react-router-dom";
 import {
   CheckCircle2,
   ChevronDown,
@@ -20,8 +19,8 @@ import Swal from "@/lib/notify";
 import { useTranslation } from "react-i18next";
 
 import ComponentCard from "@/components/common/ComponentCard";
+import { FormDrawer, useDrawerForm, type DrawerFormProps } from "@/components/common/kit";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import PasswordInput from "@/components/form/input/PasswordInput";
 import {
   Select,
@@ -65,7 +64,7 @@ import {
   parseWithSchema,
   type FieldErrors,
 } from "@/schemas/shared/parseFormErrors";
-import { FieldError } from "@/components/form/FieldError";
+import { FormSection, ValidatedField } from "@/components/common/kit";
 import { TriStateCheckbox } from "@/components/form/TriStateCheckbox";
 import { groupActionState, groupScreens } from "@/utils/screenGroups";
 import { PageLoader } from "@/components/ui/PageLoader";
@@ -86,11 +85,11 @@ const TABS = [
 const DATA_SCOPE_TAB = 2;
 const PERMISSIONS_TAB = 3;
 const PRIMARY_BUTTON_CLASS =
-  "inline-flex items-center justify-center gap-1.5 rounded-md border !border-[#0d9488] !bg-[#0d9488] px-5 py-2 text-sm font-semibold !text-white shadow-sm transition hover:!bg-[#0f766e] disabled:opacity-60";
+  "inline-flex items-center justify-center gap-1.5 rounded-lg border !border-green-600 !bg-green-600 px-5 py-2 text-sm font-semibold !text-white shadow-sm transition hover:!bg-green-700 disabled:opacity-60";
 const SECONDARY_BUTTON_CLASS =
-  "inline-flex items-center justify-center gap-1.5 rounded-md border !border-[#0d9488] !bg-white px-4 py-2 text-sm font-semibold !text-[#0d9488] transition hover:!bg-[#f0fdfa] dark:!bg-transparent dark:hover:!bg-[#0d9488]/10";
+  "inline-flex items-center justify-center gap-1.5 rounded-lg border !border-green-600 !bg-white px-4 py-2 text-sm font-semibold !text-green-700 transition hover:!bg-green-50 dark:!bg-transparent dark:!text-green-300 dark:hover:!bg-green-500/10";
 const CANCEL_BUTTON_CLASS =
-  "inline-flex items-center justify-center rounded-md border !border-[#f7192b] !bg-[#f7192b] px-4 py-2 text-sm font-semibold !text-white transition hover:!bg-[#d91626]";
+  "inline-flex items-center justify-center rounded-lg border border-border bg-card px-4 py-2 text-sm font-semibold text-gray-700 transition hover:bg-gray-50 dark:text-gray-200 dark:hover:bg-white/5";
 
 type Option = {
   value: string;
@@ -175,16 +174,12 @@ const Toggle = ({
   </button>
 );
 
-export default function StaffAccessConfigForm() {
+export default function StaffAccessConfigForm(props: DrawerFormProps = {}) {
   const { t } = useTranslation();
-  const navigate = useNavigate();
-  const { id: staffUniqueIdParam } = useParams<{ id?: string }>();
-  const isEdit = Boolean(staffUniqueIdParam);
-  const location = useLocation();
-  const routeState = location.state as {
-    companyUniqueId?: string;
-    projectId?: string;
-  } | null;
+  // Page (routed) or right-hand sheet (from the list): same tabbed form.
+  const drawerForm = useDrawerForm(props, ENC_LIST_PATH);
+  const staffUniqueIdParam = drawerForm.id;
+  const { isEdit, routeState } = drawerForm;
 
   const {
     companyUniqueId,
@@ -260,6 +255,8 @@ export default function StaffAccessConfigForm() {
   const [fetching, setFetching] = useState(false);
   const [saving, setSaving] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
+  // Bumped on every blocked step so the failing fields shake again.
+  const [submitAttempts, setSubmitAttempts] = useState(0);
   const [employeeOptions, setEmployeeOptions] = useState<EmployeeOption[]>([]);
   const [loadingEmployeeOptions, setLoadingEmployeeOptions] = useState(false);
 
@@ -783,7 +780,10 @@ export default function StaffAccessConfigForm() {
   };
 
   const nextTab = () => {
-    if (!validateTab(activeTab)) return;
+    if (!validateTab(activeTab)) {
+      setSubmitAttempts((count) => count + 1);
+      return;
+    }
     setActiveTab((current) => Math.min(current + 1, TABS.length - 1));
   };
 
@@ -859,9 +859,7 @@ export default function StaffAccessConfigForm() {
         "Staff access configuration saved successfully.",
         "success",
       );
-      navigate(ENC_LIST_PATH, {
-        state: { companyUniqueId, projectId: projectIds[0] },
-      });
+      drawerForm.finish({ companyUniqueId, projectId: projectIds[0] });
     } catch (error) {
       Swal.fire(
         "Error",
@@ -923,9 +921,19 @@ export default function StaffAccessConfigForm() {
   );
 
   const renderBasicInfo = () => (
-    <div className="grid gap-4 md:grid-cols-2">
-      <div>
-        <Label>Company</Label>
+    <FormSection
+      index={1}
+      title={TABS[0]}
+      description={t("admin.staff_access_configuration.section_basic_desc", "Company, project and the employee this access is for")}
+      columns={2}
+      hasError={TAB_FIELD_KEYS[0].some((key) => Boolean(fieldErrors[key]))}
+    >
+      <ValidatedField
+        label="Company"
+        required
+        error={fieldErrors.companyUniqueId || undefined}
+        shakeSignal={submitAttempts}
+      >
         {isEdit && !companiesLoaded ? (
           <div className="flex h-10 w-full items-center rounded-md border border-input bg-background px-3 py-2 text-sm text-muted-foreground">
             Loading…
@@ -957,15 +965,11 @@ export default function StaffAccessConfigForm() {
             </SelectContent>
           </Select>
         )}
-        <FieldError message={fieldErrors.companyUniqueId} />
-      </div>
-      <div>
-        <Label>
-          Project{" "}
-          <span className="font-normal text-gray-400">
-            (optional — leave blank for all projects under the company)
-          </span>
-        </Label>
+      </ValidatedField>
+      <ValidatedField
+        label="Project"
+        hint="Optional — leave blank for all projects under the company"
+      >
         {isEdit && (!companiesLoaded || !projectsAreCurrent) ? (
           <div className="flex h-10 w-full items-center rounded-md border border-input bg-background px-3 py-2 text-sm text-muted-foreground">
             Loading…
@@ -985,9 +989,14 @@ export default function StaffAccessConfigForm() {
             disabled={!companyUniqueId || projects.length === 0}
           />
         )}
-      </div>
-      <div>
-        <Label htmlFor="employeeName">Employee Name</Label>
+      </ValidatedField>
+      <ValidatedField
+        label="Employee Name"
+        htmlFor="employeeName"
+        required
+        error={fieldErrors.employeeName || undefined}
+        shakeSignal={submitAttempts}
+      >
         {isEdit ? (
           <Input id="employeeName" value={employeeName} disabled />
         ) : (
@@ -1023,19 +1032,21 @@ export default function StaffAccessConfigForm() {
             </SelectContent>
           </Select>
         )}
-        <FieldError message={fieldErrors.employeeName} />
-      </div>
-      <div>
-        <Label htmlFor="staffConfigName">Staff Config Name</Label>
+      </ValidatedField>
+      <ValidatedField label="Staff Config Name" htmlFor="staffConfigName">
         <Input
           id="staffConfigName"
           value={staffConfigName}
           onChange={(event) => setStaffConfigName(event.target.value)}
           placeholder="e.g. Project Supervisor"
         />
-      </div>
-      <div>
-        <Label htmlFor="mobileNumber">Mobile Number</Label>
+      </ValidatedField>
+      <ValidatedField
+        label="Mobile Number"
+        htmlFor="mobileNumber"
+        error={fieldErrors.mobileNumber || undefined}
+        shakeSignal={submitAttempts}
+      >
         <Input
           id="mobileNumber"
           value={mobileNumber}
@@ -1044,10 +1055,13 @@ export default function StaffAccessConfigForm() {
             setFieldErrors((prev) => ({ ...prev, mobileNumber: "" }));
           }}
         />
-        <FieldError message={fieldErrors.mobileNumber} />
-      </div>
-      <div>
-        <Label htmlFor="officeEmail">Office Email</Label>
+      </ValidatedField>
+      <ValidatedField
+        label="Office Email"
+        htmlFor="officeEmail"
+        error={fieldErrors.officeEmail || undefined}
+        shakeSignal={submitAttempts}
+      >
         <Input
           id="officeEmail"
           type="email"
@@ -1057,17 +1071,15 @@ export default function StaffAccessConfigForm() {
             setFieldErrors((prev) => ({ ...prev, officeEmail: "" }));
           }}
         />
-        <FieldError message={fieldErrors.officeEmail} />
-      </div>
-      <div>
-        <Label htmlFor="doj">Date Of Joining</Label>
+      </ValidatedField>
+      <ValidatedField label="Date Of Joining" htmlFor="doj">
         <Input
           id="doj"
           type="date"
           value={doj}
           onChange={(event) => setDoj(event.target.value)}
         />
-      </div>
+      </ValidatedField>
       <label className="flex items-center gap-3 text-sm font-medium text-gray-700 dark:text-gray-200">
         <input
           type="checkbox"
@@ -1077,13 +1089,24 @@ export default function StaffAccessConfigForm() {
         />
         Active
       </label>
-    </div>
+    </FormSection>
   );
 
   const renderLogin = () => (
-    <div className="grid gap-4 md:grid-cols-2">
-      <div>
-        <Label htmlFor="username">Username</Label>
+    <FormSection
+      index={2}
+      title={TABS[1]}
+      description={t("admin.staff_access_configuration.section_login_desc", "Sign-in credentials and role")}
+      columns={2}
+      hasError={TAB_FIELD_KEYS[1].some((key) => Boolean(fieldErrors[key]))}
+    >
+      <ValidatedField
+        label="Username"
+        htmlFor="username"
+        required
+        error={fieldErrors.username || undefined}
+        shakeSignal={submitAttempts}
+      >
         <Input
           id="username"
           value={username}
@@ -1092,10 +1115,14 @@ export default function StaffAccessConfigForm() {
             setFieldErrors((prev) => ({ ...prev, username: "" }));
           }}
         />
-        <FieldError message={fieldErrors.username} />
-      </div>
-      <div>
-        <Label htmlFor="userTypeId">User Type</Label>
+      </ValidatedField>
+      <ValidatedField
+        label="User Type"
+        htmlFor="userTypeId"
+        required
+        error={fieldErrors.userTypeId || undefined}
+        shakeSignal={submitAttempts}
+      >
         <Select value={userTypeId} onValueChange={(value) => {
           setUserTypeId(value);
           setStaffUserTypeId("");
@@ -1112,10 +1139,14 @@ export default function StaffAccessConfigForm() {
             ))}
           </SelectContent>
         </Select>
-        <FieldError message={fieldErrors.userTypeId} />
-      </div>
-      <div>
-        <Label htmlFor="password">Password</Label>
+      </ValidatedField>
+      <ValidatedField
+        label="Password"
+        htmlFor="password"
+        required={!isEdit}
+        error={fieldErrors.password || undefined}
+        shakeSignal={submitAttempts}
+      >
         <PasswordInput
           id="password"
           value={password}
@@ -1125,10 +1156,13 @@ export default function StaffAccessConfigForm() {
           }}
           placeholder="Enter password"
         />
-        <FieldError message={fieldErrors.password} />
-      </div>
-      <div>
-        <Label htmlFor="confirmPassword">Confirm Password</Label>
+      </ValidatedField>
+      <ValidatedField
+        label="Confirm Password"
+        htmlFor="confirmPassword"
+        error={fieldErrors.confirmPassword || undefined}
+        shakeSignal={submitAttempts}
+      >
         <PasswordInput
           id="confirmPassword"
           value={confirmPassword}
@@ -1138,10 +1172,14 @@ export default function StaffAccessConfigForm() {
           }}
           placeholder="Repeat password"
         />
-        <FieldError message={fieldErrors.confirmPassword} />
-      </div>
-      <div>
-        <Label htmlFor="staffUserTypeId">Staff User Type</Label>
+      </ValidatedField>
+      <ValidatedField
+        label="Staff User Type"
+        htmlFor="staffUserTypeId"
+        required
+        error={fieldErrors.staffUserTypeId || undefined}
+        shakeSignal={submitAttempts}
+      >
         <Select value={staffUserTypeId} onValueChange={(value) => {
           setStaffUserTypeId(value);
           setFieldErrors((prev) => ({ ...prev, staffUserTypeId: "" }));
@@ -1161,8 +1199,7 @@ export default function StaffAccessConfigForm() {
             ))}
           </SelectContent>
         </Select>
-        <FieldError message={fieldErrors.staffUserTypeId} />
-      </div>
+      </ValidatedField>
       <label className="flex items-center gap-3 text-sm font-medium text-gray-700 dark:text-gray-200">
         <input
           type="checkbox"
@@ -1172,38 +1209,38 @@ export default function StaffAccessConfigForm() {
         />
         Login Enabled
       </label>
-    </div>
+    </FormSection>
   );
 
   const renderDataScope = () => (
-    <div className="space-y-6">
-      <div className="rounded-lg border border-gray-200 p-4 dark:border-gray-800">
-        <h4 className="mb-3 flex items-center gap-2 text-sm font-semibold text-gray-700 dark:text-gray-200">
-          Geographic scope
-        </h4>
+    <FormSection
+      index={3}
+      title={TABS[DATA_SCOPE_TAB]}
+      description="Geographic scope"
+      columns={1}
+      hasError={Boolean(fieldErrors.companyUniqueId)}
+    >
+      <div>
         <div className="grid gap-4 md:grid-cols-2">
-          <div>
-            <Label>Company</Label>
+          <ValidatedField label="Company">
             <div className="flex h-10 w-full items-center rounded-md border border-input bg-muted px-3 py-2 text-sm text-gray-700 dark:text-gray-200">
               {labelFromOptions(companies, companyUniqueId) || "-"}
             </div>
-          </div>
-          <div>
-            <Label>Project</Label>
+          </ValidatedField>
+          <ValidatedField label="Project">
             <div className="flex h-10 w-full items-center rounded-md border border-input bg-muted px-3 py-2 text-sm text-gray-700 dark:text-gray-200">
               {projectIds.length > 0
                 ? labelsFromOptions(projects, projectIds).join(", ")
                 : "All (company-wide)"}
             </div>
-          </div>
-          <div className="md:col-span-2">
-            <Label>Description</Label>
+          </ValidatedField>
+          <ValidatedField label="Description" full>
             <Input
               value={description}
               onChange={(event) => setDescription(event.target.value)}
               placeholder="Optional notes"
             />
-          </div>
+          </ValidatedField>
         </div>
         <div className="mt-4">
           <LocationScopeSelector
@@ -1220,7 +1257,7 @@ export default function StaffAccessConfigForm() {
           />
         </div>
       </div>
-    </div>
+    </FormSection>
   );
 
   const renderAppModules = () => (
@@ -1576,9 +1613,7 @@ export default function StaffAccessConfigForm() {
         <button
           type="button"
           onClick={() =>
-            navigate(ENC_LIST_PATH, {
-              state: { companyUniqueId, projectId: projectIds[0] },
-            })
+            drawerForm.cancel({ companyUniqueId, projectId: projectIds[0] })
           }
           className={CANCEL_BUTTON_CLASS}
         >
@@ -1597,12 +1632,32 @@ export default function StaffAccessConfigForm() {
     </div>
   );
 
+  const title = "Staff Access Configuration";
+
   if (fetching) {
-    return <PageLoader />;
+    // The sheet opens straight away with placeholders; the page keeps its loader.
+    return drawerForm.isDrawer ? (
+      <FormDrawer
+        open={drawerForm.open}
+        onOpenChange={(next) => {
+          if (!next) drawerForm.cancel();
+        }}
+        title={title}
+        width="full"
+      >
+        <div className="space-y-3" aria-busy="true">
+          {[0, 1, 2].map((item) => (
+            <div key={item} className="h-28 animate-pulse rounded-xl bg-gray-100 dark:bg-white/5" />
+          ))}
+        </div>
+      </FormDrawer>
+    ) : (
+      <PageLoader />
+    );
   }
 
-  return (
-    <ComponentCard title="Staff Access Configuration">
+  const formBody = (
+    <>
       <div className="flex flex-wrap gap-2 border-b border-gray-200 pb-3 dark:border-gray-800">
         {TABS.map((tab, index) => {
           const isActive = activeTab === index;
@@ -1615,9 +1670,9 @@ export default function StaffAccessConfigForm() {
               onClick={() => goToTab(index)}
               className={`flex items-center gap-2 rounded-md px-3 py-2 text-sm font-medium transition ${
                 isActive
-                  ? "!bg-[#0d9488] !text-white shadow-sm"
+                  ? "!bg-green-600 !text-white shadow-sm"
                   : isCompleted
-                    ? "!bg-[#f0fdfa] !text-[#0d9488] hover:opacity-90"
+                    ? "!bg-green-50 !text-green-700 hover:opacity-90 dark:!bg-green-500/15 dark:!text-green-300"
                     : "bg-gray-100 text-gray-500 hover:bg-gray-200 dark:bg-gray-900 dark:text-gray-400"
               }`}
             >
@@ -1626,7 +1681,7 @@ export default function StaffAccessConfigForm() {
                   isActive
                     ? "bg-white/20 text-white"
                     : isCompleted
-                      ? "!bg-[#0d9488] !text-white"
+                      ? "!bg-green-600 !text-white"
                       : "bg-gray-300 text-gray-600 dark:bg-gray-700 dark:text-gray-300"
                 }`}
               >
@@ -1658,13 +1713,12 @@ export default function StaffAccessConfigForm() {
                 {stepError}
               </p>
             )}
-            <div className="flex justify-end gap-3">
+            {/* Sticky on phones so Next is always reachable */}
+            <div className="sticky bottom-0 z-10 -mx-4 flex flex-col-reverse gap-2 border-t border-gray-100 bg-white/95 px-4 py-3 backdrop-blur sm:static sm:mx-0 sm:flex-row sm:justify-end sm:gap-3 sm:border-0 sm:bg-transparent sm:px-0 sm:py-0 dark:border-white/10 dark:bg-transparent">
               <button
                 type="button"
                 onClick={() =>
-                  navigate(ENC_LIST_PATH, {
-                    state: { companyUniqueId, projectId: projectIds[0] },
-                  })
+                  drawerForm.cancel({ companyUniqueId, projectId: projectIds[0] })
                 }
                 className={CANCEL_BUTTON_CLASS}
               >
@@ -1692,6 +1746,24 @@ export default function StaffAccessConfigForm() {
           </div>
         )}
       </form>
-    </ComponentCard>
+    </>
   );
+
+  if (drawerForm.isDrawer) {
+    return (
+      <FormDrawer
+        open={drawerForm.open}
+        onOpenChange={(next) => {
+          if (!next) drawerForm.cancel({ companyUniqueId, projectId: projectIds[0] });
+        }}
+        title={title}
+        description="Step through the tabs: who, sign-in, data scope and permissions."
+        width="full"
+      >
+        {formBody}
+      </FormDrawer>
+    );
+  }
+
+  return <ComponentCard title={title}>{formBody}</ComponentCard>;
 }

@@ -1,14 +1,15 @@
 import type { CollectionPointRecord } from "./types";
-import { createCrudRoutePaths } from "@/utils/routePaths";
-import { useEffect, useRef, useState } from "react";
-import { useNavigate, useLocation } from "react-router-dom";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { useFormDrawerState } from "@/hooks/useFormDrawerState";
+
+// Add/Edit open in the right-hand sheet; loaded on first open only.
+const CollectionPointForm = lazy(() => import("./CollectionPointForm"));
+import { useLocation } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import Swal from "@/lib/notify";
 import { confirmDeleteWithReason, withDeleteReason } from "@/utils/deleteReason";
 
-import { DataTable } from "@/components/common/SafeDataTable";
 import { Column } from "primereact/column";
-import { Button } from "primereact/button";
 import type {
   DataTablePageEvent,
   DataTableSortEvent,
@@ -17,13 +18,11 @@ import type {
 
 import { ActionMenu } from "@/components/ui/ActionMenu";
 import { useScreenAccess } from "@/contexts/screenPermission";
-import { getEncryptedRoute } from "@/utils/routeCache";
 import { Switch } from "@/components/ui/switch";
 import { useFieldVisibility } from "@/hooks/useFieldVisibility";
 import { collectionPointApi } from "@/helpers/admin";
 import { FilterBar } from "@/components/common/FilterBar";
 import { locationColumn } from "@/components/common/LocationColumn";
-import { StackCell } from "@/components/common/TableCells";
 import { useCompanyProjectFilter } from "@/components/filters/useCompanyProjectFilter";
 import {
   combineFilters,
@@ -31,9 +30,17 @@ import {
   useStatusFilter,
 } from "@/components/filters/useOptionFilter";
 import {
-  exportRecordsToExcel,
-  getAdminScreenExcelFilename,
-} from "@/utils/exportExcel";
+  AddButton,
+  ColumnVisibilityMenu,
+  ExpandableDataTable,
+  ExportSlot,
+  PageHeader,
+  StatCard,
+  StatGrid,
+  useColumnVisibility,
+  type DetailField,
+} from "@/components/common/kit";
+import { CheckCircle2, MapPinned, MapPin, Route } from "lucide-react";
 
 const toDisplay = (value: unknown): string =>
   value === null || value === undefined || String(value).trim() === ""
@@ -80,7 +87,8 @@ const COLLECTION_POINT_COLUMN_FIELDS: Record<string, string[]> = {
 
 export default function CollectionPointListPage() {
   const { t } = useTranslation();
-  const navigate = useNavigate();
+  // Add/Edit open in the right-hand sheet.
+  const { drawer, openDrawer, closeDrawer } = useFormDrawerState();
   const { canAdd, canEdit } = useScreenAccess();
   const [pendingStatusId, setPendingStatusId] = useState<string | null>(null);
   const [records, setRecords] = useState<CollectionPointRecord[]>([]);
@@ -94,6 +102,7 @@ export default function CollectionPointListPage() {
   const [sortField, setSortField] = useState<string | undefined>(undefined);
   const [sortOrder, setSortOrder] = useState<SortOrder>(undefined);
   const requestIdRef = useRef(0);
+  const [exportSlot, setExportSlot] = useState<HTMLDivElement | null>(null);
   const location = useLocation();
   const restoredState = location.state as {
     companyUniqueId?: string;
@@ -118,10 +127,6 @@ export default function CollectionPointListPage() {
     onAppliedChange: resetPage,
   });
   const statusFilter = useStatusFilter(resetPage);
-
-  const { encScheduleSetup, encCollectionPoints } = getEncryptedRoute();
-  const { newPath: ENC_NEW_PATH, editPath: ENC_EDIT_PATH } =
-    createCrudRoutePaths(encScheduleSetup, encCollectionPoints);
 
   const { showColumn: showCol, filterPayload } = useFieldVisibility(
     "masters",
@@ -273,11 +278,7 @@ export default function CollectionPointListPage() {
   const actionTemplate = (row: CollectionPointRecord) => (
     <div className="flex justify-center">
       <ActionMenu
-        onEdit={() =>
-          navigate(ENC_EDIT_PATH(String(row.unique_id)), {
-            state: { companyUniqueId, projectId },
-          })
-        }
+        onEdit={() => openDrawer(String(row.unique_id))}
         onDelete={() => void handleDelete(String(row.unique_id))}
       />
     </div>
@@ -321,36 +322,46 @@ export default function CollectionPointListPage() {
   const cap = (str?: string | null) =>
     str ? str.charAt(0).toUpperCase() + str.slice(1).toLowerCase() : "";
 
-  return (
-    <div className="p-3">
-      <div className="mb-6 flex min-w-0 flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0 flex-1">
-          <h1 className="text-2xl font-semibold text-gray-800 mb-1">
-            {t("admin.nav.collection_point")}
-          </h1>
-          <p className="text-sm text-gray-500">
-            {t("common.manage_item_records", {
-              item: t("admin.nav.collection_point"),
-            })}
-          </p>
-        </div>
-        <div className="flex items-center gap-3">
-          {canAdd && (
-            <Button
-              label={t("common.add_item", {
-                item: t("admin.nav.collection_point"),
-              })}
-              icon="pi pi-plus"
-              className="p-button-success"
-              onClick={() =>
-                navigate(ENC_NEW_PATH, { state: { companyUniqueId, projectId } })
-              }
-            />
-          )}
-        </div>
-      </div>
+  const columnState = useColumnVisibility(
+    "collection-points",
+    useMemo(
+      () => [
+        { key: "location", label: t("common.location") },
+        { key: "coordinates", label: t("admin.collection_point.coordinates") },
+        { key: "status", label: t("common.status"), locked: true },
+      ],
+      [t],
+    ),
+  );
+  const activeCount = rows.filter((row) => row.is_active).length;
+  const wardCount = new Set(
+    rows.flatMap((row) => (Array.isArray(row.wards) ? row.wards.map((ward) => ward.unique_id) : [])),
+  ).size;
+  const detailFields: DetailField<CollectionPointRecord>[] = [
+    { key: "location", group: t("common.location"), label: t("common.location"), value: (row) => [row.state_name, row.district_name, row.city_name, row.panchayat_name ?? row.zone_name].filter(Boolean).join(" · "), hidden: columnState.isVisible("location") },
+    { key: "wards", group: t("common.location"), label: t("admin.nav.ward"), value: (row) => Array.isArray(row.wards) ? row.wards.map((ward) => ward.ward_name).filter(Boolean).join(", ") : toDisplay(row.ward_name) },
+    { key: "latitude", group: t("admin.collection_point.coordinates"), label: t("admin.collection_point.lat_short"), value: (row) => toDisplay(row.latitude), hidden: columnState.isVisible("coordinates") },
+    { key: "longitude", group: t("admin.collection_point.coordinates"), label: t("admin.collection_point.long_short"), value: (row) => toDisplay(row.longitude), hidden: columnState.isVisible("coordinates") },
+    { key: "company", group: t("common.ui_kit.details"), label: t("common.company"), value: (row) => toDisplay(row.company_name) },
+    { key: "project", group: t("common.ui_kit.details"), label: t("common.project"), value: (row) => toDisplay(row.project_name) },
+  ];
 
-      <DataTable
+  return (
+    <div className="p-3 sm:p-4">
+      <PageHeader
+        title={t("admin.nav.collection_point")}
+        subtitle={t("common.manage_item_records", { item: t("admin.nav.collection_point") })}
+        actions={<><ExportSlot slotRef={setExportSlot} />{canAdd ? <AddButton label={t("common.add_item", { item: t("admin.nav.collection_point") })} onClick={() => openDrawer(null)} /> : null}</>}
+      />
+
+      <StatGrid>
+        <StatCard index={0} icon={MapPin} label={t("admin.nav.collection_point")} value={totalRecords} loading={isLoading && totalRecords === 0} trend={t("common.ui_kit.across_all_pages")} />
+        <StatCard index={1} icon={CheckCircle2} tone="primary" label={t("common.ui_kit.active")} value={activeCount} loading={isLoading} trend={t("common.ui_kit.on_this_page")} />
+        <StatCard index={2} icon={MapPinned} tone="secondary" label={t("admin.nav.ward")} value={wardCount} loading={isLoading} trend={t("common.ui_kit.on_this_page")} />
+        <StatCard index={3} icon={Route} tone="blue" label={t("admin.collection_point.collection_type")} value={rows.length} loading={isLoading} trend={t("common.ui_kit.on_this_page")} />
+      </StatGrid>
+
+      <ExpandableDataTable<CollectionPointRecord>
         header={
           <FilterBar
             searchValue={globalFilterValue}
@@ -366,6 +377,9 @@ export default function CollectionPointListPage() {
           statusFilter,
         )}
         loadExportRows={async () => getFilteredExportRows()}
+        documentsSlot={exportSlot}
+        toolbarExtras={<ColumnVisibilityMenu state={columnState} compact />}
+        onRefresh={() => void loadRows(first / rowsPerPage + 1, rowsPerPage, searchTerm, ordering)}
         value={rows}
         dataKey="unique_id"
         lazy
@@ -386,6 +400,7 @@ export default function CollectionPointListPage() {
         emptyMessage={t("common.no_items_found", {
           item: t("admin.nav.collection_point"),
         })}
+        detailFields={detailFields}
       >
         <Column
           header={t("common.s_no")}
@@ -405,24 +420,14 @@ export default function CollectionPointListPage() {
             const type = row.collection_type;
             const isBin = !type || type === "bin_collection";
             return (
-              <StackCell
-                primary={
-                  showCol("cp_name") &&
-                  cap(toOptionalString(row.cp_name ?? row.collection_point_name))
-                }
-                lines={[
-                  <span
-                    key="type"
-                    className={`inline-block text-xs font-semibold px-2 py-0.5 rounded-full ${isBin ? "bg-blue-100 text-blue-800" : "bg-purple-100 text-purple-800"}`}
-                  >
-                    {t(COLLECTION_TYPE_LABEL_KEYS[type ?? "bin_collection"] ?? "", { defaultValue: type ?? "" })}
-                  </span>,
-                ]}
-              />
+              <div className="min-w-0">
+                <div className="truncate font-bold">{showCol("cp_name") && cap(toOptionalString(row.cp_name ?? row.collection_point_name))}</div>
+                <span className={`mt-1 inline-block rounded-full px-2 py-0.5 text-xs font-semibold ${isBin ? "bg-blue-100 text-blue-800" : "bg-purple-100 text-purple-800"}`}>{t(COLLECTION_TYPE_LABEL_KEYS[type ?? "bin_collection"] ?? "", { defaultValue: type ?? "" })}</span>
+              </div>
             );
           }}
         />
-        {locationColumn<CollectionPointRecord>({
+        {columnState.isVisible("location") && locationColumn<CollectionPointRecord>({
           header: t("common.location"),
           style: { width: "32%" },
           levels: [
@@ -471,24 +476,13 @@ export default function CollectionPointListPage() {
             },
           ],
         })}
-        {(showCol("latitude") || showCol("longitude")) && (
+        {columnState.isVisible("coordinates") && (showCol("latitude") || showCol("longitude")) && (
           <Column
             field="latitude"
             header={t("admin.collection_point.coordinates")}
             style={{ width: "17%" }}
             body={(row: CollectionPointRecord) => (
-              <StackCell
-                lines={[
-                  showCol("latitude") && {
-                    label: t("admin.collection_point.lat_short"),
-                    value: toDisplay(row.latitude),
-                  },
-                  showCol("longitude") && {
-                    label: t("admin.collection_point.long_short"),
-                    value: toDisplay(row.longitude),
-                  },
-                ]}
-              />
+              <div className="space-y-1 text-xs"><div>{showCol("latitude") ? `${t("admin.collection_point.lat_short")}: ${toDisplay(row.latitude)}` : null}</div><div>{showCol("longitude") ? `${t("admin.collection_point.long_short")}: ${toDisplay(row.longitude)}` : null}</div></div>
             )}
           />
         )}
@@ -504,7 +498,25 @@ export default function CollectionPointListPage() {
           body={actionTemplate}
           style={{ width: "8%", textAlign: "center" }}
         />
-      </DataTable>
+      </ExpandableDataTable>
+
+      {drawer.key > 0 && (
+        <Suspense fallback={null}>
+          <CollectionPointForm
+            key={drawer.key}
+            variant="drawer"
+            open={drawer.open}
+            recordId={drawer.id}
+            initialCompanyId={companyUniqueId}
+            initialProjectId={projectId}
+            onCancel={closeDrawer}
+            onSaved={() => {
+              closeDrawer();
+              void loadRows(first / rowsPerPage + 1, rowsPerPage, searchTerm, ordering);
+            }}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

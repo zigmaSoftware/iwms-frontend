@@ -3,34 +3,84 @@
 
 @custom-variant dark (&:is(.dark *));
 
-/* IWMS palette: teal brand on cool slate neutrals. Tailwind's green and
-   emerald scales are pointed at teal and gray at slate, so every existing
-   green, emerald and gray class follows the brand without per-page edits.
+/* Professional palette: deep blue brand on cool slate neutrals, warm amber
+   accent. Tailwind's green, emerald and teal scales point at the blue brand
+   ramp and indigo/cyan at the same blue family, so every existing brand class
+   follows the theme without per-page edits. A real green lives on as
+   `success-*` for semantic success/active states (StatusBadge, toasts).
    Orange/amber/red/blue keep their defaults: pages use them for statuses. */
 @theme {
-  --color-green-50: #f0fdfa;
-  --color-green-100: #ccfbf1;
-  --color-green-200: #99f6e4;
-  --color-green-300: #5eead4;
-  --color-green-400: #2dd4bf;
-  --color-green-500: #14b8a6;
-  --color-green-600: #0d9488;
-  --color-green-700: #0f766e;
-  --color-green-800: #115e59;
-  --color-green-900: #134e4a;
-  --color-green-950: #042f2e;
+  --color-green-50: #eff6ff;
+  --color-green-100: #dbeafe;
+  --color-green-200: #bfdbfe;
+  --color-green-300: #93c5fd;
+  --color-green-400: #60a5fa;
+  --color-green-500: #3b82f6;
+  --color-green-600: #2563eb;
+  --color-green-700: #1d4ed8;
+  --color-green-800: #1e40af;
+  --color-green-900: #1e3a8a;
+  --color-green-950: #172554;
 
-  --color-emerald-50: #f0fdfa;
-  --color-emerald-100: #ccfbf1;
-  --color-emerald-200: #99f6e4;
-  --color-emerald-300: #5eead4;
-  --color-emerald-400: #2dd4bf;
-  --color-emerald-500: #14b8a6;
-  --color-emerald-600: #0d9488;
-  --color-emerald-700: #0f766e;
-  --color-emerald-800: #115e59;
-  --color-emerald-900: #134e4a;
-  --color-emerald-950: #042f2e;
+  --color-emerald-50: #eff6ff;
+  --color-emerald-100: #dbeafe;
+  --color-emerald-200: #bfdbfe;
+  --color-emerald-300: #93c5fd;
+  --color-emerald-400: #60a5fa;
+  --color-emerald-500: #3b82f6;
+  --color-emerald-600: #2563eb;
+  --color-emerald-700: #1d4ed8;
+  --color-emerald-800: #1e40af;
+  --color-emerald-900: #1e3a8a;
+  --color-emerald-950: #172554;
+
+  --color-teal-50: #eff6ff;
+  --color-teal-100: #dbeafe;
+  --color-teal-200: #bfdbfe;
+  --color-teal-300: #93c5fd;
+  --color-teal-400: #60a5fa;
+  --color-teal-500: #3b82f6;
+  --color-teal-600: #2563eb;
+  --color-teal-700: #1d4ed8;
+  --color-teal-800: #1e40af;
+  --color-teal-900: #1e3a8a;
+  --color-teal-950: #172554;
+
+  --color-indigo-50: #eff6ff;
+  --color-indigo-100: #dbeafe;
+  --color-indigo-200: #bfdbfe;
+  --color-indigo-300: #93c5fd;
+  --color-indigo-400: #60a5fa;
+  --color-indigo-500: #3b82f6;
+  --color-indigo-600: #2563eb;
+  --color-indigo-700: #1d4ed8;
+  --color-indigo-800: #1e40af;
+  --color-indigo-900: #1e3a8a;
+  --color-indigo-950: #172554;
+
+  --color-cyan-50: #eff6ff;
+  --color-cyan-100: #dbeafe;
+  --color-cyan-200: #bfdbfe;
+  --color-cyan-300: #93c5fd;
+  --color-cyan-400: #60a5fa;
+  --color-cyan-500: #3b82f6;
+  --color-cyan-600: #2563eb;
+  --color-cyan-700: #1d4ed8;
+  --color-cyan-800: #1e40af;
+  --color-cyan-900: #1e3a8a;
+  --color-cyan-950: #172554;
+
+  --color-success-50: #f0fdf4;
+  --color-success-100: #dcfce7;
+  --color-success-200: #bbf7d0;
+  --color-success-300: #86efac;
+  --color-success-400: #4ade80;
+  --color-success-500: #22c55e;
+  --color-success-600: #16a34a;
+  --color-success-700: #15803d;
+  --color-success-800: #166534;
+  --color-success-900: #14532d;
+  --color-success-950: #052e16;
 
   --color-gray-50: #f8fafc;
   --color-gray-100: #f1f5f9;
@@ -43,6 +93,18 @@
   --color-gray-800: #1e293b;
   --color-gray-900: #0f172a;
   --color-gray-950: #020617;
+
+  --color-slate-50: #f8fafc;
+  --color-slate-100: #f1f5f9;
+  --color-slate-200: #e2e8f0;
+  --color-slate-300: #cbd5e1;
+  --color-slate-400: #94a3b8;
+  --color-slate-500: #64748b;
+  --color-slate-600: #475569;
+  --color-slate-700: #334155;
+  --color-slate-800: #1e293b;
+  --color-slate-900: #0f172a;
+  --color-slate-950: #020617;
 }
 
 @theme inline {
@@ -97,56 +159,56 @@
   --card-foreground: oklch(0.145 0 0);
   --popover: oklch(1 0 0);
   --popover-foreground: oklch(0.145 0 0);
-  --primary: oklch(0.600 0.118 184.7);
+  --primary: oklch(0.623 0.214 259.8);
   --primary-foreground: oklch(0.985 0 0);
   --secondary: oklch(0.97 0 0);
   --secondary-foreground: oklch(0.205 0 0);
   --muted: oklch(0.97 0 0);
   --muted-foreground: oklch(0.556 0 0);
-  --accent: oklch(0.962 0.018 272.3);
-  --accent-foreground: oklch(0.511 0.230 277);
+  --accent: oklch(0.97 0.014 254);
+  --accent-foreground: oklch(0.488 0.217 264);
   --destructive: oklch(0.577 0.245 27.325);
   --border: oklch(0.922 0 0);
   --input: oklch(0.922 0 0);
-  --ring: oklch(0.600 0.118 184.7);
-  --chart-1: oklch(0.600 0.118 184.7);
-  --chart-2: oklch(0.585 0.233 277.1);
-  --chart-3: oklch(0.685 0.169 237.3);
+  --ring: oklch(0.623 0.214 259.8);
+  --chart-1: oklch(0.623 0.214 259.8);
+  --chart-2: oklch(0.546 0.245 262.9);
+  --chart-3: oklch(0.627 0.170 149.2);
   --chart-4: oklch(0.769 0.188 70.08);
   --chart-5: oklch(0.645 0.246 16.439);
   --sidebar: oklch(0.985 0 0);
   --sidebar-foreground: oklch(0.145 0 0);
-  --sidebar-primary: oklch(0.600 0.118 184.7);
+  --sidebar-primary: oklch(0.623 0.214 259.8);
   --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.962 0.018 272.3);
-  --sidebar-accent-foreground: oklch(0.511 0.230 277);
+  --sidebar-accent: oklch(0.97 0.014 254);
+  --sidebar-accent-foreground: oklch(0.488 0.217 264);
   --sidebar-border: oklch(0.922 0 0);
-  --sidebar-ring: oklch(0.600 0.118 184.7);
-  --green-custom: #0d9488;
-  --green-custom-hover: #0f766e;
-  /* Brand palette: teal primary, indigo secondary */
-  --brand-primary: #0d9488;
-  --brand-primary-hover: #0f766e;
-  --brand-primary-soft: #f0fdfa;
-  --brand-secondary: #6366f1;
-  --brand-secondary-hover: #4f46e5;
-  --brand-secondary-soft: #eef2ff;
+  --sidebar-ring: oklch(0.623 0.214 259.8);
+  --green-custom: #3b82f6;
+  --green-custom-hover: #2563eb;
+  /* Brand palette: deep blue primary, warm amber secondary */
+  --brand-primary: #3b82f6;
+  --brand-primary-hover: #2563eb;
+  --brand-primary-soft: #eff6ff;
+  --brand-secondary: #f59e0b;
+  --brand-secondary-hover: #d97706;
+  --brand-secondary-soft: #fffbeb;
   --brand-blue: #2563eb;
   --brand-blue-soft: #dbeafe;
   /* Admin palette defaults (light); ThemeContext sets the same at runtime */
-  --admin-primary: #0d9488;
-  --admin-primaryHover: #0f766e;
-  --admin-primarySoft: #e6f6f4;
-  --admin-accent: #6366f1;
-  --admin-accentHover: #4f46e5;
-  --admin-accentSoft: #eef2ff;
-  --admin-surface: #dcefea;
-  --admin-surfaceMuted: #e7f4f1;
+  --admin-primary: #3b82f6;
+  --admin-primaryHover: #2563eb;
+  --admin-primarySoft: #eff6ff;
+  --admin-accent: #f59e0b;
+  --admin-accentHover: #d97706;
+  --admin-accentSoft: #fffbeb;
+  --admin-surface: #f8fafc;
+  --admin-surfaceMuted: #f1f5f9;
   --admin-surfaceAlt: #ffffff;
-  --admin-border: #c6e3dc;
-  --admin-text: #0f2422;
-  --admin-mutedText: #557a74;
-  --admin-cardShadow: 0 15px 40px rgba(15, 60, 70, 0.08);
+  --admin-border: #e2e8f0;
+  --admin-text: #1e293b;
+  --admin-mutedText: #64748b;
+  --admin-cardShadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 12px 32px -12px rgba(37, 99, 235, 0.10);
   --admin-onPrimary: #ffffff;
 }
 
@@ -159,54 +221,54 @@ html[lang="ta"] {
 }
 
 .dark {
-  --background: #0a1416;
-  --foreground: #e6f2f1;
-  --card: #15302f;
-  --card-foreground: #e6f2f1;
-  --popover: #15302f;
-  --popover-foreground: #e6f2f1;
-  --primary: oklch(0.777 0.152 181.9);
+  --background: #0f172a;
+  --foreground: #f1f5f9;
+  --card: #1e293b;
+  --card-foreground: #f1f5f9;
+  --popover: #1e293b;
+  --popover-foreground: #f1f5f9;
+  --primary: oklch(0.623 0.214 259.8);
   --primary-foreground: oklch(0.985 0 0);
-  --secondary: #173232;
-  --secondary-foreground: #e6f2f1;
-  --muted: #173232;
-  --muted-foreground: #8fb0ab;
-  --accent: oklch(0.300 0.060 277);
-  --accent-foreground: oklch(0.785 0.115 274.7);
+  --secondary: #1e293b;
+  --secondary-foreground: #f1f5f9;
+  --muted: #1e293b;
+  --muted-foreground: #94a3b8;
+  --accent: oklch(0.30 0.06 259);
+  --accent-foreground: oklch(0.80 0.11 259);
   --destructive: oklch(0.704 0.191 22.216);
-  --border: #1d3a3a;
-  --input: #244644;
-  --ring: oklch(0.777 0.152 181.9);
-  --chart-1: oklch(0.777 0.152 181.9);
-  --chart-2: oklch(0.673 0.182 276.9);
+  --border: #334155;
+  --input: #334155;
+  --ring: oklch(0.623 0.214 259.8);
+  --chart-1: oklch(0.623 0.214 259.8);
+  --chart-2: oklch(0.708 0.165 254.6);
   --chart-3: oklch(0.769 0.188 70.08);
   --chart-4: oklch(0.627 0.265 303.9);
   --chart-5: oklch(0.645 0.246 16.439);
-  --sidebar: #0a1416;
-  --sidebar-foreground: #e6f2f1;
-  --sidebar-primary: oklch(0.777 0.152 181.9);
+  --sidebar: #0f172a;
+  --sidebar-foreground: #f1f5f9;
+  --sidebar-primary: oklch(0.623 0.214 259.8);
   --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.300 0.060 277);
-  --sidebar-accent-foreground: oklch(0.785 0.115 274.7);
+  --sidebar-accent: oklch(0.30 0.06 259);
+  --sidebar-accent-foreground: oklch(0.80 0.11 259);
   --sidebar-border: oklch(1 0 0 / 10%);
-  --sidebar-ring: oklch(0.777 0.152 181.9);
-  --green-custom: #0d9488;
-  --green-custom-hover: #0f766e;
+  --sidebar-ring: oklch(0.623 0.214 259.8);
+  --green-custom: #3b82f6;
+  --green-custom-hover: #2563eb;
   /* Admin palette overrides (dark) */
-  --admin-primary: #2dd4bf;
-  --admin-primaryHover: #5eead4;
-  --admin-primarySoft: rgba(45, 212, 191, 0.14);
-  --admin-accent: #818cf8;
-  --admin-accentHover: #a5b4fc;
-  --admin-accentSoft: rgba(129, 140, 248, 0.16);
-  --admin-surface: #0a1416;
-  --admin-surfaceMuted: #0f1d20;
-  --admin-surfaceAlt: #15302f;
-  --admin-border: #1d3a3a;
-  --admin-text: #e6f2f1;
-  --admin-mutedText: #8fb0ab;
+  --admin-primary: #3b82f6;
+  --admin-primaryHover: #60a5fa;
+  --admin-primarySoft: rgba(59, 130, 246, 0.16);
+  --admin-accent: #f59e0b;
+  --admin-accentHover: #fbbf24;
+  --admin-accentSoft: rgba(245, 158, 11, 0.16);
+  --admin-surface: #0f172a;
+  --admin-surfaceMuted: #1e293b;
+  --admin-surfaceAlt: #1e293b;
+  --admin-border: #334155;
+  --admin-text: #f1f5f9;
+  --admin-mutedText: #94a3b8;
   --admin-cardShadow: 0 10px 30px -12px rgba(0, 0, 0, 0.6);
-  --admin-onPrimary: #042f2e;
+  --admin-onPrimary: #ffffff;
 }
 
 
@@ -362,11 +424,11 @@ html[lang="ta"] {
   padding: 2px;
   background: linear-gradient(
     90deg,
-    #14b8a6,
-    #38bdf8,
-    #6366f1,
-    #a78bfa,
-    #14b8a6
+    #3b82f6,
+    #60a5fa,
+    #93c5fd,
+    #bfdbfe,
+    #3b82f6
   );
   background-size: 300% 300%;
   animation: rainbow-border-flow 14s linear infinite;
@@ -444,14 +506,14 @@ html[lang="ta"] {
   background: var(--admin-surface) !important;
 }
 
-/* The page card holding each list/table: a solid soft-teal fill (the
-   strongest tone of the old header glow). */
+/* The page card holding each list/table: a clean white surface on the
+   soft lavender-gray page background. */
 .app-card-bg {
-  background: #e2f8f5 !important;
+  background: #ffffff !important;
 }
 
 .dark .app-card-bg {
-  background: #102427 !important;
+  background: #1e293b !important;
 }
 
 /* Some pages wrap their content in a light grey tint; inside the card that
@@ -611,7 +673,7 @@ body .bg-green-custom:not(:disabled):hover,
 body .btn-primary:not(:disabled):hover {
   background: var(--admin-primaryHover) !important;
   border-color: var(--admin-primaryHover) !important;
-  box-shadow: 0 6px 16px -6px rgba(13, 148, 136, 0.55);
+  box-shadow: 0 6px 16px -6px rgba(91, 78, 224, 0.55);
 }
 
 body .p-button:not(.p-button-text):not(.p-button-outlined):not(.p-button-link) .p-button-icon,
@@ -756,12 +818,12 @@ body .p-paginator .p-paginator-pages .p-paginator-page.p-highlight {
   border-color: var(--admin-primary);
   color: #fff !important;
   font-weight: 600;
-  box-shadow: 0 6px 16px -6px rgba(13, 148, 136, 0.6);
+  box-shadow: 0 6px 16px -6px rgba(37, 99, 235, 0.6);
 }
 
 .dark .p-paginator .p-paginator-pages .p-paginator-page.p-highlight {
-  color: #042f2e !important;
-  box-shadow: 0 0 0 4px rgba(45, 212, 191, 0.12);
+  color: #ffffff !important;
+  box-shadow: 0 0 0 4px rgba(96, 165, 250, 0.12);
 }
 
 body .p-paginator .p-paginator-first.p-disabled,
@@ -844,8 +906,8 @@ body .p-datatable .p-datatable-loading-overlay .p-datatable-loading-icon {
   height: 1.5rem;
   margin-right: -2.75rem;
   border-radius: 9999px;
-  border: 3px solid rgb(20 184 166 / 0.25);
-  border-top-color: #14b8a6;
+  border: 3px solid rgb(59 130 246 / 0.25);
+  border-top-color: #3b82f6;
 }
 body .p-datatable .p-datatable-loading-overlay .p-datatable-loading-icon > * {
   display: none;
@@ -856,7 +918,7 @@ body .p-datatable .p-datatable-loading-overlay::after {
   border: 1px solid rgb(255 255 255 / 0.7);
   border-radius: 1rem;
   background: rgb(255 255 255 / 0.9);
-  box-shadow: 0 20px 50px -20px rgba(15, 60, 70, 0.45);
+  box-shadow: 0 20px 50px -20px rgba(40, 32, 110, 0.35);
   color: #1f2937;
   font-size: 0.875rem;
   font-weight: 600;
@@ -869,11 +931,589 @@ html[lang="hi"] body .p-datatable .p-datatable-loading-overlay::after {
   content: "कृपया प्रतीक्षा करें…";
 }
 .dark .p-datatable .p-datatable-loading-overlay .p-datatable-loading-icon {
-  border-color: rgb(94 234 212 / 0.2);
-  border-top-color: #5eead4;
+  border-color: rgb(96 165 250 / 0.2);
+  border-top-color: #60a5fa;
 }
 .dark .p-datatable .p-datatable-loading-overlay::after {
   border-color: rgb(255 255 255 / 0.1);
-  background: rgb(21 48 47 / 0.95);
+  background: rgb(24 23 42 / 0.95);
   color: #fff;
+}
+
+/* ==========================================================================
+   UI redesign kit (UI_REDESIGN_PLAN.md, phase 0)
+   Shared motion + surface rules for ExpandableDataTable, StatCard,
+   FormDrawer/FormSection, the confirm dialog and toasts. Colours come from
+   the existing tokens; nothing here introduces a new palette.
+   ========================================================================== */
+:root {
+  --iwms-ease: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes iwms-rise {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes iwms-shake {
+  10%, 90% { transform: translateX(-2px); }
+  20%, 80% { transform: translateX(4px); }
+  30%, 50%, 70% { transform: translateX(-7px); }
+  40%, 60% { transform: translateX(7px); }
+}
+@keyframes iwms-blink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.25; }
+}
+@keyframes iwms-toast-progress {
+  from { transform: scaleX(1); }
+  to { transform: scaleX(0); }
+}
+
+.iwms-shake { animation: iwms-shake 0.4s; }
+.iwms-blink { animation: iwms-blink 1.4s ease-in-out infinite; }
+
+/* --- Expandable table: staggered row entrance, no sideways scroll --- */
+.iwms-xtable .p-datatable-wrapper { overflow-x: hidden !important; }
+.iwms-xtable .p-datatable-tbody > tr:not(.p-datatable-row-expansion):not(.p-datatable-emptymessage) {
+  animation: iwms-rise 0.4s var(--iwms-ease) both;
+}
+.iwms-xtable .p-datatable-tbody > tr:nth-child(2) { animation-delay: 0.03s; }
+.iwms-xtable .p-datatable-tbody > tr:nth-child(3) { animation-delay: 0.06s; }
+.iwms-xtable .p-datatable-tbody > tr:nth-child(4) { animation-delay: 0.09s; }
+.iwms-xtable .p-datatable-tbody > tr:nth-child(5) { animation-delay: 0.12s; }
+.iwms-xtable .p-datatable-tbody > tr:nth-child(6) { animation-delay: 0.15s; }
+.iwms-xtable .p-datatable-tbody > tr:nth-child(7) { animation-delay: 0.18s; }
+.iwms-xtable .p-datatable-tbody > tr:nth-child(8) { animation-delay: 0.21s; }
+.iwms-xtable .p-datatable-tbody > tr:nth-child(9) { animation-delay: 0.24s; }
+.iwms-xtable .p-datatable-tbody > tr:nth-child(n + 10) { animation-delay: 0.27s; }
+.iwms-xtable .p-datatable-tbody > tr > td {
+  overflow-wrap: anywhere;
+  vertical-align: middle;
+}
+.iwms-xtable .p-datatable-tbody > tr.p-datatable-row-expansion > td {
+  padding: 0 !important;
+  background: var(--color-gray-50);
+}
+.dark .iwms-xtable .p-datatable-tbody > tr.p-datatable-row-expansion > td {
+  background: rgb(255 255 255 / 0.03);
+}
+.iwms-xtable .p-datatable-tbody > tr.iwms-row-expanded > td {
+  background: var(--brand-primary-soft);
+}
+.dark .iwms-xtable .p-datatable-tbody > tr.iwms-row-expanded > td {
+  background: rgb(154 142 247 / 0.10);
+}
+/* --- Phone layout for every stack-mode table (SafeDataTable's default) ---
+   PrimeReact 10 only injects its own "stack" media CSS from an *update*
+   effect, so on first mount it never applies and tables silently fell back
+   to sideways scrolling on phones. These static rules do the job instead:
+   below 768px each row becomes a card of "Label  value" lines. */
+@media (max-width: 768px) {
+  .p-datatable-responsive-stack > .p-datatable-wrapper > .p-datatable-table {
+    display: block;
+    width: 100% !important;
+    min-width: 0 !important;
+    table-layout: auto !important;
+  }
+  .p-datatable-responsive-stack > .p-datatable-wrapper > .p-datatable-table > .p-datatable-thead,
+  .p-datatable-responsive-stack > .p-datatable-wrapper > .p-datatable-table > .p-datatable-tfoot {
+    display: none;
+  }
+  .p-datatable-responsive-stack > .p-datatable-wrapper > .p-datatable-table > .p-datatable-tbody {
+    display: flex;
+    flex-direction: column;
+    gap: 0.625rem;
+    padding: 0.5rem 0;
+  }
+  .p-datatable-responsive-stack > .p-datatable-wrapper > .p-datatable-table > .p-datatable-tbody > tr {
+    display: block;
+    border: 1px solid var(--color-gray-200);
+    border-radius: 0.75rem;
+    overflow: hidden;
+    background: var(--card);
+  }
+  .dark .p-datatable-responsive-stack > .p-datatable-wrapper > .p-datatable-table > .p-datatable-tbody > tr {
+    border-color: rgb(255 255 255 / 0.1);
+  }
+  .p-datatable-responsive-stack > .p-datatable-wrapper > .p-datatable-table > .p-datatable-tbody > tr > td {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    width: 100% !important;
+    min-width: 0;
+    border-width: 0 !important;
+    border-bottom: 1px dashed var(--color-gray-100) !important;
+    padding: 0.5rem 0.875rem !important;
+    text-align: right !important;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .p-datatable-responsive-stack > .p-datatable-wrapper > .p-datatable-table > .p-datatable-tbody > tr > td:last-child {
+    border-bottom: 0 !important;
+  }
+  .p-datatable-responsive-stack > .p-datatable-wrapper > .p-datatable-table > .p-datatable-tbody > tr > td > .p-column-title {
+    display: block;
+    flex-shrink: 0;
+    max-width: 45%;
+    text-align: left;
+    font-size: 0.6875rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--color-gray-400);
+  }
+  .p-datatable-responsive-stack > .p-datatable-wrapper > .p-datatable-table > .p-datatable-tbody > tr > td > .p-column-title:empty {
+    display: none;
+  }
+  /* Empty message and expand panels span the whole card. */
+  .p-datatable-responsive-stack > .p-datatable-wrapper > .p-datatable-table > .p-datatable-tbody > tr.p-datatable-emptymessage > td,
+  .p-datatable-responsive-stack > .p-datatable-wrapper > .p-datatable-table > .p-datatable-tbody > tr.p-datatable-row-expansion > td {
+    display: block;
+    text-align: left !important;
+    padding: 0 !important;
+  }
+  .p-datatable-responsive-stack > .p-datatable-wrapper > .p-datatable-table > .p-datatable-tbody > tr.p-datatable-emptymessage > td {
+    padding: 1rem !important;
+    text-align: center !important;
+  }
+  /* An expand panel reads as the bottom of its row's card. */
+  .iwms-xtable.p-datatable-responsive-stack .p-datatable-tbody > tr.iwms-row-expanded {
+    border-bottom-left-radius: 0;
+    border-bottom-right-radius: 0;
+  }
+  .iwms-xtable.p-datatable-responsive-stack .p-datatable-tbody > tr.p-datatable-row-expansion {
+    margin-top: -0.625rem;
+    border-top: 0;
+    border-top-left-radius: 0;
+    border-top-right-radius: 0;
+  }
+  /* The chevron cell: left-aligned "Details ›" line at the top of the card. */
+  .iwms-xtable.p-datatable-responsive-stack .p-datatable-tbody > tr > td:first-child:not([colspan]) {
+    justify-content: flex-start;
+    background: var(--color-gray-50);
+  }
+  .dark .iwms-xtable.p-datatable-responsive-stack .p-datatable-tbody > tr > td:first-child:not([colspan]) {
+    background: rgb(255 255 255 / 0.03);
+  }
+}
+
+/* --- Toasts (sonner): accent border by type + auto-dismiss progress bar --- */
+[data-sonner-toast][data-type] {
+  border-left-width: 4px !important;
+  overflow: hidden;
+}
+[data-sonner-toast][data-type="success"] { border-left-color: var(--color-success-600) !important; }
+[data-sonner-toast][data-type="error"] { border-left-color: #dc2626 !important; }
+[data-sonner-toast][data-type="warning"] { border-left-color: #d97706 !important; }
+[data-sonner-toast][data-type="info"] { border-left-color: var(--brand-blue) !important; }
+[data-sonner-toast][data-type="success"] [data-icon] { color: var(--color-success-600); }
+[data-sonner-toast][data-type="error"] [data-icon] { color: #dc2626; }
+[data-sonner-toast][data-type="warning"] [data-icon] { color: #d97706; }
+[data-sonner-toast][data-type="info"] [data-icon] { color: var(--brand-blue); }
+[data-sonner-toast]::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  background: currentColor;
+  opacity: 0.25;
+  transform-origin: left;
+  animation: iwms-toast-progress var(--iwms-toast-duration, 4000ms) linear forwards;
+}
+[data-sonner-toast][data-type="success"]::after { background: var(--color-success-600); opacity: 0.5; }
+[data-sonner-toast][data-type="error"]::after { background: #dc2626; opacity: 0.5; }
+[data-sonner-toast][data-type="warning"]::after { background: #d97706; opacity: 0.5; }
+[data-sonner-toast][data-type="info"]::after { background: var(--brand-blue); opacity: 0.5; }
+/* sonner pauses its timer while the stack is hovered; pause the bar too. */
+[data-sonner-toaster]:hover [data-sonner-toast]::after,
+[data-sonner-toast][data-expanded="true"]:hover::after {
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .iwms-xtable .p-datatable-tbody > tr,
+  .iwms-shake,
+  .iwms-blink,
+  [data-sonner-toast]::after {
+    animation: none !important;
+  }
+}
+
+/* --- Modern list table (SafeDataTable toolbar="modern"; redesign) ---
+   Compact rows, horizontal lines only, report + rows-per-page on the left
+   and page links on the right. Desktop only: phones keep the card layout. */
+.iwms-modern-table .p-datatable .p-datatable-header {
+  background: transparent !important;
+  border: 0 !important;
+  padding: 0 0 0.75rem !important;
+}
+@media (min-width: 769px) {
+  .iwms-modern-table .p-datatable .p-datatable-thead > tr > th {
+    background: var(--color-gray-50) !important;
+    color: var(--color-gray-700) !important;
+    font-size: 12.5px;
+    font-weight: 700;
+    padding: 0.7rem 0.9rem !important;
+    border-width: 0 0 1px 0 !important;
+    border-color: var(--color-gray-200) !important;
+  }
+  .iwms-modern-table .p-datatable .p-datatable-tbody > tr:not(.p-datatable-row-expansion) {
+    background: var(--card) !important;
+  }
+  .iwms-modern-table .p-datatable .p-datatable-tbody > tr > td {
+    font-size: 13px;
+    padding: 0.6rem 0.9rem !important;
+    border-width: 0 0 1px 0 !important;
+    border-color: var(--color-gray-100) !important;
+  }
+  .iwms-modern-table .p-datatable .p-datatable-tbody > tr:not(.p-datatable-row-expansion):not(.iwms-row-expanded):hover > td {
+    background: var(--color-gray-50) !important;
+  }
+  /* The table card = rows + paginator; the toolbar and filter row sit
+     above it, outside the border (PrimeReact puts them inside the root). */
+  .iwms-modern-table .p-datatable > .p-datatable-wrapper {
+    border: 1px solid var(--color-gray-200);
+    border-radius: 0.75rem 0.75rem 0 0;
+    background: var(--card);
+  }
+  .iwms-modern-table .p-datatable > .p-datatable-wrapper:last-child {
+    border-radius: 0.75rem;
+  }
+  .iwms-modern-table .p-datatable > .p-paginator {
+    border: 1px solid var(--color-gray-200) !important;
+    border-top: 0 !important;
+    border-radius: 0 0 0.75rem 0.75rem;
+    background: var(--card) !important;
+    padding: 0.6rem 0.9rem !important;
+  }
+  .dark .iwms-modern-table .p-datatable .p-datatable-thead > tr > th {
+    background: rgb(255 255 255 / 0.03) !important;
+    color: var(--admin-text) !important;
+    border-color: var(--admin-border) !important;
+  }
+  .dark .iwms-modern-table .p-datatable .p-datatable-tbody > tr > td {
+    border-color: var(--admin-border) !important;
+  }
+  .dark .iwms-modern-table .p-datatable .p-datatable-tbody > tr:not(.p-datatable-row-expansion):not(.iwms-row-expanded):hover > td {
+    background: rgb(255 255 255 / 0.03) !important;
+  }
+  .dark .iwms-modern-table .p-datatable > .p-datatable-wrapper,
+  .dark .iwms-modern-table .p-datatable > .p-paginator {
+    border-color: var(--admin-border) !important;
+  }
+}
+.iwms-modern-table .p-paginator {
+  justify-content: flex-start !important;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  padding: 0.75rem 0.25rem 0.25rem !important;
+  font-size: 13px;
+  background: transparent !important;
+  border: 0 !important;
+}
+.iwms-modern-table .p-paginator .p-paginator-current {
+  font-weight: 500;
+}
+.iwms-modern-table .p-paginator .p-dropdown {
+  height: 2rem;
+  margin-left: 0.25rem;
+}
+.iwms-modern-table .p-paginator .p-paginator-first {
+  margin-left: auto;
+}
+@media (max-width: 640px) {
+  .iwms-modern-table .p-paginator {
+    justify-content: center !important;
+  }
+  .iwms-modern-table .p-paginator .p-paginator-first {
+    margin-left: 0;
+  }
+}
+/* Modern toolbar: search box matches the 36px / 13px toolbar controls. */
+.iwms-modern-table .iwms-list-header div:has(> .pi-search) {
+  height: 2.25rem !important;
+  width: 100% !important;
+  border-radius: 0.5rem;
+  border-color: var(--color-gray-200);
+  box-shadow: none;
+  transition: border-color 0.2s, box-shadow 0.2s;
+}
+.iwms-modern-table .iwms-list-header div:has(> .pi-search):focus-within {
+  border-color: var(--brand-primary);
+  box-shadow: 0 0 0 4px rgb(37 99 235 / 0.12);
+}
+.iwms-modern-table .iwms-list-header div:has(> .pi-search) input {
+  font-size: 13px !important;
+}
+.iwms-modern-table .iwms-list-header div:has(> .pi-search) .pi-search {
+  font-size: 0.8rem;
+}
+.dark .iwms-modern-table .iwms-list-header div:has(> .pi-search) {
+  border-color: var(--admin-border);
+}
+.iwms-modern-table .p-paginator .p-dropdown {
+  border: 1px solid var(--color-gray-200) !important;
+  border-radius: 0.5rem !important;
+  align-items: center;
+}
+.iwms-modern-table .p-paginator .p-dropdown .p-dropdown-label {
+  padding: 0 0.25rem 0 0.6rem !important;
+  font-size: 13px;
+}
+.dark .iwms-modern-table .p-paginator .p-dropdown {
+  border-color: var(--admin-border) !important;
+}
+
+/* Modern list: the PrimeReact root carries no frame of its own. */
+body .iwms-modern-table .p-datatable,
+.dark .iwms-modern-table .p-datatable {
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  overflow: visible;
+}
+
+/* Inline filter row: one-line compact controls (labels kept for screen readers). */
+.iwms-inline-filters > * > p:first-child,
+.iwms-inline-filters label {
+  position: absolute !important;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+.iwms-inline-filters > * {
+  margin: 0 !important;
+}
+.iwms-inline-filters .grid {
+  display: flex !important;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.iwms-inline-filters .grid > * {
+  min-width: 170px;
+}
+.iwms-inline-filters button[role="combobox"],
+.iwms-inline-filters select,
+.iwms-inline-filters [role="radiogroup"] > button {
+  height: 2.25rem !important;
+  font-size: 13px !important;
+  font-weight: 600;
+  border-radius: 0.5rem !important;
+}
+.iwms-inline-filters [role="radiogroup"] {
+  gap: 0.25rem;
+}
+
+/* Modern list Fullscreen: toolbar + filters on top, the table card fills the
+   rest of the window with the paginator pinned to its bottom. */
+.iwms-fullscreen {
+  display: flex;
+  flex-direction: column;
+}
+.iwms-fullscreen > .p-datatable {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.iwms-fullscreen > .p-datatable > .p-datatable-wrapper {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto !important;
+}
+.iwms-inline-filters .grid > * {
+  flex: 0 0 auto;
+  width: 200px !important;
+  max-width: 100%;
+}
+@media (max-width: 640px) {
+  .iwms-inline-filters .grid > * {
+    flex: 1 1 140px;
+    width: auto !important;
+  }
+}
+/* Single-dropdown filters (Status, Type …) match the Company/Project width. */
+.iwms-inline-filters > *:not(:has(.grid)) {
+  width: 180px;
+}
+@media (max-width: 640px) {
+  .iwms-inline-filters > *:not(:has(.grid)) {
+    width: 100%;
+  }
+}
+
+/* Forms rendered inside a FormDrawer keep their own action bar pinned to the
+   bottom of the sheet at every width (on pages it is only sticky on phones). */
+[data-form-drawer] form > .sticky.bottom-0 {
+  position: sticky !important;
+  bottom: -1.25rem;
+  margin: 0 -1.5rem -1.25rem !important;
+  padding: 0.75rem 1.5rem !important;
+  border-top: 1px solid var(--color-gray-200) !important;
+  background: color-mix(in oklab, var(--background) 95%, transparent) !important;
+  justify-content: flex-end;
+  z-index: 10;
+}
+@media (max-width: 640px) {
+  [data-form-drawer] form > .sticky.bottom-0 {
+    bottom: -1rem;
+    margin: 0 -1rem -1rem !important;
+    padding: 0.75rem 1rem !important;
+  }
+}
+.dark [data-form-drawer] form > .sticky.bottom-0 {
+  border-color: var(--admin-border) !important;
+}
+
+/* Accessibility preferences (set from the user menu, see utils/accessibilityPrefs.ts) */
+html[data-text-size="sm"] { font-size: 93.75%; }
+html[data-text-size="lg"] { font-size: 112.5%; }
+html[data-text-size="xl"] { font-size: 125%; }
+html[lang="ta"][data-text-size="sm"] { font-size: 84%; }
+html[lang="ta"][data-text-size="lg"] { font-size: 101%; }
+html[lang="ta"][data-text-size="xl"] { font-size: 112.5%; }
+/* Font choice (Appearance > Font). Tamil keeps its own font order. */
+html[data-font="ibm-plex-sans"]:not([lang="ta"]) { --app-font-family: "IBM Plex Sans", "Noto Sans Tamil", "Noto Sans Devanagari", system-ui, sans-serif; }
+html[data-font="inter"]:not([lang="ta"]) { --app-font-family: "Inter", "Noto Sans Tamil", "Noto Sans Devanagari", system-ui, sans-serif; }
+html[data-font="roboto"]:not([lang="ta"]) { --app-font-family: "Roboto", "Noto Sans Tamil", "Noto Sans Devanagari", system-ui, sans-serif; }
+html[data-font="nunito"]:not([lang="ta"]) { --app-font-family: "Nunito", "Noto Sans Tamil", "Noto Sans Devanagari", system-ui, sans-serif; }
+html[data-font="work-sans"]:not([lang="ta"]) { --app-font-family: "Work Sans", "Noto Sans Tamil", "Noto Sans Devanagari", system-ui, sans-serif; }
+html[data-font] { --font-sans: var(--app-font-family); font-family: var(--app-font-family); }
+html[data-reduce-motion="true"] *,
+html[data-reduce-motion="true"] *::before,
+html[data-reduce-motion="true"] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
+}
+
+/* ── Theme switch: sun / moon orb + circular reveal (see lib/themeTransition.ts) ── */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+::view-transition-new(root) {
+  z-index: 2;
+}
+.theme-switching *,
+.theme-switching *::before,
+.theme-switching *::after {
+  transition: none !important;
+}
+
+.theme-orb {
+  position: fixed;
+  z-index: 2147483647;
+  width: 72px;
+  height: 72px;
+  margin: -36px 0 0 -36px;
+  pointer-events: none;
+  perspective: 240px;
+  /* Own transition layer so the orb stays above the reveal and keeps animating */
+  view-transition-name: theme-orb;
+  animation: theme-orb-rise 0.6s cubic-bezier(0.34, 1.4, 0.64, 1) both;
+}
+::view-transition-group(theme-orb),
+::view-transition-old(theme-orb),
+::view-transition-new(theme-orb) {
+  animation: none;
+}
+::view-transition-old(theme-orb) {
+  display: none;
+}
+::view-transition-group(theme-orb) {
+  z-index: 3;
+}
+.theme-orb svg {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  transform-style: preserve-3d;
+}
+.theme-orb--leaving {
+  animation: theme-orb-leave 0.2s ease-in forwards;
+}
+
+/* Sun: glowing sphere, rays spinning in a tilted plane */
+.theme-orb--sun {
+  filter: drop-shadow(0 6px 8px color-mix(in oklab, var(--color-orange-700) 45%, transparent)) drop-shadow(0 0 18px var(--color-amber-300))
+    drop-shadow(0 0 36px var(--color-amber-500));
+}
+.theme-orb--sun svg {
+  animation: theme-orb-tilt 0.6s ease-out both;
+}
+.theme-orb--sun .theme-orb__rays {
+  transform-box: view-box;
+  transform-origin: 32px 32px;
+  animation: theme-orb-spin 1.2s linear infinite, theme-orb-rays 0.6s ease-out both;
+}
+
+/* Moon: shaded crescent that rolls in with a 3D turn */
+.theme-orb--moon {
+  filter: drop-shadow(0 6px 8px color-mix(in oklab, var(--color-slate-900) 55%, transparent)) drop-shadow(0 0 14px var(--color-indigo-300))
+    drop-shadow(0 0 30px var(--color-indigo-500));
+}
+.theme-orb--moon svg {
+  transform-origin: 50% 50%;
+  animation: theme-orb-roll 0.6s ease-out both;
+}
+
+@keyframes theme-orb-rise {
+  0% {
+    opacity: 0;
+    transform: translate(var(--orb-from-x, 0), var(--orb-from-y, 0)) scale(0.2);
+  }
+  40% {
+    opacity: 1;
+    transform: translate(0, 0) scale(1.2);
+  }
+  100% {
+    opacity: 1;
+    transform: translate(0, 0) scale(1);
+  }
+}
+@keyframes theme-orb-leave {
+  to { opacity: 0; transform: scale(1.6); }
+}
+@keyframes theme-orb-spin {
+  to { transform: rotate(360deg); }
+}
+@keyframes theme-orb-rays {
+  0% { opacity: 0; }
+  40% { opacity: 1; }
+}
+@keyframes theme-orb-tilt {
+  0% { transform: rotateX(55deg) rotateY(-35deg); }
+  60% { transform: rotateX(-8deg) rotateY(6deg); }
+  100% { transform: rotateX(0) rotateY(0); }
+}
+@keyframes theme-orb-roll {
+  0% { transform: rotateY(-75deg) rotateZ(-40deg); }
+  60% { transform: rotateY(10deg) rotateZ(8deg); }
+  100% { transform: rotateY(0) rotateZ(0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .theme-orb { display: none; }
+}
+
+/* ── Module open: "diamond open" (lib/screenSwitch.ts) ──
+   Copy of the old screen over the page area; a diamond hole grows in it.
+   Above the sticky module bar (z 30) and top-bar menus (z 40) so they open
+   with the page; below the sidebar (z 50) and header (z 60). */
+.module-open-ghost {
+  position: fixed;
+  z-index: 45;
+  overflow: hidden;
+  pointer-events: none;
+  background: var(--admin-surface);
+  will-change: clip-path, opacity;
 }

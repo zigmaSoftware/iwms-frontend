@@ -1,30 +1,44 @@
 import type { Staff } from "./types";
-import { createCrudRoutePaths } from "@/utils/routePaths";
 import {
   type ChangeEvent,
-  type ReactNode,
+  lazy,
+  Suspense,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
-import { useNavigate, useLocation } from "react-router-dom";
+import { useFormDrawerState } from "@/hooks/useFormDrawerState";
+
+// Add/Edit open in the right-hand sheet; loaded on first open only.
+const StaffCreationForm = lazy(() => import("./staffcreationForm"));
+import { useLocation } from "react-router-dom";
 import { adminApi } from "@/helpers/admin/registry";
 import Swal from "@/lib/notify";
 import { confirmDeleteWithReason, withDeleteReason } from "@/utils/deleteReason";
 
-import { DataTable } from "@/components/common/SafeDataTable";
 import { StackCell } from "@/components/common/TableCells";
+import {
+  AddButton,
+  ColumnVisibilityMenu,
+  ExpandableDataTable,
+  ExportSlot,
+  PageHeader,
+  StatCard,
+  StatGrid,
+  useColumnVisibility,
+  type DetailField,
+} from "@/components/common/kit";
+import { CheckCircle2, CircleSlash, MapPin, Users } from "lucide-react";
 import type {
   DataTablePageEvent,
   DataTableSortEvent,
   SortOrder,
 } from "primereact/datatable";
 import { Column } from "primereact/column";
-import { Button } from "primereact/button";
 import { useTranslation } from "react-i18next";
 
 import { ActionMenu } from "@/components/ui/ActionMenu";
-import { getEncryptedRoute } from "@/utils/routeCache";
 
 import { Switch } from "@/components/ui/switch";
 import QrPreviewDialog from "@/components/common/QrPreviewDialog";
@@ -39,10 +53,6 @@ import {
   useOptionFilter,
   type FilterPart,
 } from "@/components/filters/useOptionFilter";
-import {
-  exportRecordsToExcel,
-  getAdminScreenExcelFilename,
-} from "@/utils/exportExcel";
 import { Can } from "@/contexts/ScreenPermissionContext";
 import { useScreenAccess } from "@/contexts/screenPermission";
 
@@ -91,7 +101,8 @@ const BACKEND_ORDER_FIELD: Record<string, string> = {
 
 export default function StaffCreationList() {
   const { t } = useTranslation();
-  const navigate = useNavigate();
+  // Add/Edit open in the right-hand sheet.
+  const { drawer, openDrawer, closeDrawer } = useFormDrawerState();
   const { canEdit } = useScreenAccess();
   const { showColumn: showCol, filterPayload } = useFieldVisibility(
     "staff-masters",
@@ -161,9 +172,6 @@ export default function StaffCreationList() {
   const [globalFilterValue, setGlobalFilterValue] = useState("");
   const [globalSearchTerm, setGlobalSearchTerm] = useState("");
 
-  const { encStaffMasters, encStaffCreation } = getEncryptedRoute();
-  const { newPath: ENC_NEW_PATH, editPath: ENC_EDIT_PATH } =
-    createCrudRoutePaths(encStaffMasters, encStaffCreation);
 
   const globalFilterFields = [
     "unique_id",
@@ -370,6 +378,12 @@ export default function StaffCreationList() {
             s.unique_id === row.unique_id ? { ...s, active_status: value } : s,
           ),
         );
+        Swal.fire({
+          icon: "success",
+          title: t("common.updated_success"),
+          timer: 1500,
+          showConfirmButton: false,
+        });
       } catch (err) {
         Swal.fire(t("common.error"), t("common.update_status_failed"), "error");
       }
@@ -391,7 +405,7 @@ export default function StaffCreationList() {
     return (
       <button
         type="button"
-        className="p-1 border rounded hover:bg-gray-50 flex justify-center"
+        className="flex justify-center rounded border border-border p-1 hover:bg-gray-50 dark:hover:bg-white/5"
         onClick={() => setSelectedQrStaff(row)}
         title={t("admin.staff_creation.qr_show")}
       >
@@ -425,7 +439,7 @@ export default function StaffCreationList() {
   const actionTemplate = (row: Staff) => (
     <div className="flex justify-center">
       <ActionMenu
-        onEdit={() => navigate(ENC_EDIT_PATH(row.unique_id))}
+        onEdit={() => openDrawer(String(row.unique_id))}
         onDelete={() => void handleDelete(String(row.unique_id))}
       />
     </div>
@@ -436,7 +450,7 @@ export default function StaffCreationList() {
 
   const staffFilterField = (
     <FilterSection label="Staff">
-      <div className="grid grid-cols-2 gap-2">
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
         {showCol("salary_type") && (
           <FormSelect
             label={t("admin.staff_creation.salary_type")}
@@ -486,58 +500,121 @@ export default function StaffCreationList() {
     ...(showCol("active_status") ? [statusFilter] : []),
   ];
 
-  // Title + Create button, then the search with the Filters button and the
-  // Documents menu beside it.
-  const renderHeader = (actions: ReactNode) => (
-    <div className="space-y-4 rounded-xl border border-gray-200 bg-white p-4 shadow-sm sm:p-5">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-semibold text-gray-800">
-            {t("admin.staff_creation.title")}
-          </h1>
-          <p className="text-sm text-gray-500">
-            {t("admin.staff_creation.subtitle")}
-          </p>
-        </div>
+  const [exportSlot, setExportSlot] = useState<HTMLDivElement | null>(null);
+  const reloadCurrentPage = () => {
+    const params: Record<string, unknown> = { ...requestParams };
+    if (globalSearchTerm) params.search = globalSearchTerm;
+    return loadRows(first / rowsPerPage + 1, rowsPerPage, params, ordering);
+  };
 
-        <div className="flex flex-wrap gap-2">
-          <Can action="add">
-            <Button
-              label={t("admin.staff_creation.create")}
-              icon="pi pi-plus"
-              className="p-button-success p-button-sm"
-              onClick={() =>
-                navigate(ENC_NEW_PATH, { state: { companyUniqueId, projectId } })
-              }
-            />
-          </Can>
-        </div>
-      </div>
-
-      {/* Search + Filters / Documents */}
-      <div className="flex min-w-0 flex-wrap items-center gap-3 border-t border-gray-100 pt-3">
-        <div className="min-w-0 flex-1">
-          <FilterBar
-            searchValue={globalFilterValue}
-            onSearchChange={(value) =>
-              onGlobalFilterChange({
-                target: { value },
-              } as ChangeEvent<HTMLInputElement>)
-            }
-            searchPlaceholder={t("admin.staff_creation.search_placeholder")}
-          />
-        </div>
-        <div className="ml-auto shrink-0">{actions}</div>
-      </div>
-    </div>
+  // Optional columns (remembered per viewer); unticked ones move to the
+  // row's expand panel.
+  const columnState = useColumnVisibility(
+    "staff-creation",
+    useMemo(
+      () => [
+        { key: "unique_id", label: "Unique ID" },
+        { key: "employee", label: t("admin.staff_creation.employee_name"), locked: true },
+        { key: "site", label: t("admin.staff_creation.site_name") },
+        { key: "status", label: t("common.status"), locked: true },
+        { key: "qr", label: t("admin.staff_creation.qr_label"), defaultVisible: false },
+      ],
+      [t],
+    ),
   );
+
+  const detailGroup = t("common.ui_kit.details");
+  const detailFields: DetailField<Staff>[] = [
+    { key: "unique_id", label: "Unique ID", group: detailGroup, value: (row) => row.unique_id || row.staff_unique_id, hidden: columnState.isVisible("unique_id") },
+    { key: "staff_id", label: "Staff ID", group: detailGroup, value: (row) => row.staff_id, hidden: columnState.isVisible("unique_id") },
+    { key: "designation", label: t("admin.staff_creation.designation"), group: detailGroup, value: (row) => row.designation, hidden: !showCol("designation") },
+    { key: "contact_mobile", label: t("admin.staff_creation.contact"), group: detailGroup, value: (row) => row.contact_mobile, hidden: !showCol("contact_mobile") },
+    { key: "salary_type", label: t("admin.staff_creation.salary_type"), group: detailGroup, value: (row) => row.salary_type, hidden: !showCol("salary_type") },
+    { key: "department", label: t("admin.staff_creation.department", "Department"), group: detailGroup, value: (row) => row.department },
+    { key: "site_name", label: t("admin.staff_creation.site_name"), group: t("admin.staff_creation.placement", "Placement"), value: (row) => row.site_name, hidden: !showCol("site_name") || columnState.isVisible("site") },
+    { key: "doj", label: t("admin.staff_creation.doj"), group: t("admin.staff_creation.placement", "Placement"), value: (row) => row.doj, hidden: !showCol("doj") || columnState.isVisible("site") },
+    { key: "company", label: t("common.company"), group: t("admin.staff_creation.placement", "Placement"), value: (row) => row.company_name },
+    { key: "project", label: t("common.project"), group: t("admin.staff_creation.placement", "Placement"), value: (row) => row.project_name },
+    { key: "qr", label: t("admin.staff_creation.qr_label"), group: t("admin.staff_creation.placement", "Placement"), value: (row) => (row.qr_code ? qrTemplate(row) : null), hidden: !showCol("qr_code") || columnState.isVisible("qr") },
+  ];
+
+  const activeOnPage = staffs.filter((row) => row.active_status).length;
+  const sitesOnPage = new Set(staffs.map((row) => row.site_name).filter(Boolean)).size;
 
   return (
     <>
-      <div className="min-h-full bg-gray-50/60 p-3 sm:p-5">
-        <DataTable
+      <div className="p-3 sm:p-4">
+        <PageHeader
+          title={t("admin.staff_creation.title")}
+          subtitle={t("admin.staff_creation.subtitle")}
+          actions={
+            <>
+              <ExportSlot slotRef={setExportSlot} />
+              <Can action="add">
+                <AddButton
+                  label={t("admin.staff_creation.create")}
+                  onClick={() => openDrawer(null)}
+                />
+              </Can>
+            </>
+          }
+        />
+
+        <StatGrid>
+          <StatCard
+            index={0}
+            icon={Users}
+            tone="primary"
+            label={`${t("common.ui_kit.total")} · ${t("admin.staff_creation.staff_label")}`}
+            value={totalRecords}
+            loading={loading && totalRecords === 0}
+            trend={t("common.ui_kit.across_all_pages")}
+          />
+          <StatCard
+            index={1}
+            icon={CheckCircle2}
+            tone="secondary"
+            label={t("common.ui_kit.active")}
+            value={activeOnPage}
+            loading={loading}
+            trend={t("common.ui_kit.on_this_page")}
+          />
+          <StatCard
+            index={2}
+            icon={CircleSlash}
+            tone="amber"
+            label={t("common.ui_kit.inactive")}
+            value={staffs.length - activeOnPage}
+            loading={loading}
+            trend={t("common.ui_kit.on_this_page")}
+            trendTone={staffs.length - activeOnPage > 0 ? "amber" : "neutral"}
+          />
+          <StatCard
+            index={3}
+            icon={MapPin}
+            tone="blue"
+            label={t("admin.staff_creation.site_name")}
+            value={sitesOnPage}
+            loading={loading}
+            trend={t("common.ui_kit.on_this_page")}
+          />
+        </StatGrid>
+
+        <ExpandableDataTable<Staff>
+          header={
+            <FilterBar
+              searchValue={globalFilterValue}
+              onSearchChange={(value) =>
+                onGlobalFilterChange({
+                  target: { value },
+                } as ChangeEvent<HTMLInputElement>)
+              }
+              searchPlaceholder={t("admin.staff_creation.search_placeholder")}
+            />
+          }
           loadExportRows={loadAllExportRows}
           value={staffs}
+          dataKey="unique_id"
           lazy
           paginator
           first={first}
@@ -548,7 +625,7 @@ export default function StaffCreationList() {
           sortOrder={sortOrder}
           onSort={onSort}
           loading={loading}
-          renderHeaderWithActions={renderHeader}
+          rowsPerPageOptions={[5, 10, 25, 50]}
           filterPanel={combineFilters(...filterParts)}
           emptyMessage={t("common.no_items_found", {
             item: t("admin.staff_creation.staff_label"),
@@ -556,26 +633,30 @@ export default function StaffCreationList() {
           stripedRows
           showGridlines
           className="p-datatable-sm"
-          fitWidth
+          detailFields={detailFields}
+          documentsSlot={exportSlot}
+          toolbarExtras={<ColumnVisibilityMenu state={columnState} compact />}
+          onRefresh={() => reloadCurrentPage()}
         >
           <Column
             header={t("common.s_no")}
             body={indexTemplate}
-            style={{ width: "5%" }}
+            style={{ width: "4.5rem" }}
           />
 
-          <Column
-            field="unique_id"
-            header="Unique ID"
-            sortable
-            style={{ width: "16%" }}
-            body={(row: Staff) => (
-              <StackCell
-                primary={row.unique_id || row.staff_unique_id || "-"}
-                lines={[{ label: "Staff ID", value: row.staff_id }]}
-              />
-            )}
-          />
+          {columnState.isVisible("unique_id") && (
+            <Column
+              field="unique_id"
+              header="Unique ID"
+              sortable
+              body={(row: Staff) => (
+                <StackCell
+                  primary={row.unique_id || row.staff_unique_id || "-"}
+                  lines={[{ label: "Staff ID", value: row.staff_id }]}
+                />
+              )}
+            />
+          )}
 
           {(showCol("employee_name") ||
             showCol("designation") ||
@@ -586,7 +667,6 @@ export default function StaffCreationList() {
               sortable={
                 showCol("employee_name") && SORTABLE_FIELDS.has("employee_name")
               }
-              style={{ width: "28%" }}
               body={(row: Staff) => (
                 <StackCell
                   primary={showCol("employee_name") && cap(row.employee_name)}
@@ -607,11 +687,10 @@ export default function StaffCreationList() {
             />
           )}
 
-          {(showCol("site_name") || showCol("doj")) && (
+          {columnState.isVisible("site") && (showCol("site_name") || showCol("doj")) && (
             <Column
               field="site_name"
               header={t("admin.staff_creation.site_name")}
-              style={{ width: "24%" }}
               body={(row: Staff) => (
                 <StackCell
                   primary={showCol("site_name") && row.site_name}
@@ -630,24 +709,42 @@ export default function StaffCreationList() {
             <Column
               header={t("common.status")}
               body={statusTemplate}
-              style={{ width: "9%" }}
+              style={{ width: "7.5rem" }}
             />
           )}
 
-          {showCol("qr_code") && (
+          {showCol("qr_code") && columnState.isVisible("qr") && (
             <Column
               header={t("admin.staff_creation.qr_label")}
               body={qrTemplate}
-              style={{ width: "10%" }}
+              style={{ width: "6rem" }}
             />
           )}
 
           <Column
             header={t("common.actions")}
             body={actionTemplate}
-            style={{ width: "8%" }}
+            style={{ width: "6.5rem", textAlign: "center" }}
           />
-        </DataTable>
+        </ExpandableDataTable>
+
+        {drawer.key > 0 && (
+          <Suspense fallback={null}>
+            <StaffCreationForm
+              key={drawer.key}
+              variant="drawer"
+              open={drawer.open}
+              recordId={drawer.id}
+              initialCompanyId={companyUniqueId}
+              initialProjectId={projectId}
+              onCancel={closeDrawer}
+              onSaved={() => {
+                closeDrawer();
+                reloadCurrentPage();
+              }}
+            />
+          </Suspense>
+        )}
       </div>
 
       <QrPreviewDialog

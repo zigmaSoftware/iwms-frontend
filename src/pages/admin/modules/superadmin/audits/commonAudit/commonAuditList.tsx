@@ -16,7 +16,13 @@ import {
 import Swal from "@/lib/notify";
 import { useTranslation } from "react-i18next";
 
-import { DataTable } from "@/components/common/SafeDataTable";
+import {
+  ExpandableDataTable,
+  ExportSlot,
+  PageHeader,
+  StatusBadge,
+  type DetailField,
+} from "@/components/common/kit";
 import {
   Dialog,
   DialogContent,
@@ -88,8 +94,8 @@ const JsonViewer = ({
   value?: CommonAuditJsonValue;
 }) => (
   <div className="min-w-0">
-    <h3 className="mb-2 text-sm font-semibold text-gray-700">{title}</h3>
-    <pre className="max-h-[260px] overflow-auto rounded-md border bg-gray-50 p-3 text-xs leading-relaxed text-gray-800">
+    <h3 className="mb-2 text-sm font-semibold text-gray-700 dark:text-gray-200">{title}</h3>
+    <pre className="max-h-[260px] overflow-auto rounded-md border bg-gray-50 p-3 text-xs leading-relaxed text-gray-800 dark:bg-white/[0.03] dark:text-gray-200">
       {formatJson(value)}
     </pre>
   </div>
@@ -645,27 +651,60 @@ export default function CommonAuditList() {
     </>
   );
 
-  return (
-    <div className="p-3">
-      <div className="mb-4 flex min-w-0 flex-wrap items-start justify-between gap-3 rounded-xl border border-gray-200 bg-white p-5 shadow-sm">
-        <div className="min-w-0 flex-1">
-          <div className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.16em] text-amber-600">
-            <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-amber-50">
-              <i className="pi pi-history" />
-            </span>
-            System history
-          </div>
-          <h1 className="text-2xl font-semibold text-gray-800">
-            {t("admin.common_audit.list_title")}
-          </h1>
-          <p className="text-sm text-gray-500">
-            {t("admin.common_audit.list_subtitle")}
-          </p>
-        </div>
-      </div>
+  const reload = () =>
+    loadRows(
+      first / rowsPerPage + 1,
+      rowsPerPage,
+      searchTerm,
+      ordering,
+      moduleFilter,
+      companyFilter,
+      projectFilter,
+      statusFilter,
+    );
 
-      <div className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
-      <DataTable
+  const [exportSlot, setExportSlot] = useState<HTMLDivElement | null>(null);
+  const detailGroup = t("common.ui_kit.details");
+
+  const detailFields: DetailField<CommonAuditRecord>[] = [
+    { key: "endpoint", label: t("admin.common_audit.endpoint_name"), group: detailGroup, value: (r) => r.endpoint_name },
+    { key: "method", label: t("admin.common_audit.method"), group: detailGroup, value: (r) => r.method },
+    { key: "object_id", label: t("admin.common_audit.object_id"), group: detailGroup, value: (r) => (r.object_id == null ? "" : String(r.object_id)) },
+    { key: "company", label: t("admin.common_audit.company"), group: detailGroup, value: (r) => r.company_name },
+    { key: "project", label: t("admin.common_audit.project"), group: detailGroup, value: (r) => r.project_name },
+    { key: "created_by_id", label: t("admin.common_audit.created_by"), group: detailGroup, value: (r) => r.created_by_id },
+    { key: "ip", label: t("admin.common_audit.ip_address"), group: detailGroup, value: (r) => r.ip_address },
+    { key: "files", label: t("admin.common_audit.files", "Files"), group: detailGroup, value: (r) => countAuditFiles(r) || "" },
+    { key: "reason", label: t("admin.common_audit.reason"), group: detailGroup, value: (r) => r.reason, tone: "danger", full: true },
+    { key: "delete_reason", label: t("common.delete_reason_label"), group: detailGroup, value: (r) => r.delete_reason, full: true },
+    { key: "user_agent", label: t("admin.common_audit.user_agent"), group: detailGroup, value: (r) => r.user_agent, full: true },
+  ];
+
+  // Before / after values (and any files) right in the expand panel; View
+  // still opens the same data in a larger dialog.
+  const renderDetail = (r: CommonAuditRecord) => (
+    <div className="space-y-3">
+      <div className="grid gap-3 md:grid-cols-2">
+        <JsonViewer title={t("admin.common_audit.previous_data")} value={r.previous_data} />
+        <DiffJsonViewer
+          title={t("admin.common_audit.new_data")}
+          newData={r.new_data}
+          previousData={r.previous_data}
+        />
+      </div>
+      <AuditFilesSection record={r} />
+    </div>
+  );
+
+  return (
+    <div className="p-3 sm:p-4">
+      <PageHeader
+        title={t("admin.common_audit.list_title")}
+        subtitle={t("admin.common_audit.list_subtitle")}
+        actions={<ExportSlot slotRef={setExportSlot} />}
+      />
+
+      <ExpandableDataTable<CommonAuditRecord>
         header={
           <FilterBar
             searchValue={globalFilterValue}
@@ -696,42 +735,45 @@ export default function CommonAuditList() {
         showGridlines
         className="p-datatable-sm"
         emptyMessage={t("admin.common_audit.empty_message")}
+        detailFields={detailFields}
+        renderDetail={renderDetail}
+        documentsSlot={exportSlot}
+        onRefresh={reload}
       >
         <Column
           header={t("common.s_no")}
           body={(_, { rowIndex }) => rowIndex + 1}
-          style={{ width: 70 }}
+          style={{ width: "4.5rem" }}
         />
         <Column
           field="module_name"
           header={t("admin.common_audit.module_name")}
           sortable={SORTABLE_FIELDS.has("module_name")}
-        />
-        <Column
-          field="endpoint_name"
-          header={t("admin.common_audit.endpoint_name")}
-        />
-        <Column
-          field="method"
-          header={t("admin.common_audit.method")}
-          body={methodTemplate}
-        />
-        <Column
-          field="object_id"
-          header={t("admin.common_audit.object_id")}
-          body={(r: CommonAuditRecord) => r.object_id ?? "-"}
-        />
-        <Column
-          field="company_name"
-          header={t("admin.common_audit.company")}
-          sortable={SORTABLE_FIELDS.has("company_name")}
-          body={(r: CommonAuditRecord) => r.company_name ?? "-"}
-        />
-        <Column
-          field="project_name"
-          header={t("admin.common_audit.project")}
-          sortable={SORTABLE_FIELDS.has("project_name")}
-          body={(r: CommonAuditRecord) => r.project_name ?? "-"}
+          body={(r: CommonAuditRecord) => {
+            const files = countAuditFiles(r);
+            return (
+              <div className="min-w-0 leading-tight">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="font-semibold">{r.module_name || "-"}</span>
+                  <span className="rounded bg-gray-100 px-1.5 py-0.5 font-mono text-[10.5px] font-semibold text-gray-600 dark:bg-white/10 dark:text-gray-300">
+                    {methodTemplate(r)}
+                  </span>
+                  {files ? (
+                    <span
+                      title={t("admin.common_audit.files_attached", `${files} file(s) attached — open details to view`)}
+                      className="inline-flex items-center gap-0.5 text-xs text-blue-700 dark:text-blue-300"
+                    >
+                      <Paperclip className="h-3 w-3" />
+                      {files}
+                    </span>
+                  ) : null}
+                </div>
+                <div className="truncate text-xs text-gray-500" title={r.endpoint_name}>
+                  {r.endpoint_name || ""}
+                </div>
+              </div>
+            );
+          }}
         />
         <Column
           field="createdBy"
@@ -740,11 +782,11 @@ export default function CommonAuditList() {
             const name = r.created_by_name ?? r.createdBy;
             if (!name) return "-";
             return (
-              <div className="leading-tight">
-                <div className="font-medium text-gray-800">{name}</div>
-                {r.created_by_id ? (
-                  <div className="text-xs text-gray-500">{r.created_by_id}</div>
-                ) : null}
+              <div className="min-w-0 leading-tight">
+                <div className="font-medium text-gray-800 dark:text-gray-100">{name}</div>
+                <div className="truncate text-xs text-gray-500">
+                  {[r.company_name, r.project_name].filter(Boolean).join(" · ")}
+                </div>
               </div>
             );
           }}
@@ -752,52 +794,30 @@ export default function CommonAuditList() {
         <Column
           field="success"
           header={t("admin.common_audit.status")}
+          style={{ width: "7.5rem" }}
           body={(r: CommonAuditRecord) =>
             r.success === false ? (
-              <span
-                title={r.reason ?? undefined}
-                className="rounded bg-red-50 px-2 py-0.5 text-xs font-medium text-red-700"
-              >
-                {t("admin.common_audit.failed")}
+              <span title={r.reason ?? undefined}>
+                <StatusBadge tone="danger">{t("admin.common_audit.failed")}</StatusBadge>
               </span>
             ) : (
-              <span className="rounded bg-green-50 px-2 py-0.5 text-xs font-medium text-green-700">
-                {t("admin.common_audit.success")}
-              </span>
+              <StatusBadge tone="success">{t("admin.common_audit.success")}</StatusBadge>
             )
           }
         />
         <Column
-          header={t("admin.common_audit.files", "Files")}
-          body={(r: CommonAuditRecord) => {
-            const count = countAuditFiles(r);
-            if (!count) return <span className="text-gray-300">-</span>;
-            return (
-              <span
-                title={t("admin.common_audit.files_attached", `${count} file(s) attached — open details to view`)}
-                className="inline-flex items-center gap-1 rounded bg-blue-50 px-2 py-0.5 text-xs font-medium text-blue-700"
-              >
-                <Paperclip className="h-3 w-3" />
-                {count}
-              </span>
-            );
-          }}
-          style={{ width: 90 }}
-          bodyStyle={{ textAlign: "center" }}
-        />
-        <Column
           field="createdAt"
           header={t("admin.common_audit.created_at")}
-          body={(r: CommonAuditRecord) => formatDateTime(r.createdAt)}
+          body={(r: CommonAuditRecord) => <span className="text-xs">{formatDateTime(r.createdAt)}</span>}
           sortable={SORTABLE_FIELDS.has("createdAt")}
+          style={{ width: "11rem" }}
         />
         <Column
           header={t("common.actions")}
           body={actionTemplate}
-          style={{ width: 120 }}
+          style={{ width: "6.5rem", textAlign: "center" }}
         />
-      </DataTable>
-      </div>
+      </ExpandableDataTable>
 
       <Dialog
         open={Boolean(selectedRecord)}

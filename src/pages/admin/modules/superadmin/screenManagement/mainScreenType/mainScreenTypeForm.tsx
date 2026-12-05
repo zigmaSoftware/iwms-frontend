@@ -6,7 +6,6 @@ import Swal from "@/lib/notify";
 
 import ComponentCard from "@/components/common/ComponentCard";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import {
   Select,
@@ -16,11 +15,12 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { useTranslation } from "react-i18next";
+import { Check } from "lucide-react";
 
 import { adminApi } from "@/helpers/admin/registry";
 import { mainScreenTypeSchema } from "@/schemas/superadmin/screenManagement/mainScreenType.schema";
 import { parseWithSchema, type FieldErrors } from "@/schemas/shared/parseFormErrors";
-import { FieldError } from "@/components/form/FieldError";
+import { FormDrawer, FormSection, ValidatedField } from "@/components/common/kit";
 
 /* ------------------------------
     ROUTES
@@ -34,13 +34,35 @@ const firstErrorMessage = (value: unknown): string | undefined => {
   return undefined;
 };
 
+export type MainScreenTypeFormProps = {
+  /** "page" (default) = the routed /new and /:id/edit screens;
+   *  "drawer" = the slide-over opened from the list. */
+  variant?: "page" | "drawer";
+  /** Drawer only: whether the panel is open (kept mounted so it can animate out). */
+  open?: boolean;
+  /** Drawer only: the record to edit; omit to add a new one. */
+  recordId?: string | null;
+  /** Drawer only: close without saving. */
+  onCancel?: () => void;
+  /** Drawer only: called after a successful create/update. */
+  onSaved?: () => void;
+};
+
 /* ==========================================================
     COMPONENT
 ========================================================== */
-export default function MainScreenTypeForm() {
+export default function MainScreenTypeForm({
+  variant = "page",
+  open = true,
+  recordId,
+  onCancel,
+  onSaved,
+}: MainScreenTypeFormProps = {}) {
+  const isDrawer = variant === "drawer";
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const { id } = useParams<{ id: string }>();
+  const params = useParams<{ id: string }>();
+  const id = isDrawer ? (recordId ?? undefined) : params.id;
   const isEdit = Boolean(id);
 
   const [typeName, setTypeName] = useState("");
@@ -50,6 +72,7 @@ export default function MainScreenTypeForm() {
   const [loadingRecord, setLoadingRecord] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
+  const [submitAttempts, setSubmitAttempts] = useState(0);
 
   /* ==========================================================
       EDIT MODE — LOAD RECORD
@@ -79,6 +102,11 @@ export default function MainScreenTypeForm() {
     setIsActive(Boolean(data.is_active));
   }, [recordData]);
 
+  const closeForm = () => {
+    if (onCancel) onCancel();
+    else navigate(ENC_LIST_PATH);
+  };
+
   /* ==========================================================
       SUBMIT HANDLER
   ========================================================== */
@@ -91,6 +119,7 @@ export default function MainScreenTypeForm() {
     });
     if (!validation.success) {
       setFieldErrors(validation.errors);
+      setSubmitAttempts((count) => count + 1);
       Swal.fire(t("common.warning"), t("common.missing_fields"), "warning");
       return;
     }
@@ -111,7 +140,8 @@ export default function MainScreenTypeForm() {
         Swal.fire(t("common.success"), t("common.added_success"), "success");
       }
 
-      navigate(ENC_LIST_PATH);
+      if (onSaved) onSaved();
+      else navigate(ENC_LIST_PATH);
     } catch (err: unknown) {
       const errorData =
         (err as { response?: { data?: Record<string, unknown> } })?.response
@@ -131,76 +161,112 @@ export default function MainScreenTypeForm() {
   /* ==========================================================
       JSX
   ========================================================== */
-  return (
-    <ComponentCard
-      title={
-        isEdit
-          ? t("common.edit_item", { item: t("admin.nav.main_screen_type") })
-          : t("common.add_item", { item: t("admin.nav.main_screen_type") })
-      }
-    >
-      <form onSubmit={handleSubmit} noValidate>
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-          {/* Type Name */}
-          <div>
-            <Label>
-              {t("common.item_name", {
-                item: t("admin.nav.main_screen_type"),
-              })}{" "}
-              *
-            </Label>
-            <Input
-              value={typeName}
-              onChange={(e) => {
-                setTypeName(e.target.value);
-                setFieldErrors((prev) => ({ ...prev, type_name: "" }));
-              }}
-              placeholder={t("common.enter_item_name", {
-                item: t("admin.nav.main_screen_type"),
-              })}
-              className="input-validate w-full"
-              required
-            />
-            <FieldError message={fieldErrors.type_name} />
-          </div>
+  const sections = (
+    <div className="space-y-3 sm:space-y-4">
+      <FormSection
+        index={1}
+        title={t("admin.main_screen_type_form.section_details", "Type details")}
+        description={t(
+          "admin.main_screen_type_form.section_details_desc",
+          "The top-level menu group and whether it is in use.",
+        )}
+        columns={2}
+        hasError={Boolean(fieldErrors.type_name)}
+      >
+        <ValidatedField
+          label={t("common.item_name", { item: t("admin.nav.main_screen_type") })}
+          required
+          error={fieldErrors.type_name || undefined}
+          valid={!fieldErrors.type_name && typeName.trim().length > 0}
+          shakeSignal={submitAttempts}
+        >
+          <Input
+            value={typeName}
+            onChange={(e) => {
+              setTypeName(e.target.value);
+              setFieldErrors((prev) => ({ ...prev, type_name: "" }));
+            }}
+            placeholder={t("common.enter_item_name", {
+              item: t("admin.nav.main_screen_type"),
+            })}
+            className="input-validate w-full"
+            disabled={loadingRecord}
+            required
+          />
+        </ValidatedField>
 
-          {/* Status */}
-          <div>
-            <Label>{t("common.status")} *</Label>
-            <Select
-              value={isActive ? "true" : "false"}
-              onValueChange={(v) => setIsActive(v === "true")}
-            >
-              <SelectTrigger className="input-validate w-full">
-                <SelectValue placeholder={t("common.select_status")} />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="true">{t("common.active")}</SelectItem>
-                <SelectItem value="false">{t("common.inactive")}</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-        </div>
-
-        {/* Buttons */}
-        <div className="flex justify-end gap-3 mt-6">
-          <Button type="submit" disabled={isSubmitting}>
-            {isSubmitting
-              ? isEdit
-                ? t("common.updating")
-                : t("common.saving")
-              : isEdit
-                ? t("common.update")
-                : t("common.save")}
-          </Button>
-
-          <Button
-            type="button"
-            variant="destructive"
-            onClick={() => navigate(ENC_LIST_PATH)}
+        <ValidatedField label={t("common.status")} required>
+          <Select
+            value={isActive ? "true" : "false"}
+            onValueChange={(v) => setIsActive(v === "true")}
           >
-            {t("common.cancel")}
-          </Button>
+            <SelectTrigger className="input-validate w-full">
+              <SelectValue placeholder={t("common.select_status")} />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="true">{t("common.active")}</SelectItem>
+              <SelectItem value="false">{t("common.inactive")}</SelectItem>
+            </SelectContent>
+          </Select>
+        </ValidatedField>
+      </FormSection>
+    </div>
+  );
+
+  const actions = (
+    <>
+      <Button type="button" variant="outline" onClick={closeForm} className="rounded-lg">
+        {t("common.cancel")}
+      </Button>
+      <Button type="submit" disabled={isSubmitting} className="rounded-lg">
+        {isSubmitting ? (
+          <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white" aria-hidden />
+        ) : (
+          <Check className="h-4 w-4" aria-hidden />
+        )}
+        {isSubmitting
+          ? isEdit
+            ? t("common.updating")
+            : t("common.saving")
+          : isEdit
+            ? t("common.update")
+            : t("common.save")}
+      </Button>
+    </>
+  );
+
+  const title = isEdit
+    ? t("common.edit_item", { item: t("admin.nav.main_screen_type") })
+    : t("common.add_item", { item: t("admin.nav.main_screen_type") });
+
+  if (isDrawer) {
+    return (
+      <FormDrawer
+        open={open}
+        onOpenChange={(next) => {
+          if (!next) closeForm();
+        }}
+        title={title}
+        description={t(
+          "admin.main_screen_type_form.drawer_desc",
+          "Main screen types group main screens in the navigation menu.",
+        )}
+        width="md"
+        onSubmit={handleSubmit}
+        footer={actions}
+      >
+        {sections}
+      </FormDrawer>
+    );
+  }
+
+  return (
+    <ComponentCard title={title}>
+      <form onSubmit={handleSubmit} noValidate>
+        {sections}
+        {/* Sticky on phones so Save is always reachable */}
+        <div className="sticky bottom-0 z-10 -mx-4 mt-5 flex flex-col-reverse gap-2 border-t border-gray-100 bg-white/95 px-4 py-3 backdrop-blur sm:static sm:mx-0 sm:flex-row sm:justify-end sm:border-0 sm:bg-transparent sm:px-0 sm:py-0 dark:border-white/10 dark:bg-transparent [&>*]:w-full sm:[&>*]:w-auto">
+          {actions}
         </div>
       </form>
     </ComponentCard>

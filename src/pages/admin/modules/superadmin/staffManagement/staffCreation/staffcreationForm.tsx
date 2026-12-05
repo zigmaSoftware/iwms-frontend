@@ -2,11 +2,11 @@ import type { ChangePasswordModalProps, ErrorWithResponse, Section } from "./typ
 import { createCrudRoutePaths } from "@/utils/routePaths";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ChangeEvent, FormEvent } from "react";
-import { useNavigate, useParams, useLocation} from "react-router-dom";
 import Swal from "@/lib/notify";
 import { api } from "@/api";
 import { adminEndpoints } from "@/helpers/admin/endpoints";
 import ComponentCard from "@/components/common/ComponentCard";
+import { FormDrawer, useDrawerForm, type DrawerFormProps } from "@/components/common/kit";
 import { Input } from "@/components/ui/input";
 import Label from "@/components/form/Label";
 import Select from "@/components/form/Select";
@@ -22,7 +22,9 @@ import {
 } from "@/schemas/superadmin/staffManagement/staffCreation.schema";
 import { requireWhenVisible } from "@/schemas/shared/visibility";
 import { parseWithSchema, type FieldErrors } from "@/schemas/shared/parseFormErrors";
-import { FieldError } from "@/components/form/FieldError";
+import { FormSection, ValidatedField } from "@/components/common/kit";
+import { Button } from "@/components/ui/button";
+import { Check } from "lucide-react";
 
 // ─── Password helpers ────────────────────────────────────────────────────────
 const PASSWORD_EXPIRY_DAYS = 90;
@@ -371,12 +373,14 @@ const STAFF_CREATION_FIELDS: Record<string, string[]> = {
   driving_licence_file: ["driving_licence_file", "driving_license_file"],
 };
 
-export default function StaffCreationForm() {
+export default function StaffCreationForm(props: DrawerFormProps = {}) {
   const [formData, setFormData] = useState(initialFormData);
   const [section, setSection] = useState<Section>("official");
   const [photoFile, setPhotoFile] = useState<File | null>(null);
   const [photoPreview, setPhotoPreview] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  // Bumped on every failed save so the invalid fields shake again.
+  const [submitAttempts, setSubmitAttempts] = useState(0);
   const [fetching, setFetching] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [sameAddress, setSameAddress] = useState(false);
@@ -414,18 +418,19 @@ export default function StaffCreationForm() {
   const [pendingDesignationId, setPendingDesignationId] = useState<string | null>(null);
   const [pendingStaffHeadId, setPendingStaffHeadId] = useState<string | null>(null);
 
-  const navigate = useNavigate();
   const { t } = useTranslation();
-  const { id } = useParams<{ id?: string }>();
-  const isEdit = Boolean(id);
+  const { encStaffMasters, encStaffCreation } = getEncryptedRoute();
+  const { listPath: ENC_LIST_PATH } = createCrudRoutePaths(encStaffMasters, encStaffCreation);
+  // Page (routed) or right-hand sheet (from the list): same form either way.
+  const drawerForm = useDrawerForm(props, ENC_LIST_PATH);
+  const { id, isEdit } = drawerForm;
   const { showField, filterPayload } = useFieldVisibility(
     "staff-masters",
     "staff-creation",
     STAFF_CREATION_FIELDS,
   );
 
-  const location = useLocation();
-  const routeState = location.state as { companyUniqueId?: string; projectId?: string } | null;
+  const { routeState } = drawerForm;
   const {
     companyUniqueId,
     projectId: hookProjectId,
@@ -438,8 +443,6 @@ export default function StaffCreationForm() {
     applyCompanyProjectFromRecord,
   } = useCompanyProjectSelection({ isEdit, initialCompanyId: routeState?.companyUniqueId, initialProjectId: routeState?.projectId });
 
-  const { encStaffMasters, encStaffCreation } = getEncryptedRoute();
-  const { listPath: ENC_LIST_PATH } = createCrudRoutePaths(encStaffMasters, encStaffCreation);
   const backendOrigin =
     api.defaults.baseURL?.replace(/\/api\/desktop\/?$/, "") || "";
 
@@ -1114,6 +1117,7 @@ export default function StaffCreationForm() {
     const validation = parseWithSchema(schema, formData);
     if (!validation.success) {
       setFieldErrors(validation.errors);
+      setSubmitAttempts((count) => count + 1);
       return;
     }
 
@@ -1129,6 +1133,7 @@ export default function StaffCreationForm() {
     const fileValidation = parseWithSchema(fileSchema, {});
     if (!fileValidation.success) {
       setFieldErrors(fileValidation.errors);
+      setSubmitAttempts((count) => count + 1);
       if (fileValidation.errors.company_id) {
         Swal.fire(
           "Error",
@@ -1267,7 +1272,7 @@ export default function StaffCreationForm() {
           t("admin.staff_creation.save_success_desc"),
       });
 
-      navigate(ENC_LIST_PATH, { state: { companyUniqueId, projectId: hookProjectId } });
+      drawerForm.finish({ companyUniqueId, projectId: hookProjectId });
     } catch (error: any) {
       console.error("Failed to save staff", error);
       Swal.fire({
@@ -1285,15 +1290,34 @@ export default function StaffCreationForm() {
     { label: t("admin.staff_creation.section_personal"), key: "personal" },
   ];
 
+  // Fields shown on the Official tab (marks its section red on error).
+  const OFFICIAL_ERROR_KEYS = [
+    "company_id",
+    "employee_name",
+    "department_id",
+    "designation_id",
+    "password",
+    "driving_licence_file",
+    "photo",
+  ];
+
   const renderOfficialSection = () => (
-    <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
+    <FormSection
+      index={1}
+      title={t("admin.staff_creation.section_official")}
+      description={t("admin.staff_creation.section_official_desc", "Organisation, role, sign-in and employment details")}
+      columns={2}
+      hasError={OFFICIAL_ERROR_KEYS.some((key) => Boolean(fieldErrors[key]))}
+    >
       {/* ── Company ── */}
       {showField("company_id") && (
-        <div>
-          <Label htmlFor="company_id">
-            {t("admin.nav.company") || "Company"}
-            <span className="text-red-500 ml-1">*</span>
-          </Label>
+        <ValidatedField
+          label={t("admin.nav.company") || "Company"}
+          htmlFor="company_id"
+          required
+          error={fieldErrors.company_id || undefined}
+          shakeSignal={submitAttempts}
+        >
           <Select
             id="company_id"
             value={companyUniqueId}
@@ -1304,17 +1328,16 @@ export default function StaffCreationForm() {
             options={hookCompanies}
             placeholder={t("admin.nav.company_placeholder") || "Select company"}
           />
-          <FieldError message={fieldErrors.company_id} />
-        </div>
+        </ValidatedField>
       )}
 
       {/* ── Project ── */}
       {showField("project_id") && (
-        <div>
-          <Label htmlFor="project_id">
-            {t("admin.nav.project") || "Project"}
-            <span className="text-red-500 ml-1">*</span>
-          </Label>
+        <ValidatedField
+          label={t("admin.nav.project") || "Project"}
+          htmlFor="project_id"
+          required
+        >
           <Select
             id="project_id"
             value={hookProjectId === "" && isSuperAdmin ? "__all__" : hookProjectId}
@@ -1325,21 +1348,22 @@ export default function StaffCreationForm() {
             ]}
             placeholder={t("admin.nav.project_placeholder") || "Select project"}
           />
-        </div>
+        </ValidatedField>
       )}
       {showField("employee_name") && (
-        <div>
-          <Label htmlFor="employee_name">
-            {t("admin.staff_creation.employee_name")}
-          </Label>
+        <ValidatedField
+          label={t("admin.staff_creation.employee_name")}
+          htmlFor="employee_name"
+          error={fieldErrors.employee_name || undefined}
+          shakeSignal={submitAttempts}
+        >
           <Input
             id="employee_name"
             value={formData.employee_name}
             onChange={handleInputChange}
             required
           />
-          <FieldError message={fieldErrors.employee_name} />
-        </div>
+        </ValidatedField>
       )}
       {/* <div>
         <Label htmlFor="employee_id">Employee ID</Label>
@@ -1350,22 +1374,23 @@ export default function StaffCreationForm() {
         />
       </div> */}
       {showField("doj") && (
-        <div>
-          <Label htmlFor="doj">{t("admin.staff_creation.doj")}</Label>
+        <ValidatedField label={t("admin.staff_creation.doj")} htmlFor="doj">
           <Input
             id="doj"
             type="date"
             value={formData.doj}
             onChange={handleInputChange}
           />
-        </div>
+        </ValidatedField>
       )}
       {showField("department_id") && (
-        <div>
-          <Label htmlFor="department_id">
-            {t("admin.staff_creation.department_name")}
-            <span className="text-red-500 ml-1">*</span>
-          </Label>
+        <ValidatedField
+          label={t("admin.staff_creation.department_name")}
+          htmlFor="department_id"
+          required
+          error={fieldErrors.department_id || undefined}
+          shakeSignal={submitAttempts}
+        >
           <Select
             id="department_id"
             value={formData.department_id}
@@ -1375,15 +1400,16 @@ export default function StaffCreationForm() {
               item: t("admin.staff_creation.department_name"),
             })}
           />
-          <FieldError message={fieldErrors.department_id} />
-        </div>
+        </ValidatedField>
       )}
       {showField("designation_id") && (
-        <div>
-          <Label htmlFor="designation_id">
-            {t("admin.staff_creation.designation")}
-            <span className="text-red-500 ml-1">*</span>
-          </Label>
+        <ValidatedField
+          label={t("admin.staff_creation.designation")}
+          htmlFor="designation_id"
+          required
+          error={fieldErrors.designation_id || undefined}
+          shakeSignal={submitAttempts}
+        >
           <Select
             id="designation_id"
             value={formData.designation_id}
@@ -1395,13 +1421,11 @@ export default function StaffCreationForm() {
                 : "Select a department first"
             }
           />
-          <FieldError message={fieldErrors.designation_id} />
-        </div>
+        </ValidatedField>
       )}
       {showField("staffusertype_id") && (
         <>
-          <div>
-            <Label htmlFor="userTypeCategory">User Type</Label>
+          <ValidatedField label="User Type" htmlFor="userTypeCategory">
             <Select
               id="userTypeCategory"
               value={userTypeCategory}
@@ -1417,13 +1441,13 @@ export default function StaffCreationForm() {
               ]}
               placeholder="Select User Type"
             />
-          </div>
+          </ValidatedField>
 
           {userTypeCategory === "staff" ? (
-            <div>
-              <Label htmlFor="staffusertype_id">
-                {t("admin.staff_creation.staff_user_type")}
-              </Label>
+            <ValidatedField
+              label={t("admin.staff_creation.staff_user_type")}
+              htmlFor="staffusertype_id"
+            >
               <Select
                 id="staffusertype_id"
                 value={formData.staffusertype_id}
@@ -1435,12 +1459,9 @@ export default function StaffCreationForm() {
                   "admin.staff_creation.staff_user_type_placeholder",
                 )}
               />
-            </div>
+            </ValidatedField>
           ) : (
-            <div>
-              <Label htmlFor="contractorusertype_id">
-                Contractor User Type
-              </Label>
+            <ValidatedField label="Contractor User Type" htmlFor="contractorusertype_id">
               <Select
                 id="contractorusertype_id"
                 value={formData.contractorusertype_id}
@@ -1450,17 +1471,17 @@ export default function StaffCreationForm() {
                 options={contractorUserTypeOptions}
                 placeholder="Select Contractor Type"
               />
-            </div>
+            </ValidatedField>
           )}
         </>
       )}
 
       {/* ── App Module (read-only) ── */}
       {showField("app_module") && (
-        <div>
-          <Label htmlFor="app_module">
-            {t("admin.staff_creation.app_module", "Mobile App")}
-          </Label>
+        <ValidatedField
+          label={t("admin.staff_creation.app_module", "Mobile App")}
+          htmlFor="app_module"
+        >
           <div
             id="app_module"
             className="flex h-11 items-center rounded-lg border border-gray-200 bg-gray-50 px-4 text-sm text-gray-700 dark:border-gray-800 dark:bg-gray-900 dark:text-gray-300"
@@ -1473,25 +1494,24 @@ export default function StaffCreationForm() {
             place the app is chosen. It decides both which app opens after
             sign-in and whether they may sign in at all.
           </p>
-        </div>
+        </ValidatedField>
       )}
 
       {/* ── Username ── */}
       {showField("username") && (
-        <div>
-          <Label htmlFor="username">{t("admin.staff_creation.username")}</Label>
+        <ValidatedField label={t("admin.staff_creation.username")} htmlFor="username">
           <Input
             id="username"
             value={formData.username}
             onChange={handleInputChange}
             placeholder={t("admin.staff_creation.username_placeholder")}
           />
-        </div>
+        </ValidatedField>
       )}
 
       {/* ── Password ── */}
       {showField("password") && (
-        <div>
+        <ValidatedField error={fieldErrors.password || undefined} shakeSignal={submitAttempts}>
           <PasswordInput
             id="password"
             label={t("admin.staff_creation.password")}
@@ -1517,15 +1537,14 @@ export default function StaffCreationForm() {
               )}
             </p>
           )}
-          <FieldError message={fieldErrors.password} />
-        </div>
+        </ValidatedField>
       )}
 
       {showField("login_enabled") && (
-        <div>
-          <Label htmlFor="login_enabled">
-            {t("admin.staff_creation.login_enabled")}
-          </Label>
+        <ValidatedField
+          label={t("admin.staff_creation.login_enabled")}
+          htmlFor="login_enabled"
+        >
           <Select
             id="login_enabled"
             value={formData.login_enabled}
@@ -1533,7 +1552,7 @@ export default function StaffCreationForm() {
             options={getYesNoOptions(t)}
             placeholder={t("admin.staff_creation.login_enabled_placeholder")}
           />
-        </div>
+        </ValidatedField>
       )}
 
       {/* ── Password Security Info (edit mode only) ── */}
@@ -1593,38 +1612,41 @@ export default function StaffCreationForm() {
           showField("driving_licence_file")) && (
           <>
             {showField("driving_licence_no") && (
-              <div>
-                <Label htmlFor="driving_licence_no">
-                  {t("admin.staff_creation.driving_licence_no")}
-                </Label>
+              <ValidatedField
+                label={t("admin.staff_creation.driving_licence_no")}
+                htmlFor="driving_licence_no"
+              >
                 <Input
                   id="driving_licence_no"
                   value={formData.driving_licence_no}
                   onChange={handleInputChange}
                 />
-              </div>
+              </ValidatedField>
             )}
 
             {showField("driving_licence_expiry_date") && (
-              <div>
-                <Label htmlFor="driving_licence_expiry_date">
-                  Driving Licence Expiry Date
-                </Label>
+              <ValidatedField
+                label="Driving Licence Expiry Date"
+                htmlFor="driving_licence_expiry_date"
+              >
                 <Input
                   id="driving_licence_expiry_date"
                   type="date"
                   value={formData.driving_licence_expiry_date}
                   onChange={handleInputChange}
                 />
-              </div>
+              </ValidatedField>
             )}
 
             {showField("driving_licence_file") && (
-              <div className="md:col-span-2">
-                <Label htmlFor="driving_licence">
-                  {t("admin.staff_creation.driving_licence_upload")}
-                  <span className="text-red-500 ml-1">*</span>
-                </Label>
+              <ValidatedField
+                label={t("admin.staff_creation.driving_licence_upload")}
+                htmlFor="driving_licence"
+                required
+                error={fieldErrors.driving_licence_file || undefined}
+                shakeSignal={submitAttempts}
+                full
+              >
 
                 <div className="mt-1 flex items-center gap-3 rounded-lg border-2 border-dashed border-gray-200 bg-gray-50 px-4 py-3 transition-colors hover:border-brand-400 dark:border-gray-700 dark:bg-gray-800/40">
                   <button
@@ -1659,7 +1681,6 @@ export default function StaffCreationForm() {
                 <p className="mt-1 text-xs text-gray-400">
                   Accepted: JPG, JPEG, PNG, PDF · Max 5 MB
                 </p>
-                <FieldError message={fieldErrors.driving_licence_file} />
 
                 <input
                   ref={licenceInputRef}
@@ -1697,13 +1718,12 @@ export default function StaffCreationForm() {
                     </div>
                   )
                 )}
-              </div>
+              </ValidatedField>
             )}
           </>
         )}
       {showField("grade") && (
-        <div>
-          <Label htmlFor="grade">{t("admin.staff_creation.grade")}</Label>
+        <ValidatedField label={t("admin.staff_creation.grade")} htmlFor="grade">
           <Select
             id="grade"
             value={formData.grade}
@@ -1711,13 +1731,10 @@ export default function StaffCreationForm() {
             options={gradeOptions}
             placeholder={t("admin.staff_creation.grade_placeholder")}
           />
-        </div>
+        </ValidatedField>
       )}
       {showField("site_name") && (
-        <div>
-          <Label htmlFor="site_name">
-            {t("admin.staff_creation.site_name")}
-          </Label>
+        <ValidatedField label={t("admin.staff_creation.site_name")} htmlFor="site_name">
           <Select
             id="site_name"
             value={formData.site_name}
@@ -1725,13 +1742,10 @@ export default function StaffCreationForm() {
             options={siteOptions}
             placeholder={t("admin.staff_creation.site_placeholder")}
           />
-        </div>
+        </ValidatedField>
       )}
       {showField("staff_head_id") && (
-        <div>
-          <Label htmlFor="staff_head_id">
-            {t("admin.staff_creation.staff_head")}
-          </Label>
+        <ValidatedField label={t("admin.staff_creation.staff_head")} htmlFor="staff_head_id">
           <Select
             id="staff_head_id"
             value={formData.staff_head_id}
@@ -1745,13 +1759,13 @@ export default function StaffCreationForm() {
                 : t("admin.staff_creation.department_id")
             }
           />
-        </div>
+        </ValidatedField>
       )}
       {showField("employee_known") && (
-        <div>
-          <Label htmlFor="employee_known">
-            {t("admin.staff_creation.employee_known")}
-          </Label>
+        <ValidatedField
+          label={t("admin.staff_creation.employee_known")}
+          htmlFor="employee_known"
+        >
           <Select
             id="employee_known"
             value={formData.employee_known}
@@ -1759,13 +1773,10 @@ export default function StaffCreationForm() {
             options={yesNoOptions}
             placeholder={t("admin.staff_creation.select_option")}
           />
-        </div>
+        </ValidatedField>
       )}
       {showField("salary_type") && (
-        <div>
-          <Label htmlFor="salary_type">
-            {t("admin.staff_creation.salary_type")}
-          </Label>
+        <ValidatedField label={t("admin.staff_creation.salary_type")} htmlFor="salary_type">
           <Select
             id="salary_type"
             value={formData.salary_type}
@@ -1773,13 +1784,13 @@ export default function StaffCreationForm() {
             options={salaryTypeOptions}
             placeholder={t("admin.staff_creation.salary_type_placeholder")}
           />
-        </div>
+        </ValidatedField>
       )}
       {showField("active_status") && (
-        <div>
-          <Label htmlFor="active_status">
-            {t("admin.staff_creation.active_status")}
-          </Label>
+        <ValidatedField
+          label={t("admin.staff_creation.active_status")}
+          htmlFor="active_status"
+        >
           <Select
             id="active_status"
             value={formData.active_status}
@@ -1787,11 +1798,16 @@ export default function StaffCreationForm() {
             options={activeStatusOptions}
             placeholder={t("common.select_status")}
           />
-        </div>
+        </ValidatedField>
       )}
       {showField("photo") && (
-        <div className="md:col-span-2">
-          <Label htmlFor="photo">{t("admin.staff_creation.photo_label")}</Label>
+        <ValidatedField
+          label={t("admin.staff_creation.photo_label")}
+          htmlFor="photo"
+          error={fieldErrors.photo || undefined}
+          shakeSignal={submitAttempts}
+          full
+        >
 
           <div className="mt-1 flex items-center gap-3 rounded-lg border-2 border-dashed border-gray-200 bg-gray-50 px-4 py-3 transition-colors hover:border-brand-400 dark:border-gray-700 dark:bg-gray-800/40">
             <button
@@ -1826,7 +1842,6 @@ export default function StaffCreationForm() {
           <p className="mt-1 text-xs text-gray-400">
             Accepted: JPG, JPEG, PNG, WEBP · Max 5 MB
           </p>
-          <FieldError message={fieldErrors.photo} />
 
           <input
             ref={photoInputRef}
@@ -1864,19 +1879,25 @@ export default function StaffCreationForm() {
               />
             </div>
           )}
-        </div>
+        </ValidatedField>
       )}
-    </div>
+    </FormSection>
   );
 
   const renderPersonalSection = () => (
-    <div className="space-y-6">
-      <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
+    <div className="space-y-3 sm:space-y-4">
+      <FormSection
+        index={2}
+        title={t("admin.staff_creation.section_personal")}
+        description={t("admin.staff_creation.section_personal_desc", "Personal details")}
+        columns={2}
+        hasError={Boolean(fieldErrors.age)}
+      >
         {showField("marital_status") && (
-          <div>
-            <Label htmlFor="marital_status">
-              {t("admin.staff_creation.marital_status")}
-            </Label>
+          <ValidatedField
+            label={t("admin.staff_creation.marital_status")}
+            htmlFor="marital_status"
+          >
             <Select
               id="marital_status"
               value={formData.marital_status}
@@ -1884,22 +1905,25 @@ export default function StaffCreationForm() {
               options={maritalStatusOptions}
               placeholder={t("admin.staff_creation.marital_status_placeholder")}
             />
-          </div>
+          </ValidatedField>
         )}
         {showField("dob") && (
-          <div>
-            <Label htmlFor="dob">{t("admin.staff_creation.dob")}</Label>
+          <ValidatedField label={t("admin.staff_creation.dob")} htmlFor="dob">
             <Input
               id="dob"
               type="date"
               value={formData.dob}
               onChange={handleInputChange}
             />
-          </div>
+          </ValidatedField>
         )}
         {showField("dob") && (
-          <div>
-            <Label htmlFor="age">{t("admin.staff_creation.age")}</Label>
+          <ValidatedField
+            label={t("admin.staff_creation.age")}
+            htmlFor="age"
+            error={fieldErrors.age || undefined}
+            shakeSignal={submitAttempts}
+          >
             <Input
               id="age"
               type="number"
@@ -1910,14 +1934,10 @@ export default function StaffCreationForm() {
               onChange={handleInputChange}
               placeholder={t("admin.staff_creation.age_placeholder")}
             />
-            <FieldError message={fieldErrors.age} />
-          </div>
+          </ValidatedField>
         )}
         {showField("blood_group") && (
-          <div>
-            <Label htmlFor="blood_group">
-              {t("admin.staff_creation.blood_group")}
-            </Label>
+          <ValidatedField label={t("admin.staff_creation.blood_group")} htmlFor="blood_group">
             <Select
               id="blood_group"
               value={formData.blood_group}
@@ -1925,11 +1945,10 @@ export default function StaffCreationForm() {
               options={bloodGroupOptions}
               placeholder={t("admin.staff_creation.blood_group_placeholder")}
             />
-          </div>
+          </ValidatedField>
         )}
         {showField("gender") && (
-          <div>
-            <Label htmlFor="gender">{t("admin.staff_creation.gender")}</Label>
+          <ValidatedField label={t("admin.staff_creation.gender")} htmlFor="gender">
             <Select
               id="gender"
               value={formData.gender}
@@ -1937,13 +1956,13 @@ export default function StaffCreationForm() {
               options={genderOptions}
               placeholder={t("admin.staff_creation.gender_placeholder")}
             />
-          </div>
+          </ValidatedField>
         )}
         {showField("physically_challenged") && (
-          <div>
-            <Label htmlFor="physically_challenged">
-              {t("admin.staff_creation.physically_challenged")}
-            </Label>
+          <ValidatedField
+            label={t("admin.staff_creation.physically_challenged")}
+            htmlFor="physically_challenged"
+          >
             <Select
               id="physically_challenged"
               value={formData.physically_challenged}
@@ -1953,11 +1972,17 @@ export default function StaffCreationForm() {
               options={yesNoOptions}
               placeholder={t("admin.staff_creation.select_option")}
             />
-          </div>
+          </ValidatedField>
         )}
-      </div>
+      </FormSection>
 
-      <div className="grid gap-6 md:grid-cols-2">
+      <FormSection
+        index={3}
+        title={t("admin.staff_creation.section_address", "Address")}
+        description={t("admin.staff_creation.section_address_desc", "Present and permanent address")}
+        columns={2}
+        hasError={Boolean(fieldErrors.present_pincode || fieldErrors.permanent_pincode)}
+      >
         {(showField("present_country") ||
           showField("present_state") ||
           showField("present_district") ||
@@ -1966,68 +1991,58 @@ export default function StaffCreationForm() {
           showField("present_street") ||
           showField("present_area") ||
           showField("present_pincode")) && (
-          <div className="space-y-3 rounded-lg border border-gray-200 p-4">
+          <div className="space-y-3 rounded-lg border border-gray-200 p-4 dark:border-white/10">
             <p className="text-sm font-semibold text-gray-600">
               {t("admin.staff_creation.address_present_title")}
             </p>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               {showField("present_country") && (
-                <div>
-                  <Label htmlFor="present_country">{t("common.country")}</Label>
+                <ValidatedField label={t("common.country")} htmlFor="present_country">
                   <Input
                     id="present_country"
                     value={formData.present_country}
                     onChange={handleInputChange}
                   />
-                </div>
+                </ValidatedField>
               )}
               {showField("present_state") && (
-                <div>
-                  <Label htmlFor="present_state">{t("common.state")}</Label>
+                <ValidatedField label={t("common.state")} htmlFor="present_state">
                   <Input
                     id="present_state"
                     value={formData.present_state}
                     onChange={handleInputChange}
                   />
-                </div>
+                </ValidatedField>
               )}
               {showField("present_district") && (
-                <div>
-                  <Label htmlFor="present_district">
-                    {t("common.district")}
-                  </Label>
+                <ValidatedField label={t("common.district")} htmlFor="present_district">
                   <Input
                     id="present_district"
                     value={formData.present_district}
                     onChange={handleInputChange}
                   />
-                </div>
+                </ValidatedField>
               )}
               {showField("present_city") && (
-                <div>
-                  <Label htmlFor="present_city">{t("common.city")}</Label>
+                <ValidatedField label={t("common.city")} htmlFor="present_city">
                   <Input
                     id="present_city"
                     value={formData.present_city}
                     onChange={handleInputChange}
                   />
-                </div>
+                </ValidatedField>
               )}
               {showField("present_building_no") && (
-                <div className="sm:col-span-2">
-                  <Label htmlFor="present_building_no">
-                    {t("common.building_no")}
-                  </Label>
+                <ValidatedField label={t("common.building_no")} htmlFor="present_building_no" full>
                   <Input
                     id="present_building_no"
                     value={formData.present_building_no}
                     onChange={handleInputChange}
                   />
-                </div>
+                </ValidatedField>
               )}
               {showField("present_street") && (
-                <div className="sm:col-span-2">
-                  <Label htmlFor="present_street">{t("common.street")}</Label>
+                <ValidatedField label={t("common.street")} htmlFor="present_street" full>
                   <textarea
                     id="present_street"
                     value={formData.present_street}
@@ -2035,11 +2050,10 @@ export default function StaffCreationForm() {
                     rows={2}
                     className="input-validate h-auto w-full rounded-lg border border-gray-300 bg-transparent px-4 py-2 text-sm shadow-theme-xs focus:outline-none focus:ring-3 focus:ring-brand-500/20"
                   />
-                </div>
+                </ValidatedField>
               )}
               {showField("present_area") && (
-                <div className="sm:col-span-2">
-                  <Label htmlFor="present_area">{t("common.area")}</Label>
+                <ValidatedField label={t("common.area")} htmlFor="present_area" full>
                   <textarea
                     id="present_area"
                     value={formData.present_area}
@@ -2047,18 +2061,21 @@ export default function StaffCreationForm() {
                     rows={2}
                     className="input-validate h-auto w-full rounded-lg border border-gray-300 bg-transparent px-4 py-2 text-sm shadow-theme-xs focus:outline-none focus:ring-3 focus:ring-brand-500/20"
                   />
-                </div>
+                </ValidatedField>
               )}
               {showField("present_pincode") && (
-                <div>
-                  <Label htmlFor="present_pincode">{t("common.pincode")}</Label>
+                <ValidatedField
+                  label={t("common.pincode")}
+                  htmlFor="present_pincode"
+                  error={fieldErrors.present_pincode || undefined}
+                  shakeSignal={submitAttempts}
+                >
                   <Input
                     id="present_pincode"
                     value={formData.present_pincode}
                     onChange={handleInputChange}
                   />
-                  <FieldError message={fieldErrors.present_pincode} />
-                </div>
+                </ValidatedField>
               )}
             </div>
           </div>
@@ -2072,7 +2089,7 @@ export default function StaffCreationForm() {
           showField("permanent_street") ||
           showField("permanent_area") ||
           showField("permanent_pincode")) && (
-          <div className="space-y-3 rounded-lg border border-gray-200 p-4">
+          <div className="space-y-3 rounded-lg border border-gray-200 p-4 dark:border-white/10">
             <div className="flex items-center justify-between">
               <p className="text-sm font-semibold text-gray-600">
                 {t("admin.staff_creation.address_permanent_title")}
@@ -2089,64 +2106,52 @@ export default function StaffCreationForm() {
             </div>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               {showField("permanent_country") && (
-                <div>
-                  <Label htmlFor="permanent_country">
-                    {t("common.country")}
-                  </Label>
+                <ValidatedField label={t("common.country")} htmlFor="permanent_country">
                   <Input
                     id="permanent_country"
                     value={formData.permanent_country}
                     onChange={handleInputChange}
                   />
-                </div>
+                </ValidatedField>
               )}
               {showField("permanent_state") && (
-                <div>
-                  <Label htmlFor="permanent_state">{t("common.state")}</Label>
+                <ValidatedField label={t("common.state")} htmlFor="permanent_state">
                   <Input
                     id="permanent_state"
                     value={formData.permanent_state}
                     onChange={handleInputChange}
                   />
-                </div>
+                </ValidatedField>
               )}
               {showField("permanent_district") && (
-                <div>
-                  <Label htmlFor="permanent_district">
-                    {t("common.district")}
-                  </Label>
+                <ValidatedField label={t("common.district")} htmlFor="permanent_district">
                   <Input
                     id="permanent_district"
                     value={formData.permanent_district}
                     onChange={handleInputChange}
                   />
-                </div>
+                </ValidatedField>
               )}
               {showField("permanent_city") && (
-                <div>
-                  <Label htmlFor="permanent_city">{t("common.city")}</Label>
+                <ValidatedField label={t("common.city")} htmlFor="permanent_city">
                   <Input
                     id="permanent_city"
                     value={formData.permanent_city}
                     onChange={handleInputChange}
                   />
-                </div>
+                </ValidatedField>
               )}
               {showField("permanent_building_no") && (
-                <div className="sm:col-span-2">
-                  <Label htmlFor="permanent_building_no">
-                    {t("common.building_no")}
-                  </Label>
+                <ValidatedField label={t("common.building_no")} htmlFor="permanent_building_no" full>
                   <Input
                     id="permanent_building_no"
                     value={formData.permanent_building_no}
                     onChange={handleInputChange}
                   />
-                </div>
+                </ValidatedField>
               )}
               {showField("permanent_street") && (
-                <div className="sm:col-span-2">
-                  <Label htmlFor="permanent_street">{t("common.street")}</Label>
+                <ValidatedField label={t("common.street")} htmlFor="permanent_street" full>
                   <textarea
                     id="permanent_street"
                     value={formData.permanent_street}
@@ -2154,11 +2159,10 @@ export default function StaffCreationForm() {
                     rows={2}
                     className="input-validate h-auto w-full rounded-lg border border-gray-300 bg-transparent px-4 py-2 text-sm shadow-theme-xs focus:outline-none focus:ring-3 focus:ring-brand-500/20"
                   />
-                </div>
+                </ValidatedField>
               )}
               {showField("permanent_area") && (
-                <div className="sm:col-span-2">
-                  <Label htmlFor="permanent_area">{t("common.area")}</Label>
+                <ValidatedField label={t("common.area")} htmlFor="permanent_area" full>
                   <textarea
                     id="permanent_area"
                     value={formData.permanent_area}
@@ -2166,58 +2170,63 @@ export default function StaffCreationForm() {
                     rows={2}
                     className="input-validate h-auto w-full rounded-lg border border-gray-300 bg-transparent px-4 py-2 text-sm shadow-theme-xs focus:outline-none focus:ring-3 focus:ring-brand-500/20"
                   />
-                </div>
+                </ValidatedField>
               )}
               {showField("permanent_pincode") && (
-                <div>
-                  <Label htmlFor="permanent_pincode">
-                    {t("common.pincode")}
-                  </Label>
+                <ValidatedField
+                  label={t("common.pincode")}
+                  htmlFor="permanent_pincode"
+                  error={fieldErrors.permanent_pincode || undefined}
+                  shakeSignal={submitAttempts}
+                >
                   <Input
                     id="permanent_pincode"
                     value={formData.permanent_pincode}
                     onChange={handleInputChange}
                   />
-                  <FieldError message={fieldErrors.permanent_pincode} />
-                </div>
+                </ValidatedField>
               )}
             </div>
           </div>
         )}
-      </div>
+      </FormSection>
 
       {(showField("contact_mobile") || showField("contact_email")) && (
-        <div className="rounded-lg border border-gray-200 p-4">
-          <p className="text-sm font-semibold text-gray-600">
-            {t("admin.staff_creation.contact_details")}
-          </p>
-          <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
+        <FormSection
+          index={4}
+          title={t("admin.staff_creation.contact_details")}
+          description={t("admin.staff_creation.section_contact_desc", "How to reach this staff member")}
+          columns={2}
+          hasError={Boolean(fieldErrors.contact_mobile || fieldErrors.contact_email)}
+        >
             {showField("contact_mobile") && (
-              <div>
-                <Label htmlFor="contact_mobile">
-                  {t("admin.staff_creation.contact_mobile")}
-                </Label>
+              <ValidatedField
+                label={t("admin.staff_creation.contact_mobile")}
+                htmlFor="contact_mobile"
+                error={fieldErrors.contact_mobile || undefined}
+                shakeSignal={submitAttempts}
+              >
                 <Input
                   id="contact_mobile"
                   value={formData.contact_mobile}
                   onChange={handleInputChange}
                 />
-                <FieldError message={fieldErrors.contact_mobile} />
-              </div>
+              </ValidatedField>
             )}
             {showField("contact_email") && (
-              <div>
-                <Label htmlFor="contact_email">
-                  {t("admin.staff_creation.contact_email")}
-                </Label>
+              <ValidatedField
+                label={t("admin.staff_creation.contact_email")}
+                htmlFor="contact_email"
+                error={fieldErrors.contact_email || undefined}
+                shakeSignal={submitAttempts}
+              >
                 <Input
                   id="contact_email"
                   type="email"
                   value={formData.contact_email}
                   onChange={handleInputChange}
                 />
-                <FieldError message={fieldErrors.contact_email} />
-              </div>
+              </ValidatedField>
             )}
             {/* <div>
             <Label htmlFor="emergency_contact">Emergency Contact</Label>
@@ -2235,30 +2244,25 @@ export default function StaffCreationForm() {
               onChange={handleInputChange}
             />
           </div> */}
-          </div>
-        </div>
+        </FormSection>
       )}
     </div>
   );
 
-  return (
-    <div className="p-3">
-      {showChangePassword && id && (
-        <ChangePasswordModal
-          targetType="staff"
-          targetId={id}
-          onClose={() => setShowChangePassword(false)}
-          onSuccess={(newDate) => setPasswordCrtDate(newDate)}
-        />
-      )}
-      <ComponentCard
-        title={
-          isEdit
-            ? t("admin.staff_creation.title_edit")
-            : t("admin.staff_creation.title_add")
-        }
-        desc={t("admin.staff_creation.form_subtitle")}
-      >
+  const title = isEdit ? t("admin.staff_creation.title_edit") : t("admin.staff_creation.title_add");
+
+  const changePassword =
+    showChangePassword && id ? (
+      <ChangePasswordModal
+        targetType="staff"
+        targetId={id}
+        onClose={() => setShowChangePassword(false)}
+        onSuccess={(newDate) => setPasswordCrtDate(newDate)}
+      />
+    ) : null;
+
+  const formBody = (
+    <>
         <div className="flex flex-wrap gap-3 pb-4">
           {sectionButtons.map((btn) => (
             <button
@@ -2267,26 +2271,35 @@ export default function StaffCreationForm() {
               onClick={() => setSection(btn.key)}
               className={`rounded-full border px-4 py-2 text-sm font-semibold transition ${
                 section === btn.key
-                  ? "border-brand-500 bg-brand-500/10 text-brand-600"
-                  : "border-gray-200 text-gray-600 hover:border-gray-300"
+                  ? "border-green-600 bg-green-50 text-green-700 dark:bg-green-500/15 dark:text-green-300"
+                  : "border-gray-200 text-gray-600 hover:border-gray-300 dark:border-white/10 dark:text-gray-300"
               }`}
             >
               {btn.label}
             </button>
           ))}
         </div>
-
-        <form onSubmit={handleSubmit} className="space-y-6">
+        <form onSubmit={handleSubmit} className="space-y-3 sm:space-y-4" noValidate>
           {section === "official"
             ? renderOfficialSection()
             : renderPersonalSection()}
 
-          <div className="flex flex-wrap justify-end gap-3">
-            <button
-              type="submit"
-              disabled={submitting || fetching}
-              className="rounded-lg bg-green-custom px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-50"
+          {/* Sticky on phones so Save is always reachable */}
+          <div className="sticky bottom-0 z-10 -mx-4 mt-5 flex flex-col-reverse gap-2 border-t border-gray-100 bg-white/95 px-4 py-3 backdrop-blur sm:static sm:mx-0 sm:flex-row sm:justify-end sm:border-0 sm:bg-transparent sm:px-0 sm:py-0 dark:border-white/10 dark:bg-transparent [&>*]:w-full sm:[&>*]:w-auto">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => drawerForm.cancel({ companyUniqueId, projectId: hookProjectId })}
+              className="rounded-lg"
             >
+              {t("common.cancel")}
+            </Button>
+            <Button type="submit" disabled={submitting || fetching} className="rounded-lg">
+              {submitting ? (
+                <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white" aria-hidden />
+              ) : (
+                <Check className="h-4 w-4" aria-hidden />
+              )}
               {submitting
                 ? isEdit
                   ? t("common.updating")
@@ -2294,16 +2307,36 @@ export default function StaffCreationForm() {
                 : isEdit
                   ? t("common.update")
                   : t("common.save")}
-            </button>
-            <button
-              type="button"
-              onClick={() => navigate(ENC_LIST_PATH, { state: { companyUniqueId, projectId: hookProjectId } })}
-              className="rounded-lg border border-gray-300 px-5 py-2.5 text-sm font-semibold text-gray-600"
-            >
-              {t("common.cancel")}
-            </button>
+            </Button>
           </div>
         </form>
+    </>
+  );
+
+  if (drawerForm.isDrawer) {
+    return (
+      <>
+        {changePassword}
+        <FormDrawer
+          open={drawerForm.open}
+          onOpenChange={(next) => {
+            if (!next) drawerForm.cancel({ companyUniqueId, projectId: hookProjectId });
+          }}
+          title={title}
+          description={t("admin.staff_creation.form_subtitle")}
+          width="full"
+        >
+          {formBody}
+        </FormDrawer>
+      </>
+    );
+  }
+
+  return (
+    <div className="p-3">
+      {changePassword}
+      <ComponentCard title={title} desc={t("admin.staff_creation.form_subtitle")}>
+        {formBody}
       </ComponentCard>
     </div>
   );

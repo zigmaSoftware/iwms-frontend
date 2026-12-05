@@ -1,29 +1,23 @@
 import type { AlternativeStaffTemplate } from "./types";
-import { createCrudRoutePaths } from "@/utils/routePaths";
-import { useEffect, useRef, useState } from "react";
-import { useNavigate, useLocation, useSearchParams } from "react-router-dom";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { useLocation, useSearchParams } from "react-router-dom";
 import Swal from "@/lib/notify";
 import { useTranslation } from "react-i18next";
 
-import { DataTable } from "@/components/common/SafeDataTable";
 import type { DataTablePageEvent, DataTableSortEvent, SortOrder } from "primereact/datatable";
 import { Column } from "primereact/column";
-import { Button } from "primereact/button";
 
 import { adminApi } from "@/helpers/admin/registry";
 import { ActionMenu } from "@/components/ui/ActionMenu";
 import { useScreenAccess } from "@/contexts/screenPermission";
-import { getEncryptedRoute } from "@/utils/routeCache";
 import { useFieldVisibility } from "@/hooks/useFieldVisibility";
 import { FilterBar } from "@/components/common/FilterBar";
 import { useCompanyProjectFilter } from "@/components/filters/useCompanyProjectFilter";
 import { combineFilters } from "@/components/filters/useOptionFilter";
-import { ListPageHeader } from "@/components/common/ListPageHeader";
-import { StackCell } from "@/components/common/TableCells";
-import {
-  exportRecordsToExcel,
-  getAdminScreenExcelFilename,
-} from "@/utils/exportExcel";
+import { AddButton, ColumnVisibilityMenu, ExpandableDataTable, ExportSlot, PageHeader, StatCard, StatGrid, useColumnVisibility, type DetailField } from "@/components/common/kit";
+import { CalendarClock, UsersRound, UserRoundCheck, UserRoundCog } from "lucide-react";
+
+const AlternativeStaffTemplateForm = lazy(() => import("./alternativeStaffTemplateForm"));
 
 const ALTERNATIVE_STAFF_TEMPLATE_COLUMN_FIELDS: Record<string, string[]> = {
   unique_id: ["unique_id", "display_code"],
@@ -40,7 +34,6 @@ const ALTERNATIVE_STAFF_TEMPLATE_COLUMN_FIELDS: Record<string, string[]> = {
 
 export default function AlternativeStaffTemplateList() {
   const { t } = useTranslation();
-  const navigate = useNavigate();
   const { canAdd } = useScreenAccess();
   const { showColumn: showCol } = useFieldVisibility(
     "staff-masters",
@@ -69,13 +62,11 @@ export default function AlternativeStaffTemplateList() {
   const [globalFilterValue, setGlobalFilterValue] = useState("");
   const [globalSearchTerm, setGlobalSearchTerm] = useState("");
   const requestIdRef = useRef(0);
+  const [exportSlot, setExportSlot] = useState<HTMLDivElement | null>(null);
+  const [formDrawer, setFormDrawer] = useState<{ open: boolean; id: string | null; key: number }>({ open: false, id: null, key: 0 });
+  const openFormDrawer = (id: string | null) => setFormDrawer((current) => ({ open: true, id, key: current.key + 1 }));
+  const closeFormDrawer = () => setFormDrawer((current) => ({ ...current, open: false }));
 
-  const { encScheduleSetup, encAlternativeStaffTemplate } = getEncryptedRoute();
-  const { newPath: ENC_NEW_PATH, editPath: ENC_EDIT_PATH } = createCrudRoutePaths(
-    encScheduleSetup,
-    encAlternativeStaffTemplate,
-  );
-  const selectedContext = { companyUniqueId, projectId: selectedProjectId };
 
   const ordering = sortField
     ? `${sortOrder === -1 ? "-" : ""}${sortField}`
@@ -187,36 +178,37 @@ export default function AlternativeStaffTemplateList() {
   const actionTemplate = (row: AlternativeStaffTemplate) => (
     <div className="flex justify-center">
       <ActionMenu
-        onEdit={() =>
-          navigate(`${ENC_EDIT_PATH(row.unique_id)}?company_unique_id=${encodeURIComponent(
-            companyUniqueId
-          )}&project_id=${encodeURIComponent(selectedProjectId)}`, {
-            state: { record: row, ...selectedContext },
-          })
-        }
+        onEdit={() => openFormDrawer(row.unique_id)}
       />
     </div>
   );
 
+  const columnState = useColumnVisibility("alternative-staff-templates", [
+    { key: "driver", label: t("admin.alternative_staff_template.columns.driver") },
+    { key: "operator", label: t("admin.alternative_staff_template.columns.operator") },
+    { key: "reason", label: t("admin.alternative_staff_template.columns.change_reason") },
+  ]);
+  const detailFields: DetailField<AlternativeStaffTemplate>[] = [
+    { key: "template", group: "Template", label: t("admin.alternative_staff_template.columns.staff_template"), value: (row) => row.staff_template_display_code ?? row.staff_template },
+    { key: "driver", group: "Crew", label: t("admin.alternative_staff_template.columns.driver"), value: (row) => row.driver_name ?? row.driver, hidden: columnState.isVisible("driver") },
+    { key: "operator", group: "Crew", label: t("admin.alternative_staff_template.columns.operator"), value: (row) => row.operator_name ?? row.operator, hidden: columnState.isVisible("operator") },
+    { key: "reason", group: "Details", label: t("admin.alternative_staff_template.columns.change_reason"), value: (row) => row.change_reason, hidden: columnState.isVisible("reason") },
+    { key: "approval", group: "Details", label: t("admin.alternative_staff_template.columns.approval_status"), value: (row) => row.approval_status },
+  ];
+
   return (
     <div className="p-3">
-      <ListPageHeader
+      <PageHeader
         title={t("admin.alternative_staff_template.list_title")}
         subtitle={t("admin.alternative_staff_template.list_subtitle")}
         actions={
-          canAdd ? (
-            <Button
-              label={t("admin.alternative_staff_template.create_button")}
-              icon="pi pi-plus"
-              className="p-button-success p-button-sm"
-              onClick={() => navigate(ENC_NEW_PATH, { state: selectedContext })}
-            />
-          ) : undefined
+          <><ExportSlot slotRef={setExportSlot} />{canAdd ? <AddButton label={t("admin.alternative_staff_template.create_button")} onClick={() => openFormDrawer(null)} /> : null}</>
         }
         className="mb-4"
       />
+      <StatGrid><StatCard index={0} icon={UsersRound} label="Alternative templates" value={totalRecords} loading={loading} /><StatCard index={1} icon={UserRoundCheck} tone="primary" label="Approved" value={records.filter((row) => row.approval_status === "APPROVED").length} loading={loading} /><StatCard index={2} icon={UserRoundCog} tone="secondary" label="Crew changes" value={records.length} loading={loading} /><StatCard index={3} icon={CalendarClock} tone="blue" label="Current page" value={records.length} loading={loading} /></StatGrid>
 
-      <DataTable
+      <ExpandableDataTable<AlternativeStaffTemplate>
         header={
           <FilterBar
             searchValue={globalFilterValue}
@@ -226,6 +218,9 @@ export default function AlternativeStaffTemplateList() {
         }
         filterPanel={combineFilters(companyProject)}
         onServerExport={serverExport}
+        documentsSlot={exportSlot}
+        toolbarExtras={<ColumnVisibilityMenu state={columnState} compact />}
+        onRefresh={() => void loadRows(first / rowsPerPage + 1, rowsPerPage, globalSearchTerm, ordering)}
         value={records}
         lazy
         paginator
@@ -243,6 +238,7 @@ export default function AlternativeStaffTemplateList() {
         fitWidth
         className="p-datatable-sm"
         emptyMessage={t("admin.alternative_staff_template.empty_message")}
+        detailFields={detailFields}
       >
         <Column header={t("common.s_no")} body={indexTemplate} style={{ width: "5%" }} />
 
@@ -251,15 +247,7 @@ export default function AlternativeStaffTemplateList() {
             header={t("admin.alternative_staff_template.columns.template_id")}
             style={{ width: "20%" }}
             body={(row: AlternativeStaffTemplate) => (
-              <StackCell
-                primary={showCol("unique_id") && (row.display_code ?? row.unique_id)}
-                lines={[
-                  showCol("staff_template") && {
-                    label: t("admin.alternative_staff_template.columns.staff_template"),
-                    value: row.staff_template_display_code ?? row.staff_template,
-                  },
-                ]}
-              />
+              <span className="font-semibold">{showCol("unique_id") && (row.display_code ?? row.unique_id)}</span>
             )}
           />
         )}
@@ -273,7 +261,7 @@ export default function AlternativeStaffTemplateList() {
           />
         )} */}
 
-        {(showCol("driver_name") ||
+        {columnState.isVisible("driver") && (showCol("driver_name") ||
           showCol("operator_name") ||
           showCol("extra_operator")) && (
           <Column
@@ -289,29 +277,12 @@ export default function AlternativeStaffTemplateList() {
                 : Array.isArray(row.extra_operator)
                   ? row.extra_operator.join(", ")
                   : row.extra_operator;
-              return (
-                <StackCell
-                  lines={[
-                    showCol("driver_name") && {
-                      label: t("admin.alternative_staff_template.columns.driver"),
-                      value: row.driver_name ?? row.driver,
-                    },
-                    showCol("operator_name") && {
-                      label: t("admin.alternative_staff_template.columns.operator"),
-                      value: row.operator_name ?? row.operator,
-                    },
-                    showCol("extra_operator") && {
-                      label: t("admin.alternative_staff_template.columns.extra_operator"),
-                      value: extraOperators,
-                    },
-                  ]}
-                />
-              );
+              return <div className="space-y-1 text-sm"><div>{row.driver_name ?? row.driver}</div><div>{row.operator_name ?? row.operator}</div><div className="text-xs text-gray-500">{extraOperators}</div></div>;
             }}
           />
         )}
 
-        {showCol("change_reason") && (
+        {columnState.isVisible("reason") && showCol("change_reason") && (
           <Column
             field="change_reason"
             header={t("admin.alternative_staff_template.columns.change_reason")}
@@ -334,7 +305,8 @@ export default function AlternativeStaffTemplateList() {
           body={actionTemplate}
           style={{ width: "8%" }}
         />
-      </DataTable>
+      </ExpandableDataTable>
+      {formDrawer.key > 0 && <Suspense fallback={null}><AlternativeStaffTemplateForm key={formDrawer.key} variant="drawer" open={formDrawer.open} recordId={formDrawer.id} initialCompanyId={companyUniqueId} initialProjectId={selectedProjectId} onCancel={closeFormDrawer} onSaved={() => { closeFormDrawer(); void loadRows(first / rowsPerPage + 1, rowsPerPage, globalSearchTerm, ordering); }} /></Suspense>}
     </div>
   );
 }

@@ -1,17 +1,25 @@
-import { createCrudRoutePaths } from "@/utils/routePaths";
-import { useEffect, useRef, useState } from "react";
-import { useNavigate, useLocation } from "react-router-dom";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { useLocation } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import Swal from "@/lib/notify";
 import { confirmDeleteWithReason, withDeleteReason } from "@/utils/deleteReason";
 
-import { DataTable } from "@/components/common/SafeDataTable";
+import {
+  AddButton,
+  ColumnVisibilityMenu,
+  ExpandableDataTable,
+  ExportSlot,
+  PageHeader,
+  StatCard,
+  StatGrid,
+  useColumnVisibility,
+  type DetailField,
+} from "@/components/common/kit";
+import { Building2, CheckCircle2, CircleSlash, Recycle } from "lucide-react";
 import { Column } from "primereact/column";
-import { Button } from "primereact/button";
 import { FilterMatchMode } from "primereact/api";
 
 import { ActionMenu } from "@/components/ui/ActionMenu";
-import { getEncryptedRoute } from "@/utils/routeCache";
 import { Switch } from "@/components/ui/switch";
 import { useFieldVisibility } from "@/hooks/useFieldVisibility";
 import { wasteTypeApi } from "@/helpers/admin";
@@ -30,15 +38,29 @@ const WASTE_TYPE_COLUMN_FIELDS: Record<string, string[]> = {
   is_active: ["is_active"],
 };
 
+// Add/Edit open in a slide-over; loaded on first open only.
+const WasteTypeForm = lazy(() => import("./WasteTypeForm"));
+
 export default function WasteTypeListPage() {
   const { t } = useTranslation();
   const { canEdit } = useScreenAccess();
-  const navigate = useNavigate();
   const [allWasteTypes, setAllWasteTypes] = useState<WasteTypeListRecord[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [pendingStatusId, setPendingStatusId] = useState<string | null>(null);
   const [isUpdating, setIsUpdating] = useState(false);
   const requestIdRef = useRef(0);
+  // Bumped by Refresh / after a save to re-run the load effect.
+  const [reloadKey, setReloadKey] = useState(0);
+  // Add/Edit drawer: `key` bumps on every open so the form starts fresh; the
+  // form stays mounted after closing so its slide-out can play.
+  const [formDrawer, setFormDrawer] = useState<{ open: boolean; id: string | null; key: number }>({
+    open: false,
+    id: null,
+    key: 0,
+  });
+  const openFormDrawer = (id: string | null) =>
+    setFormDrawer((current) => ({ open: true, id, key: current.key + 1 }));
+  const closeFormDrawer = () => setFormDrawer((current) => ({ ...current, open: false }));
   const {
     filters,
     onFilter,
@@ -64,10 +86,6 @@ export default function WasteTypeListPage() {
   });
   const { companyId: companyUniqueId, projectId } = companyProject;
   const { companies, isSuperAdmin } = companyProject.selection;
-
-  const { encMasters, encWasteTypes } = getEncryptedRoute();
-  const { newPath: ENC_NEW_PATH, editPath: ENC_EDIT_PATH } =
-    createCrudRoutePaths(encMasters, encWasteTypes);
 
   const { showColumn: showCol, filterPayload } = useFieldVisibility(
     "masters",
@@ -103,7 +121,7 @@ export default function WasteTypeListPage() {
     return () => {
       mounted = false;
     };
-  }, [companyUniqueId, projectId, isSuperAdmin, companies.length]);
+  }, [companyUniqueId, projectId, isSuperAdmin, companies.length, reloadKey]);
 
   // Company/project scoping is now applied server-side (tenant users are
   // scoped automatically by the backend; superadmin scoping is passed via
@@ -165,11 +183,7 @@ export default function WasteTypeListPage() {
   const actionTemplate = (row: WasteTypeListRecord) => (
     <div className="flex justify-center">
       <ActionMenu
-        onEdit={() =>
-          navigate(ENC_EDIT_PATH(row.unique_id), {
-            state: { companyUniqueId, projectId },
-          })
-        }
+        onEdit={() => openFormDrawer(row.unique_id)}
         onDelete={() => void handleDelete(row.unique_id)}
       />
     </div>
@@ -191,6 +205,12 @@ export default function WasteTypeListPage() {
               : item,
           ),
         );
+        Swal.fire({
+          icon: "success",
+          title: t("common.updated_success"),
+          timer: 1500,
+          showConfirmButton: false,
+        });
       } catch (error) {
         console.error("Failed to update waste type status", error);
       } finally {
@@ -213,47 +233,105 @@ export default function WasteTypeListPage() {
   const cap = (str?: string) =>
     str ? str.charAt(0).toUpperCase() + str.slice(1).toLowerCase() : "";
 
-  return (
-    <div className="min-h-full bg-gray-50/60 p-3 sm:p-5">
-      <div className="mb-4 flex min-w-0 flex-wrap items-start justify-between gap-3 rounded-xl border border-gray-200 bg-white p-5 shadow-sm">
-        <div className="min-w-0 flex-1">
-          <div className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.16em] text-emerald-600">
-            <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-emerald-50">
-              <i className="pi pi-recycle" />
-            </span>
-            Waste masters
-          </div>
-          <h1 className="text-2xl font-semibold text-gray-900 mb-1">
-            {t("common.waste_type")}
-          </h1>
-          <p className="text-sm text-gray-500">
-            {t("common.manage_item_records", { item: t("common.waste_type") })}
-          </p>
-        </div>
-        <div className="flex items-center gap-3">
-          <Can action="add">
-            <Button
-              label={t("common.add_item", { item: t("common.waste_type") })}
-              icon="pi pi-plus"
-              className="p-button-success"
-              onClick={() =>
-                navigate(ENC_NEW_PATH, { state: { companyUniqueId, projectId } })
-              }
-            />
-          </Can>
-        </div>
-      </div>
+  // Optional columns (Columns menu); hidden ones move into the expand panel.
+  const columnState = useColumnVisibility(
+    "waste-types",
+    useMemo(
+      () => [
+        { key: "waste_type_name", label: t("common.waste_type"), locked: true },
+        { key: "company_name", label: t("admin.nav.company") },
+        { key: "project_name", label: t("admin.nav.project") },
+        { key: "is_active", label: t("common.status"), locked: true },
+      ],
+      [t],
+    ),
+  );
+  const [exportSlot, setExportSlot] = useState<HTMLDivElement | null>(null);
 
-      <div className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
-      <DataTable
-        header={<div className="border-b border-gray-100 bg-gray-50/70 p-3"><FilterBar
+  const detailFields: DetailField<WasteTypeListRecord>[] = [
+    {
+      key: "company",
+      label: t("admin.nav.company"),
+      group: t("common.ui_kit.details"),
+      value: (row) => cap(row.company_name),
+      hidden: !showCol("company_name") || columnState.isVisible("company_name"),
+    },
+    {
+      key: "project",
+      label: t("admin.nav.project"),
+      group: t("common.ui_kit.details"),
+      value: (row) => cap(row.project_name),
+      hidden: !showCol("project_name") || columnState.isVisible("project_name"),
+    },
+  ];
+
+  const activeCount = rows.filter((row) => row.is_active).length;
+  const projectCount = new Set(rows.map((row) => row.project_name).filter(Boolean)).size;
+
+  return (
+    <div className="p-3 sm:p-4">
+      <PageHeader
+        title={t("common.waste_type")}
+        subtitle={t("common.manage_item_records", { item: t("common.waste_type") })}
+        actions={
+          <>
+            <ExportSlot slotRef={setExportSlot} />
+            <Can action="add">
+              <AddButton
+                label={t("common.add_item", { item: t("common.waste_type") })}
+                onClick={() => openFormDrawer(null)}
+              />
+            </Can>
+          </>
+        }
+      />
+
+      <StatGrid>
+        <StatCard
+          index={0}
+          icon={Recycle}
+          tone="primary"
+          label={`${t("common.ui_kit.total")} · ${t("common.waste_type")}`}
+          value={rows.length}
+          loading={isLoading && rows.length === 0}
+        />
+        <StatCard
+          index={1}
+          icon={CheckCircle2}
+          tone="secondary"
+          label={t("common.ui_kit.active")}
+          value={activeCount}
+          loading={isLoading}
+        />
+        <StatCard
+          index={2}
+          icon={CircleSlash}
+          tone="amber"
+          label={t("common.ui_kit.inactive")}
+          value={rows.length - activeCount}
+          loading={isLoading}
+          trendTone={rows.length - activeCount > 0 ? "amber" : "neutral"}
+        />
+        <StatCard
+          index={3}
+          icon={Building2}
+          tone="blue"
+          label={t("admin.nav.project")}
+          value={projectCount}
+          loading={isLoading}
+        />
+      </StatGrid>
+
+      <ExpandableDataTable<WasteTypeListRecord>
+        header={
+          <FilterBar
             searchValue={globalFilterValue}
             onSearchChange={onGlobalFilterChange}
             searchPlaceholder={t("common.search_placeholder", {
               item: t("common.waste_type"),
             })}
-            className="mb-4"
-          /></div>}
+          />
+        }
         filterPanel={combineFilters(companyProject, statusFilter)}
         value={rows}
         exportRows={exportRows}
@@ -279,45 +357,39 @@ export default function WasteTypeListPage() {
         emptyMessage={t("common.no_items_found", {
           item: t("common.waste_type"),
         })}
+        detailFields={detailFields}
+        documentsSlot={exportSlot}
+        toolbarExtras={<ColumnVisibilityMenu state={columnState} compact />}
+        onRefresh={() => setReloadKey((key) => key + 1)}
       >
         <Column
           header={t("common.s_no")}
           body={indexTemplate}
-          style={{ width: "80px" }}
+          style={{ width: "4.5rem" }}
         />
-        {/* <Column
-          field="unique_id"
-          header="Unique ID"
-          sortable
-          body={(row: WasteTypeListRecord) => toDisplay(row.unique_id)}
-        /> */}
         {showCol("waste_type_name") && (
           <Column
             field="waste_type_name"
             header={t("common.item_name", { item: t("common.waste_type") })}
             sortable
-            filter
-            showFilterMatchModes={false}
-            body={(row: WasteTypeListRecord) => cap(row.waste_type_name)}
+            body={(row: WasteTypeListRecord) => (
+              <span className="font-semibold">{cap(row.waste_type_name)}</span>
+            )}
           />
         )}
-        {showCol("company_name") && (
+        {showCol("company_name") && columnState.isVisible("company_name") && (
           <Column
             field="company_name"
             header={t("admin.nav.company")}
             sortable
-            filter
-            showFilterMatchModes={false}
             body={(row: WasteTypeListRecord) => cap(row.company_name)}
           />
         )}
-        {showCol("project_name") && (
+        {showCol("project_name") && columnState.isVisible("project_name") && (
           <Column
             field="project_name"
             header={t("admin.nav.project")}
             sortable
-            filter
-            showFilterMatchModes={false}
             body={(row: WasteTypeListRecord) => cap(row.project_name)}
           />
         )}
@@ -325,16 +397,33 @@ export default function WasteTypeListPage() {
           <Column
             header={t("common.status")}
             body={statusTemplate}
-            style={{ width: "140px" }}
+            style={{ width: "7.5rem" }}
           />
         )}
         <Column
           header={t("common.actions")}
           body={actionTemplate}
-          style={{ width: "150px", textAlign: "center" }}
+          style={{ width: "6.5rem", textAlign: "center" }}
         />
-      </DataTable>
-      </div>
+      </ExpandableDataTable>
+
+      {formDrawer.key > 0 && (
+        <Suspense fallback={null}>
+          <WasteTypeForm
+            key={formDrawer.key}
+            variant="drawer"
+            open={formDrawer.open}
+            recordId={formDrawer.id}
+            initialCompanyId={companyUniqueId}
+            initialProjectId={projectId}
+            onCancel={closeFormDrawer}
+            onSaved={() => {
+              closeFormDrawer();
+              setReloadKey((key) => key + 1);
+            }}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

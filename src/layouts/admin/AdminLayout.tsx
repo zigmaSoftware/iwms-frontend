@@ -1,50 +1,92 @@
+import { Suspense, useRef } from "react";
+import { useLocation } from "react-router-dom";
 import AppHeader from "@/layouts/admin/components/AppHeader";
-import AppSidebar from "@/layouts/admin/components/AppSidebar";
 import AdminBreadcrumb from "@/layouts/admin/components/AdminBreadcrumb";
-import AdminSubNav from "@/layouts/admin/components/AdminSubNav";
-import Backdrop from "@/layouts/admin/components/Backdrop";
 import { RouteProgress } from "@/components/common/RouteProgress";
-import { SidebarProvider, useSidebar } from "@/contexts/SideBarContext";
+import { SidebarProvider } from "@/contexts/SideBarContext";
+import { NavLayoutProvider, useNavLayout } from "@/contexts/NavLayoutContext";
+import { useNavModel } from "@/components/navigation/useNavModel";
+import "@/components/navigation/navigation.css";
 import type { AdminLayoutProps } from "@/types/roles";
+import { ModuleOpenAnimation } from "@/components/common/ModuleOpenAnimation";
+import { WorkspaceTabsProvider } from "./workspaceTabs/WorkspaceTabsContext";
+import { WorkspaceTabBar } from "./workspaceTabs/WorkspaceTabBar";
+import { WorkspaceTabPanels } from "./workspaceTabs/WorkspaceTabPanels";
 
-export function AdminLayout({ children }: AdminLayoutProps) {
+type Props = Partial<AdminLayoutProps> & {
+  /** Admin panel pages: open each page in an in-app tab that stays alive,
+   *  instead of rendering `children`. */
+  workspace?: boolean;
+};
+
+export function AdminLayout({ children, workspace = false }: Props) {
   return (
     <SidebarProvider>
-      <AdminLayoutShell>{children}</AdminLayoutShell>
+      <NavLayoutProvider>
+        {workspace ? (
+          <AdminWorkspace />
+        ) : (
+          <AdminLayoutShell>{children}</AdminLayoutShell>
+        )}
+      </NavLayoutProvider>
     </SidebarProvider>
   );
 }
 
-function AdminLayoutShell({ children }: AdminLayoutProps) {
-  const { isExpanded, isMobileOpen } = useSidebar();
+/** Admin pages, each in a workspace tab (one at a time when the
+ *  "Workspace mode" setting in Profile > Appearance is off). */
+function AdminWorkspace() {
+  const { settings } = useNavLayout();
+  const enabled = settings.navWorkspaceTabs;
+  return (
+    <WorkspaceTabsProvider enabled={enabled}>
+      <AdminLayoutShell workspace={enabled}>
+        <WorkspaceTabPanels />
+      </AdminLayoutShell>
+    </WorkspaceTabsProvider>
+  );
+}
 
-  const desktopPadding =
-    isExpanded || isMobileOpen ? "lg:pl-64" : "lg:pl-[72px]";
+/** Header stays the same; the sidebar + submodule area is drawn by the
+ *  navigation layout chosen in Profile > Appearance. */
+function AdminLayoutShell({
+  children,
+  workspace = false,
+}: AdminLayoutProps & { workspace?: boolean }) {
+  const { settings, activeLayout } = useNavLayout();
+  const model = useNavModel(settings);
+  const Layout = activeLayout.component;
+  const pageRef = useRef<HTMLDivElement>(null);
+  const { pathname } = useLocation();
+
+  const page = (
+    // No wrapping card: the page sits on the app background and its own
+    // pieces (breadcrumb, stat cards, table, form sections) are the cards.
+    <div ref={pageRef} className="iwms-page relative w-full min-w-0 py-1">
+      <RouteProgress />
+      {/* Opening another module: the new screen opens in a widening diamond. */}
+      <ModuleOpenAnimation
+        targetRef={pageRef}
+        moduleId={model.current?.id}
+        pathname={pathname}
+      />
+      {workspace && <WorkspaceTabBar />}
+      <AdminBreadcrumb />
+      {children}
+    </div>
+  );
 
   return (
     <div
       className="admin-shell app-surface-bg relative min-h-screen text-(--admin-text)"
-      style={{
-        ["--admin-header-h" as any]: "72px",
-      }}
+      style={{ ["--admin-header-h" as string]: "56px" }}
     >
       <AppHeader />
-      <AppSidebar />
-      <Backdrop />
-      <main
-        className={`pt-1 transition-all duration-300 lg:pt-2 ${desktopPadding}`}
-      >
-        <div className="min-h-[calc(100vh-4rem)] px-2 py-4 sm:px-3 lg:px-4 lg:py-8">
-          <div className="flex w-full min-w-0 flex-col gap-5">
-            <AdminSubNav />
-            <div className="relative w-full min-w-0 overflow-hidden rounded-2xl border border-(--admin-border) app-card-bg px-3 py-4 shadow-(--admin-cardShadow) backdrop-blur sm:px-4 sm:py-5 lg:rounded-[28px]">
-              <RouteProgress />
-              <AdminBreadcrumb />
-              {children}
-            </div>
-          </div>
-        </div>
-      </main>
+      <Suspense fallback={<div className="px-4 py-6">{page}</div>}>
+        <Layout model={model} settings={settings}>
+          {page}
+        </Layout>
+      </Suspense>
     </div>
   );
 }

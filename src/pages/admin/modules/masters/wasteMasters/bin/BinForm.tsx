@@ -5,7 +5,6 @@ import { useNavigate, useParams, useLocation} from "react-router-dom";
 import Swal from "@/lib/notify";
 import ComponentCard from "@/components/common/ComponentCard";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import {
   Select,
@@ -26,7 +25,8 @@ import type { BinRecord, CityOption, CollectionPointOption, LocationOption, Ward
 import { binSchema } from "@/schemas/masters/wasteMasters/bin.schema";
 import { requireWhenVisible } from "@/schemas/shared/visibility";
 import { parseWithSchema, type FieldErrors } from "@/schemas/shared/parseFormErrors";
-import { FieldError } from "@/components/form/FieldError";
+import { FormDrawer, FormSection, ValidatedField } from "@/components/common/kit";
+import { Check } from "lucide-react";
 
 const { encMasters, encBins } = getEncryptedRoute();
 const { listPath: LIST_PATH } = createCrudRoutePaths(encMasters, encBins);
@@ -95,15 +95,50 @@ const normalizeIdValue = (value: unknown): string => {
   return str;
 };
 
-export default function BinForm() {
+export type BinFormProps = {
+  /** "page" (default) = the routed new/edit screens; "drawer" = the
+   *  slide-over opened from the Bin list. */
+  variant?: "page" | "drawer";
+  /** Drawer only: whether the panel is open (kept mounted for the close animation). */
+  open?: boolean;
+  /** Drawer only: the bin to edit; omit to add a new one. */
+  recordId?: string | null;
+  /** Drawer only: company/project the list is currently filtered to. */
+  initialCompanyId?: string | null;
+  initialProjectId?: string | null;
+  /** Drawer only: close without saving. */
+  onCancel?: () => void;
+  /** Drawer only: called after a successful create/update. */
+  onSaved?: () => void;
+};
+
+export default function BinForm({
+  variant = "page",
+  open = true,
+  recordId,
+  initialCompanyId,
+  initialProjectId,
+  onCancel,
+  onSaved,
+}: BinFormProps = {}) {
+  const isDrawer = variant === "drawer";
   const { t } = useTranslation();
   const { showField, filterPayload } =
     useFieldVisibility("assets", "bins", BIN_FIELDS);
-  const { id } = useParams<{ id: string }>();
+  const params = useParams<{ id: string }>();
+  const id = isDrawer ? (recordId ?? undefined) : params.id;
   const isEdit = Boolean(id);
   const navigate = useNavigate();
   const location = useLocation();
-  const routeState = location.state as { companyUniqueId?: string; projectId?: string } | null;
+  const pageRouteState = location.state as { companyUniqueId?: string; projectId?: string } | null;
+  // Memoised so the selection hook sees stable initial values.
+  const routeState = useMemo(
+    () =>
+      isDrawer
+        ? { companyUniqueId: initialCompanyId ?? undefined, projectId: initialProjectId ?? undefined }
+        : pageRouteState,
+    [isDrawer, initialCompanyId, initialProjectId, pageRouteState],
+  );
   const {
     companyUniqueId,
     projectId,
@@ -183,6 +218,7 @@ export default function BinForm() {
   const [lookupsLoading, setLookupsLoading] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
+  const [submitAttempts, setSubmitAttempts] = useState(0);
 
   const isPanchayatSelected = Boolean(panchayatId);
   const isZoneSelected = Boolean(zoneId);
@@ -598,6 +634,7 @@ export default function BinForm() {
     const validation = parseWithSchema(schema, fieldValues);
     if (!validation.success) {
       setFieldErrors(validation.errors);
+      setSubmitAttempts((count) => count + 1);
       Swal.fire(
         t("common.warning"),
         t("admin.bin.missing_fields", { fields: Object.values(validation.errors).join(", ") }),
@@ -612,6 +649,7 @@ export default function BinForm() {
     if (!projectId) missingFields.push(t("admin.nav.project"));
 
     if (missingFields.length > 0) {
+      setSubmitAttempts((count) => count + 1);
       Swal.fire(
         t("common.warning"),
         t("admin.bin.missing_fields", { fields: missingFields.join(", ") }),
@@ -650,7 +688,8 @@ export default function BinForm() {
         Swal.fire(t("common.success"), t("common.added_success"), "success");
       }
 
-      navigate(LIST_PATH, { state: { companyUniqueId, projectId } });
+      if (onSaved) onSaved();
+      else navigate(LIST_PATH, { state: { companyUniqueId, projectId } });
     } catch (err: unknown) {
       Swal.fire(t("common.save_failed"), extractErr(err), "error");
     } finally {
@@ -658,395 +697,439 @@ export default function BinForm() {
     }
   };
 
-  return (
-    <ComponentCard
-      title={
-        isEdit
-          ? t("common.edit_item", { item: t("admin.nav.bin_master") })
-          : t("common.add_item", { item: t("admin.nav.bin_creation") })
-      }
-    >
-      <form onSubmit={handleSubmit} className="grid grid-cols-1 md:grid-cols-2 gap-6" noValidate>
-        <div>
-          <Label>{t("admin.nav.company")} *</Label>
-          <Select
-            value={companyUniqueId}
-            onValueChange={(value) => {
-              onCompanyChange(value);
-              resetLocationFields();
-            }}
-            disabled={
-              Boolean(loggedInCompanyUniqueId) ||
-              (!isSuperAdmin && !loggedInCompanyUniqueId) ||
-              companies.length === 0
-            }
-          >
-            <SelectTrigger className="input-validate w-full">
-              <SelectValue
-                placeholder={
-                  loggedInCompanyUniqueId ? "Company from logged-in profile" : "Select Company"
-                }
-              />
-            </SelectTrigger>
-            <SelectContent>
-              {companies.map((company) => (
-                <SelectItem key={company.value} value={company.value}>
-                  {company.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
+  const closeForm = () => {
+    if (onCancel) onCancel();
+    else navigate(LIST_PATH, { state: { companyUniqueId, projectId } });
+  };
 
-        <div>
-          <Label>{t("admin.nav.project")} *</Label>
-          <Select
-            value={projectId}
-            onValueChange={(value) => {
-              setProjectId(value);
-              resetLocationFields();
-            }}
-            disabled={!companyUniqueId || projects.length === 0}
-          >
-            <SelectTrigger className="input-validate w-full">
-              <SelectValue placeholder="Select Project" />
-            </SelectTrigger>
-            <SelectContent>
-              {projects.map((project) => (
-                <SelectItem key={project.value} value={project.value}>
-                  {project.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-        {showField("district_id") && (
-          <div>
-            <Label>{t("common.district")} *</Label>
+  const sections = (
+    <div className="space-y-3 sm:space-y-4">
+      <FormSection
+        index={1}
+        title={t("admin.bin_form.section_organisation", "Organisation")}
+        description={t("admin.bin_form.section_organisation_desc", "Company and project this bin belongs to")}
+        columns={2}
+      >
+          <ValidatedField label={t("admin.nav.company")} required>
             <Select
-              value={districtId}
+              value={companyUniqueId}
               onValueChange={(value) => {
-                setDistrictId(value);
-                setCityId("");
-                setPanchayatId("");
-                setZoneId("");
-                setWardId("");
-                setCollectionPointId("");
-                setFieldErrors((prev) => ({ ...prev, district_id: "" }));
+                onCompanyChange(value);
+                resetLocationFields();
               }}
-            >
-              <SelectTrigger className="input-validate w-full">
-                <SelectValue placeholder={t("common.select_item_placeholder", { item: t("common.district") })} />
-              </SelectTrigger>
-              <SelectContent>
-                {districts.map((district) => (
-                  <SelectItem key={district.value} value={district.value}>
-                    {district.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <FieldError message={fieldErrors.district_id} />
-          </div>
-        )}
-
-        {showField("city_id") && (
-          <div>
-            <Label>{t("common.city")} *</Label>
-            <Select
-              value={cityId}
-              onValueChange={(value) => {
-                setCityId(value);
-                setPanchayatId("");
-                setZoneId("");
-                setWardId("");
-                setCollectionPointId("");
-                setFieldErrors((prev) => ({ ...prev, city_id: "" }));
-              }}
-              disabled={!districtId}
-            >
-              <SelectTrigger className="input-validate w-full">
-                <SelectValue placeholder={t("common.select_item_placeholder", { item: t("common.city") })} />
-              </SelectTrigger>
-              <SelectContent>
-                {cityOptions.map((city) => (
-                  <SelectItem key={city.value} value={city.value}>
-                    {city.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <FieldError message={fieldErrors.city_id} />
-          </div>
-        )}
-
-        {/* Panchayat — hidden when the staff has no Panchayat access, or when Zone is selected */}
-        {showPanchayat && !isZoneSelected && (
-          <div>
-            <Label>{t("admin.nav.panchayat")}</Label>
-            <Select
-              value={panchayatId || "__none__"}
-              onValueChange={(value) => {
-                const next = value === "__none__" ? "" : value;
-                setPanchayatId(next);
-                setZoneId("");
-                setWardId("");
-                setCollectionPointId("");
-              }}
-              disabled={!cityId}
+              disabled={
+                Boolean(loggedInCompanyUniqueId) ||
+                (!isSuperAdmin && !loggedInCompanyUniqueId) ||
+                companies.length === 0
+              }
             >
               <SelectTrigger className="input-validate w-full">
                 <SelectValue
-                  placeholder={t("common.select_item_placeholder", { item: t("admin.nav.panchayat") })}
+                  placeholder={
+                    loggedInCompanyUniqueId ? "Company from logged-in profile" : "Select Company"
+                  }
                 />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="__none__">{t("common.not_available")}</SelectItem>
-                {panchayatOptions.map((p) => (
-                  <SelectItem key={p.value} value={p.value}>
-                    {p.label}
+                {companies.map((company) => (
+                  <SelectItem key={company.value} value={company.value}>
+                    {company.label}
                   </SelectItem>
                 ))}
               </SelectContent>
             </Select>
-          </div>
-        )}
+          </ValidatedField>
 
-        {/* Zone — hidden when the staff has no Zone access, or when Panchayat is selected */}
-        {showZone && !isPanchayatSelected && (
-          <div>
-            <Label>{t("admin.nav.zone")}</Label>
+          <ValidatedField label={t("admin.nav.project")} required>
             <Select
-              value={zoneId || "__none__"}
+              value={projectId}
               onValueChange={(value) => {
-                const next = value === "__none__" ? "" : value;
-                setZoneId(next);
-                setPanchayatId("");
-                setWardId("");
-                setCollectionPointId("");
+                setProjectId(value);
+                resetLocationFields();
               }}
-              disabled={!cityId}
+              disabled={!companyUniqueId || projects.length === 0}
             >
               <SelectTrigger className="input-validate w-full">
-                <SelectValue placeholder={t("common.select_item_placeholder", { item: t("admin.nav.zone") })} />
+                <SelectValue placeholder="Select Project" />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="__none__">{t("common.not_available")}</SelectItem>
-                {zoneOptions.map((z) => (
-                  <SelectItem key={z.value} value={z.value}>
-                    {z.label}
+                {projects.map((project) => (
+                  <SelectItem key={project.value} value={project.value}>
+                    {project.label}
                   </SelectItem>
                 ))}
               </SelectContent>
             </Select>
-          </div>
+          </ValidatedField>
+      </FormSection>
+      <FormSection
+        index={2}
+        title={t("admin.bin_form.section_location", "Location")}
+        description={t("admin.bin_form.section_location_desc", "District and city down to ward and collection point")}
+        columns={2}
+        hasError={Boolean(fieldErrors.district_id || fieldErrors.city_id || fieldErrors.ward_id || fieldErrors.collection_point_id)}
+      >
+          {showField("district_id") && (
+            <ValidatedField label={t("common.district")} required error={fieldErrors.district_id || undefined} shakeSignal={submitAttempts}>
+              <Select
+                value={districtId}
+                onValueChange={(value) => {
+                  setDistrictId(value);
+                  setCityId("");
+                  setPanchayatId("");
+                  setZoneId("");
+                  setWardId("");
+                  setCollectionPointId("");
+                  setFieldErrors((prev) => ({ ...prev, district_id: "" }));
+                }}
+              >
+                <SelectTrigger className="input-validate w-full">
+                  <SelectValue placeholder={t("common.select_item_placeholder", { item: t("common.district") })} />
+                </SelectTrigger>
+                <SelectContent>
+                  {districts.map((district) => (
+                    <SelectItem key={district.value} value={district.value}>
+                      {district.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </ValidatedField>
+          )}
+
+          {showField("city_id") && (
+            <ValidatedField label={t("common.city")} required error={fieldErrors.city_id || undefined} shakeSignal={submitAttempts}>
+              <Select
+                value={cityId}
+                onValueChange={(value) => {
+                  setCityId(value);
+                  setPanchayatId("");
+                  setZoneId("");
+                  setWardId("");
+                  setCollectionPointId("");
+                  setFieldErrors((prev) => ({ ...prev, city_id: "" }));
+                }}
+                disabled={!districtId}
+              >
+                <SelectTrigger className="input-validate w-full">
+                  <SelectValue placeholder={t("common.select_item_placeholder", { item: t("common.city") })} />
+                </SelectTrigger>
+                <SelectContent>
+                  {cityOptions.map((city) => (
+                    <SelectItem key={city.value} value={city.value}>
+                      {city.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </ValidatedField>
+          )}
+
+          {/* Panchayat — hidden when the staff has no Panchayat access, or when Zone is selected */}
+          {showPanchayat && !isZoneSelected && (
+            <ValidatedField label={t("admin.nav.panchayat")}>
+              <Select
+                value={panchayatId || "__none__"}
+                onValueChange={(value) => {
+                  const next = value === "__none__" ? "" : value;
+                  setPanchayatId(next);
+                  setZoneId("");
+                  setWardId("");
+                  setCollectionPointId("");
+                }}
+                disabled={!cityId}
+              >
+                <SelectTrigger className="input-validate w-full">
+                  <SelectValue
+                    placeholder={t("common.select_item_placeholder", { item: t("admin.nav.panchayat") })}
+                  />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="__none__">{t("common.not_available")}</SelectItem>
+                  {panchayatOptions.map((p) => (
+                    <SelectItem key={p.value} value={p.value}>
+                      {p.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </ValidatedField>
+          )}
+
+          {/* Zone — hidden when the staff has no Zone access, or when Panchayat is selected */}
+          {showZone && !isPanchayatSelected && (
+            <ValidatedField label={t("admin.nav.zone")}>
+              <Select
+                value={zoneId || "__none__"}
+                onValueChange={(value) => {
+                  const next = value === "__none__" ? "" : value;
+                  setZoneId(next);
+                  setPanchayatId("");
+                  setWardId("");
+                  setCollectionPointId("");
+                }}
+                disabled={!cityId}
+              >
+                <SelectTrigger className="input-validate w-full">
+                  <SelectValue placeholder={t("common.select_item_placeholder", { item: t("admin.nav.zone") })} />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="__none__">{t("common.not_available")}</SelectItem>
+                  {zoneOptions.map((z) => (
+                    <SelectItem key={z.value} value={z.value}>
+                      {z.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </ValidatedField>
+          )}
+
+          {/* Ward — editable dropdown, filtered by the selected zone or panchayat */}
+          {showField("ward_id") && (
+            <ValidatedField label={t("common.ward")} required error={fieldErrors.ward_id || undefined} shakeSignal={submitAttempts}>
+              <Select
+                value={wardId}
+                onValueChange={(value) => {
+                  setWardId(value);
+                  setCollectionPointId("");
+                  setFieldErrors((prev) => ({ ...prev, ward_id: "" }));
+                }}
+                disabled={!zoneId && !panchayatId}
+              >
+                <SelectTrigger className="input-validate w-full">
+                  <SelectValue placeholder={t("common.select_item_placeholder", { item: t("common.ward") })} />
+                </SelectTrigger>
+                <SelectContent>
+                  {wardOptions.map((w) => (
+                    <SelectItem key={w.value} value={w.value}>
+                      {w.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </ValidatedField>
+          )}
+
+          {showField("collection_point_id") && (
+            <ValidatedField label={t("admin.nav.collection_point")} required error={fieldErrors.collection_point_id || undefined} shakeSignal={submitAttempts}>
+              <Select
+                value={collectionPointId}
+                onValueChange={(value) => {
+                  setCollectionPointId(value);
+                  setFieldErrors((prev) => ({ ...prev, collection_point_id: "" }));
+
+                  // Default the bin's location from its collection point —
+                  // still just a starting point, editable below — but never
+                  // overwrite a location the user already entered.
+                  if (latitude === "" && longitude === "") {
+                    const cp = allCollectionPoints.find(
+                      (item) => String(item.unique_id) === value
+                    );
+                    const cpLat = toNumberOrEmpty(cp?.latitude);
+                    const cpLng = toNumberOrEmpty(cp?.longitude);
+                    if (cpLat !== "") setLatitude(cpLat);
+                    if (cpLng !== "") setLongitude(cpLng);
+                  }
+                }}
+                disabled={collectionPointOptions.length === 0}
+              >
+                <SelectTrigger className="input-validate w-full">
+                  <SelectValue placeholder={t("common.select_item_placeholder", { item: t("admin.nav.collection_point") })} />
+                </SelectTrigger>
+                <SelectContent>
+                  {collectionPointOptions.map((cp) => (
+                    <SelectItem key={cp.value} value={cp.value}>
+                      {cp.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </ValidatedField>
+          )}
+      </FormSection>
+      <FormSection
+        index={3}
+        title={t("admin.bin_form.section_details", "Bin details")}
+        description={t("admin.bin_form.section_details_desc", "Capacity, type, waste type, name and status")}
+        columns={2}
+        hasError={Boolean(fieldErrors.bin_capacity || fieldErrors.wastetype_id || fieldErrors.bin_name)}
+      >
+          {showField("bin_capacity") && (
+            <ValidatedField label={t("common.bin_capacity")} required error={fieldErrors.bin_capacity || undefined} shakeSignal={submitAttempts}>
+              <Input
+                type="number"
+                value={binCapacity}
+                onChange={(e) => {
+                  setBinCapacity(e.target.value ? Number(e.target.value) : "");
+                  setFieldErrors((prev) => ({ ...prev, bin_capacity: "" }));
+                }}
+                min={1}
+                required
+              />
+            </ValidatedField>
+          )}
+
+          {showField("bin_type") && (
+            <ValidatedField label={t("common.bin_type")}>
+              <Select value={binType} onValueChange={setBinType}>
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="small">Small</SelectItem>
+                  <SelectItem value="medium">Medium</SelectItem>
+                  <SelectItem value="large">Large</SelectItem>
+                </SelectContent>
+              </Select>
+            </ValidatedField>
+          )}
+
+          {showField("wastetype_id") && (
+            <ValidatedField label={t("common.waste_type")} required error={fieldErrors.wastetype_id || undefined} shakeSignal={submitAttempts}>
+              <Select
+                value={wasteTypeId}
+                onValueChange={(value) => {
+                  setWasteTypeId(value);
+                  setFieldErrors((prev) => ({ ...prev, wastetype_id: "" }));
+                }}
+              >
+                <SelectTrigger>
+                  <SelectValue placeholder={t("common.select_item_placeholder", { item: t("common.waste_type") })} />
+                </SelectTrigger>
+                <SelectContent>
+                  {wasteTypes.map((w) => (
+                    <SelectItem key={w.value} value={w.value}>
+                      {w.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </ValidatedField>
+          )}
+
+          {showField("bin_name") && (
+            <ValidatedField label={t("common.item_name", { item: t("admin.nav.bin_master") })} required error={fieldErrors.bin_name || undefined} shakeSignal={submitAttempts}>
+              <Input
+                value={binName}
+                onChange={(e) => {
+                  setBinName(e.target.value);
+                  setFieldErrors((prev) => ({ ...prev, bin_name: "" }));
+                }}
+                required
+              />
+            </ValidatedField>
+          )}
+
+          {showField("bin_image") && (
+            <ValidatedField label={"Bin Image"}>
+              <Input value={binImage} onChange={(e) => setBinImage(e.target.value)} placeholder="default.png" />
+            </ValidatedField>
+          )}
+
+          {showField("is_active") && (
+            <ValidatedField label={t("common.status")}>
+              <Select value={isActive ? "true" : "false"} onValueChange={(v) => setIsActive(v === "true")}>
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="true">{t("common.active")}</SelectItem>
+                  <SelectItem value="false">{t("common.inactive")}</SelectItem>
+                </SelectContent>
+              </Select>
+            </ValidatedField>
+          )}
+      </FormSection>
+      <FormSection
+        index={4}
+        title={t("admin.bin_form.section_coordinates", "Coordinates")}
+        description={t("admin.bin_form.section_coordinates_desc", "Defaults to the collection point's location; adjust if the bin sits elsewhere")}
+        columns={2}
+      >
+          {showField("latitude") && (
+            <ValidatedField label={t("common.latitude")}>
+              <Input
+                type="number"
+                step="any"
+                value={latitude}
+                onChange={(e) => setLatitude(e.target.value ? Number(e.target.value) : "")}
+                placeholder={t("admin.bin.latitude_placeholder", {
+                  defaultValue: "Defaults to the collection point's location",
+                })}
+              />
+            </ValidatedField>
+          )}
+
+          {showField("longitude") && (
+            <ValidatedField label={t("common.longitude")}>
+              <Input
+                type="number"
+                step="any"
+                value={longitude}
+                onChange={(e) => setLongitude(e.target.value ? Number(e.target.value) : "")}
+                placeholder={t("admin.bin.longitude_placeholder", {
+                  defaultValue: "Defaults to the collection point's location",
+                })}
+              />
+            </ValidatedField>
+          )}
+      </FormSection>
+    </div>
+  );
+
+  const busy = isSubmitting || lookupsLoading;
+  const actions = (
+    <>
+      <Button type="button" variant="outline" onClick={closeForm} className="rounded-lg">
+        {t("common.cancel")}
+      </Button>
+      <Button type="submit" disabled={busy} className="rounded-lg">
+        {busy ? (
+          <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white" aria-hidden />
+        ) : (
+          <Check className="h-4 w-4" aria-hidden />
         )}
+        {busy
+          ? isEdit
+            ? t("common.updating")
+            : t("common.saving")
+          : isEdit
+            ? t("common.update")
+            : t("common.save")}
+      </Button>
+    </>
+  );
 
-        {/* Ward — editable dropdown, filtered by the selected zone or panchayat */}
-        {showField("ward_id") && (
-          <div>
-            <Label>{t("common.ward")} *</Label>
-            <Select
-              value={wardId}
-              onValueChange={(value) => {
-                setWardId(value);
-                setCollectionPointId("");
-                setFieldErrors((prev) => ({ ...prev, ward_id: "" }));
-              }}
-              disabled={!zoneId && !panchayatId}
-            >
-              <SelectTrigger className="input-validate w-full">
-                <SelectValue placeholder={t("common.select_item_placeholder", { item: t("common.ward") })} />
-              </SelectTrigger>
-              <SelectContent>
-                {wardOptions.map((w) => (
-                  <SelectItem key={w.value} value={w.value}>
-                    {w.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <FieldError message={fieldErrors.ward_id} />
-          </div>
-        )}
+  const title = isEdit
+    ? t("common.edit_item", { item: t("admin.nav.bin_master") })
+    : t("common.add_item", { item: t("admin.nav.bin_creation") });
 
-        {showField("collection_point_id") && (
-          <div>
-            <Label>{t("admin.nav.collection_point")} *</Label>
-            <Select
-              value={collectionPointId}
-              onValueChange={(value) => {
-                setCollectionPointId(value);
-                setFieldErrors((prev) => ({ ...prev, collection_point_id: "" }));
+  if (isDrawer) {
+    return (
+      <FormDrawer
+        open={open}
+        onOpenChange={(next) => {
+          if (!next) closeForm();
+        }}
+        title={title}
+        description={t("admin.ward_form.drawer_desc")}
+        width="lg"
+        onSubmit={handleSubmit}
+        footer={actions}
+      >
+        {sections}
+      </FormDrawer>
+    );
+  }
 
-                // Default the bin's location from its collection point —
-                // still just a starting point, editable below — but never
-                // overwrite a location the user already entered.
-                if (latitude === "" && longitude === "") {
-                  const cp = allCollectionPoints.find(
-                    (item) => String(item.unique_id) === value
-                  );
-                  const cpLat = toNumberOrEmpty(cp?.latitude);
-                  const cpLng = toNumberOrEmpty(cp?.longitude);
-                  if (cpLat !== "") setLatitude(cpLat);
-                  if (cpLng !== "") setLongitude(cpLng);
-                }
-              }}
-              disabled={collectionPointOptions.length === 0}
-            >
-              <SelectTrigger className="input-validate w-full">
-                <SelectValue placeholder={t("common.select_item_placeholder", { item: t("admin.nav.collection_point") })} />
-              </SelectTrigger>
-              <SelectContent>
-                {collectionPointOptions.map((cp) => (
-                  <SelectItem key={cp.value} value={cp.value}>
-                    {cp.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <FieldError message={fieldErrors.collection_point_id} />
-          </div>
-        )}
-
-        {showField("bin_capacity") && (
-          <div>
-            <Label>{t("common.bin_capacity")} *</Label>
-            <Input
-              type="number"
-              value={binCapacity}
-              onChange={(e) => {
-                setBinCapacity(e.target.value ? Number(e.target.value) : "");
-                setFieldErrors((prev) => ({ ...prev, bin_capacity: "" }));
-              }}
-              min={1}
-              required
-            />
-            <FieldError message={fieldErrors.bin_capacity} />
-          </div>
-        )}
-
-        {showField("latitude") && (
-          <div>
-            <Label>{t("common.latitude")}</Label>
-            <Input
-              type="number"
-              step="any"
-              value={latitude}
-              onChange={(e) => setLatitude(e.target.value ? Number(e.target.value) : "")}
-              placeholder={t("admin.bin.latitude_placeholder", {
-                defaultValue: "Defaults to the collection point's location",
-              })}
-            />
-          </div>
-        )}
-
-        {showField("longitude") && (
-          <div>
-            <Label>{t("common.longitude")}</Label>
-            <Input
-              type="number"
-              step="any"
-              value={longitude}
-              onChange={(e) => setLongitude(e.target.value ? Number(e.target.value) : "")}
-              placeholder={t("admin.bin.longitude_placeholder", {
-                defaultValue: "Defaults to the collection point's location",
-              })}
-            />
-          </div>
-        )}
-
-        {showField("bin_type") && (
-          <div>
-            <Label>{t("common.bin_type")}</Label>
-            <Select value={binType} onValueChange={setBinType}>
-              <SelectTrigger>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="small">Small</SelectItem>
-                <SelectItem value="medium">Medium</SelectItem>
-                <SelectItem value="large">Large</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-        )}
-
-        {showField("wastetype_id") && (
-          <div>
-            <Label>{t("common.waste_type")} *</Label>
-            <Select
-              value={wasteTypeId}
-              onValueChange={(value) => {
-                setWasteTypeId(value);
-                setFieldErrors((prev) => ({ ...prev, wastetype_id: "" }));
-              }}
-            >
-              <SelectTrigger>
-                <SelectValue placeholder={t("common.select_item_placeholder", { item: t("common.waste_type") })} />
-              </SelectTrigger>
-              <SelectContent>
-                {wasteTypes.map((w) => (
-                  <SelectItem key={w.value} value={w.value}>
-                    {w.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <FieldError message={fieldErrors.wastetype_id} />
-          </div>
-        )}
-
-        {showField("bin_name") && (
-          <div>
-            <Label>{t("common.item_name", { item: t("admin.nav.bin_master") })} *</Label>
-            <Input
-              value={binName}
-              onChange={(e) => {
-                setBinName(e.target.value);
-                setFieldErrors((prev) => ({ ...prev, bin_name: "" }));
-              }}
-              required
-            />
-            <FieldError message={fieldErrors.bin_name} />
-          </div>
-        )}
-
-        {showField("bin_image") && (
-          <div>
-            <Label>Bin Image</Label>
-            <Input value={binImage} onChange={(e) => setBinImage(e.target.value)} placeholder="default.png" />
-          </div>
-        )}
-
-{showField("is_active") && (
-          <div>
-            <Label>{t("common.status")}</Label>
-            <Select value={isActive ? "true" : "false"} onValueChange={(v) => setIsActive(v === "true")}>
-              <SelectTrigger>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="true">{t("common.active")}</SelectItem>
-                <SelectItem value="false">{t("common.inactive")}</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-        )}
-
-        <div className="md:col-span-2 flex justify-end gap-3">
-          <Button type="submit" disabled={isSubmitting || lookupsLoading}>
-            {isSubmitting || lookupsLoading
-              ? isEdit
-                ? t("common.updating")
-                : t("common.saving")
-              : isEdit
-                ? t("common.update")
-                : t("common.save")}
-          </Button>
-          <Button type="button" variant="destructive" onClick={() => navigate(LIST_PATH, { state: { companyUniqueId, projectId } })}>
-            {t("common.cancel")}
-          </Button>
+  return (
+    <ComponentCard title={title}>
+      <form onSubmit={handleSubmit} noValidate>
+        {sections}
+        {/* Sticky on phones so Save is always reachable */}
+        <div className="sticky bottom-0 z-10 -mx-4 mt-5 flex flex-col-reverse gap-2 border-t border-gray-100 bg-white/95 px-4 py-3 backdrop-blur sm:static sm:mx-0 sm:flex-row sm:justify-end sm:border-0 sm:bg-transparent sm:px-0 sm:py-0 dark:border-white/10 dark:bg-transparent [&>*]:w-full sm:[&>*]:w-auto">
+          {actions}
         </div>
       </form>
     </ComponentCard>

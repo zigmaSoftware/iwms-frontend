@@ -6,7 +6,7 @@
 @import url('https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700&display=swap');
 
 /* ---------- 1. Tokens ---------- */
-.zigma-login{
+.zigma-login,.zigma-welcome{
   --brand-900:#0a5c2b; --brand-800:#0d7135; --brand-700:#16893f;
   --brand-600:#22a34a; --brand-500:#3cb95f; --brand-300:#8fd7a4;
   --brand-100:#e6f6ec; --brand-050:#f2fbf5;
@@ -431,3 +431,11 @@
   .zigma-login .control:focus-within{box-shadow:0 0 0 4px rgba(60,185,95,.25)}
   .zigma-login .bin .lid{transition:transform .2s linear}
 }
+
+/* Appearance > Motion > "Login page scene" switched off (same as the
+   operating system's reduced motion above). */
+html[data-anim-login-scene="off"] .zigma-login,html[data-anim-login-scene="off"] .zigma-login *,html[data-anim-login-scene="off"] .zigma-login *::before,html[data-anim-login-scene="off"] .zigma-login *::after{animation:none !important;transition-duration:.01ms !important}
+html[data-anim-login-scene="off"] .zigma-login,html[data-anim-login-scene="off"] .zigma-login .brand,html[data-anim-login-scene="off"] .zigma-login .headline,html[data-anim-login-scene="off"] .zigma-login .feature,html[data-anim-login-scene="off"] .zigma-login .card,html[data-anim-login-scene="off"] .zigma-login .avatar,
+html[data-anim-login-scene="off"] .zigma-login .welcome,html[data-anim-login-scene="off"] .zigma-login .subtitle,html[data-anim-login-scene="off"] .zigma-login .chain,
+html[data-anim-login-scene="off"] .zigma-login .field,html[data-anim-login-scene="off"] .zigma-login .forgot,html[data-anim-login-scene="off"] .zigma-login .submit,html[data-anim-login-scene="off"] .zigma-login .footnote,html[data-anim-login-scene="off"] .zigma-login .truck-enter,html[data-anim-login-scene="off"] .zigma-login .speed{opacity:1 !important;transform:none !important}
+html[data-anim-login-scene="off"] .zigma-login .fallers{display:none}

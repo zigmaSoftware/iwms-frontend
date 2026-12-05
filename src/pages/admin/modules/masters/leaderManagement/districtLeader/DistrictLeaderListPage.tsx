@@ -1,14 +1,23 @@
 import type { DistrictLeader } from "./types";
-import { createCrudRoutePaths } from "@/utils/routePaths";
-import { useEffect, useRef, useState } from "react";
-import { useNavigate, useLocation } from "react-router-dom";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { useLocation } from "react-router-dom";
 import Swal from "@/lib/notify";
 import { confirmDeleteWithReason, withDeleteReason } from "@/utils/deleteReason";
 import { useTranslation } from "react-i18next";
 
-import { DataTable } from "@/components/common/SafeDataTable";
+import {
+  AddButton,
+  ColumnVisibilityMenu,
+  ExpandableDataTable,
+  ExportSlot,
+  PageHeader,
+  StatCard,
+  StatGrid,
+  useColumnVisibility,
+  type DetailField,
+} from "@/components/common/kit";
+import { CheckCircle2, CircleSlash, MapPinned, UserCog } from "lucide-react";
 import { Column } from "primereact/column";
-import { Button } from "primereact/button";
 import { FilterMatchMode } from "primereact/api";
 import type {
   DataTablePageEvent,
@@ -18,7 +27,6 @@ import type {
 
 import { ActionMenu } from "@/components/ui/ActionMenu";
 import { districtLeaderApi } from "@/helpers/admin";
-import { getEncryptedRoute } from "@/utils/routeCache";
 import { Switch } from "@/components/ui/switch";
 import { FilterBar } from "@/components/common/FilterBar";
 import { locationColumn } from "@/components/common/LocationColumn";
@@ -57,19 +65,28 @@ const cap = (str?: string | null) =>
 
 const SORTABLE_FIELDS = new Set(["username", "leader_name", "district_name"]);
 
+// Add/Edit open in a slide-over; loaded on first open only.
+const DistrictLeaderForm = lazy(() => import("./DistrictLeaderForm"));
+
 export default function DistrictLeaderListPage() {
   const { t } = useTranslation();
   const { canEdit } = useScreenAccess();
-  const navigate = useNavigate();
   const location = useLocation();
   const restoredState = location.state as {
     companyUniqueId?: string;
     projectId?: string;
   } | null;
 
-  const { encMasters, encDistrictLeaders } = getEncryptedRoute();
-  const { newPath: ENC_NEW_PATH, editPath: ENC_EDIT_PATH } =
-    createCrudRoutePaths(encMasters, encDistrictLeaders);
+  // Add/Edit drawer: `key` bumps on every open so the form starts fresh; the
+  // form stays mounted after closing so its slide-out can play.
+  const [formDrawer, setFormDrawer] = useState<{ open: boolean; id: string | null; key: number }>({
+    open: false,
+    id: null,
+    key: 0,
+  });
+  const openFormDrawer = (id: string | null) =>
+    setFormDrawer((current) => ({ open: true, id, key: current.key + 1 }));
+  const closeFormDrawer = () => setFormDrawer((current) => ({ ...current, open: false }));
 
   const [rows, setRows] = useState<DistrictLeader[]>([]);
   const [totalRecords, setTotalRecords] = useState(0);
@@ -218,6 +235,12 @@ export default function DistrictLeaderListPage() {
             r.unique_id === row.unique_id ? { ...r, is_active: checked } : r,
           ),
         );
+        Swal.fire({
+          icon: "success",
+          title: t("common.updated_success"),
+          timer: 1500,
+          showConfirmButton: false,
+        });
       } catch {
         Swal.fire(t("common.error"), t("common.update_status_failed"), "error");
       } finally {
@@ -260,11 +283,7 @@ export default function DistrictLeaderListPage() {
   const actionTemplate = (row: DistrictLeader) => (
     <div className="flex justify-center">
       <ActionMenu
-        onEdit={() =>
-          navigate(ENC_EDIT_PATH(row.unique_id), {
-            state: { companyUniqueId, projectId },
-          })
-        }
+        onEdit={() => openFormDrawer(row.unique_id)}
         onDelete={() => void handleDelete(row.unique_id)}
       />
     </div>
@@ -275,37 +294,113 @@ export default function DistrictLeaderListPage() {
     { rowIndex }: { rowIndex: number },
   ) => rowIndex + 1;
 
+  // Optional columns (Columns menu); hidden ones move into the expand panel.
+  const columnState = useColumnVisibility(
+    "district-leaders",
+    useMemo(
+      () => [
+        { key: "leader_name", label: t("common.name"), locked: true },
+        { key: "location", label: t("common.location") },
+        { key: "company", label: t("common.company") },
+        { key: "is_active", label: t("common.status"), locked: true },
+      ],
+      [t],
+    ),
+  );
+  const [exportSlot, setExportSlot] = useState<HTMLDivElement | null>(null);
+
+  const detailFields: DetailField<DistrictLeader>[] = [
+    { key: "username", label: t("common.username"), group: t("common.ui_kit.details"), value: (r) => cap(r.username) },
+    { key: "email", label: t("common.email"), group: t("common.ui_kit.details"), value: (r) => r.email },
+    {
+      key: "district",
+      label: t("admin.nav.district"),
+      group: t("common.location"),
+      value: (r) => cap(r.district_name),
+      hidden: columnState.isVisible("location"),
+    },
+    {
+      key: "company",
+      label: t("common.company"),
+      group: t("common.ui_kit.details"),
+      value: (r) => r.company_name,
+      hidden: columnState.isVisible("company"),
+    },
+    {
+      key: "project",
+      label: t("common.project"),
+      group: t("common.ui_kit.details"),
+      value: (r) => r.project_name,
+      hidden: columnState.isVisible("company"),
+    },
+  ];
+
+  const activeOnPage = data.filter((r) => Boolean(r.is_active ?? r.active_status)).length;
+  const districtsOnPage = new Set(data.map((r) => r.district_name).filter(Boolean)).size;
+
   return (
-    <div className="p-3">
-      <div className="mb-6 flex min-w-0 flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0 flex-1">
-          <h1 className="text-2xl font-semibold text-gray-800 mb-1">
-            {t("admin.nav.district_leader")}
-          </h1>
-          <p className="text-sm text-gray-500">
-            {t("common.manage_item_records", {
-              item: t("admin.nav.district_leader"),
-            })}
-          </p>
-        </div>
+    <div className="p-3 sm:p-4">
+      <PageHeader
+        title={t("admin.nav.district_leader")}
+        subtitle={t("common.manage_item_records", {
+          item: t("admin.nav.district_leader"),
+        })}
+        actions={
+          <>
+            <ExportSlot slotRef={setExportSlot} />
+            <Can action="add">
+              <AddButton
+                label={t("common.add_item", {
+                  item: t("admin.nav.district_leader"),
+                })}
+                onClick={() => openFormDrawer(null)}
+              />
+            </Can>
+          </>
+        }
+      />
 
-        <div className="flex items-center gap-3">
-          <Can action="add">
-            <Button
-              label={t("common.add_item", {
-                item: t("admin.nav.district_leader"),
-              })}
-              icon="pi pi-plus"
-              className="p-button-success"
-              onClick={() =>
-                navigate(ENC_NEW_PATH, { state: { companyUniqueId, projectId } })
-              }
-            />
-          </Can>
-        </div>
-      </div>
+      <StatGrid>
+        <StatCard
+          index={0}
+          icon={UserCog}
+          tone="primary"
+          label={`${t("common.ui_kit.total")} · ${t("admin.nav.district_leader")}`}
+          value={totalRecords}
+          loading={isLoading && totalRecords === 0}
+          trend={t("common.ui_kit.across_all_pages")}
+        />
+        <StatCard
+          index={1}
+          icon={CheckCircle2}
+          tone="secondary"
+          label={t("common.ui_kit.active")}
+          value={activeOnPage}
+          loading={isLoading}
+          trend={t("common.ui_kit.on_this_page")}
+        />
+        <StatCard
+          index={2}
+          icon={CircleSlash}
+          tone="amber"
+          label={t("common.ui_kit.inactive")}
+          value={data.length - activeOnPage}
+          loading={isLoading}
+          trend={t("common.ui_kit.on_this_page")}
+          trendTone={data.length - activeOnPage > 0 ? "amber" : "neutral"}
+        />
+        <StatCard
+          index={3}
+          icon={MapPinned}
+          tone="blue"
+          label={t("admin.nav.district")}
+          value={districtsOnPage}
+          loading={isLoading}
+          trend={t("common.ui_kit.on_this_page")}
+        />
+      </StatGrid>
 
-      <DataTable
+      <ExpandableDataTable<DistrictLeader>
         header={
           <FilterBar
             searchValue={globalFilterValue}
@@ -332,22 +427,24 @@ export default function DistrictLeaderListPage() {
         onSort={onSort}
         stripedRows
         showGridlines
-        fitWidth
         emptyMessage={t("common.no_items_found", {
           item: t("admin.nav.district_leader"),
         })}
         className="p-datatable-sm"
+        detailFields={detailFields}
+        documentsSlot={exportSlot}
+        toolbarExtras={<ColumnVisibilityMenu state={columnState} compact />}
+        onRefresh={() => loadRows(first / rowsPerPage + 1, rowsPerPage)}
       >
         <Column
           header={t("common.s_no")}
           body={indexTemplate}
-          style={{ width: "5%" }}
+          style={{ width: "4.5rem" }}
         />
         <Column
           field="leader_name"
           header={t("common.name")}
           sortable={SORTABLE_FIELDS.has("leader_name")}
-          style={{ width: "32%" }}
           body={(r: DistrictLeader) => (
             <StackCell
               primary={cap(r.leader_name)}
@@ -357,41 +454,58 @@ export default function DistrictLeaderListPage() {
                   title: t("common.username"),
                   value: cap(r.username),
                 },
-                { icon: "pi-envelope", title: t("common.email"), value: r.email },
               ]}
             />
           )}
         />
-        {locationColumn<DistrictLeader>({
+        {columnState.isVisible("location") && locationColumn<DistrictLeader>({
           header: t("common.location"),
-          style: { width: "20%" },
           levels: [
             { label: t("admin.nav.district"), value: (r) => cap(r.district_name) },
           ],
         })}
-        <Column
-          field="company_name"
-          header={t("common.company")}
-          style={{ width: "28%" }}
-          body={(r: DistrictLeader) => (
-            <StackCell
-              primary={r.company_name}
-              lines={[{ label: t("common.project"), value: r.project_name }]}
-            />
-          )}
-        />
+        {columnState.isVisible("company") && (
+          <Column
+            field="company_name"
+            header={t("common.company")}
+            body={(r: DistrictLeader) => (
+              <StackCell
+                primary={r.company_name}
+                lines={[{ label: t("common.project"), value: r.project_name }]}
+              />
+            )}
+          />
+        )}
         <Column
           field="is_active"
           header={t("common.status")}
           body={statusTemplate}
-          style={{ width: "8%" }}
+          style={{ width: "7.5rem" }}
         />
         <Column
           header={t("common.actions")}
           body={actionTemplate}
-          style={{ width: "7%", textAlign: "center" }}
+          style={{ width: "6.5rem", textAlign: "center" }}
         />
-      </DataTable>
+      </ExpandableDataTable>
+
+      {formDrawer.key > 0 && (
+        <Suspense fallback={null}>
+          <DistrictLeaderForm
+            key={formDrawer.key}
+            variant="drawer"
+            open={formDrawer.open}
+            recordId={formDrawer.id}
+            initialCompanyId={companyUniqueId}
+            initialProjectId={projectId}
+            onCancel={closeFormDrawer}
+            onSaved={() => {
+              closeFormDrawer();
+              void loadRows(first / rowsPerPage + 1, rowsPerPage);
+            }}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

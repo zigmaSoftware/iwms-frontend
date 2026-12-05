@@ -1,12 +1,11 @@
 import { createCrudRoutePaths } from "@/utils/routePaths";
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import Swal from "@/lib/notify";
 
 import ComponentCard from "@/components/common/ComponentCard";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import {
   Select,
@@ -27,7 +26,8 @@ import { continentApi, countryApi, stateApi, districtApi, cityApi, zoneApi } fro
 import { zoneSchema } from "@/schemas/masters/zone.schema";
 import { requireWhenVisible } from "@/schemas/shared/visibility";
 import { parseWithSchema, type FieldErrors } from "@/schemas/shared/parseFormErrors";
-import { FieldError } from "@/components/form/FieldError";
+import { FormDrawer, FormSection, ValidatedField } from "@/components/common/kit";
+import { Check } from "lucide-react";
 
 const ZONE_FORM_FIELDS: Record<string, string[]> = {
   continent_id: ["continent_id"],
@@ -100,7 +100,34 @@ const { listPath: ENC_LIST_PATH } = createCrudRoutePaths(encMasters, encZones);
 /* ==========================================================
       COMPONENT
 ========================================================== */
-export default function ZoneForm() {
+export type ZoneFormProps = {
+  /** "page" (default) = the routed /zone/new and /zone/:id/edit screens;
+   *  "drawer" = the slide-over opened from the Zone list. */
+  variant?: "page" | "drawer";
+  /** Drawer only: whether the panel is open (keep the component mounted so
+   *  the close animation can play). */
+  open?: boolean;
+  /** Drawer only: the zone to edit; omit to add a new one. */
+  recordId?: string | null;
+  /** Drawer only: company/project the list is currently filtered to. */
+  initialCompanyId?: string | null;
+  initialProjectId?: string | null;
+  /** Drawer only: close without saving. */
+  onCancel?: () => void;
+  /** Drawer only: called after a successful create/update. */
+  onSaved?: () => void;
+};
+
+export default function ZoneForm({
+  variant = "page",
+  open = true,
+  recordId,
+  initialCompanyId,
+  initialProjectId,
+  onCancel,
+  onSaved,
+}: ZoneFormProps = {}) {
+  const isDrawer = variant === "drawer";
   const { t } = useTranslation();
   const { showField, filterPayload } = useFieldVisibility(
     "masters",
@@ -144,12 +171,23 @@ export default function ZoneForm() {
 
   /* SUBMITTING */
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [submitAttempts, setSubmitAttempts] = useState(0);
 
   const navigate = useNavigate();
   const location = useLocation();
-  const { id } = useParams<{ id: string }>();
+  const params = useParams<{ id: string }>();
+  const id = isDrawer ? (recordId ?? undefined) : params.id;
   const isEdit = Boolean(id);
-  const routeState = location.state as ZoneRouteState | null;
+  const pageRouteState = location.state as ZoneRouteState | null;
+  // Memoised: a fresh object each render would re-run the company/project
+  // sync effect below on every render.
+  const routeState: ZoneRouteState | null = useMemo(
+    () =>
+      isDrawer
+        ? { companyUniqueId: initialCompanyId ?? null, projectId: initialProjectId ?? null }
+        : pageRouteState,
+    [isDrawer, initialCompanyId, initialProjectId, pageRouteState],
+  );
   const {
     companyUniqueId,
     projectId,
@@ -268,7 +306,7 @@ export default function ZoneForm() {
   useEffect(() => {
     if (isEdit) return;
 
-    const searchParams = new URLSearchParams(location.search);
+    const searchParams = new URLSearchParams(isDrawer ? "" : location.search);
     const routeCompanyId = normalizeNullable(
       routeState?.companyUniqueId ?? searchParams.get("company_unique_id")
     );
@@ -291,6 +329,7 @@ export default function ZoneForm() {
     }
   }, [
     companyUniqueId,
+    isDrawer,
     isEdit,
     location.search,
     onCompanyChange,
@@ -662,6 +701,7 @@ export default function ZoneForm() {
     const validation = parseWithSchema(schema, fieldValues);
     if (!validation.success) {
       setFieldErrors(validation.errors);
+      setSubmitAttempts((count) => count + 1);
       Swal.fire(t("common.warning"), t("common.all_fields_required"), "warning");
       return;
     }
@@ -707,7 +747,8 @@ export default function ZoneForm() {
         Swal.fire(t("common.success"), t("common.added_success"), "success");
       }
 
-      navigate(ENC_LIST_PATH, { state: { companyUniqueId, projectId } });
+      if (onSaved) onSaved();
+      else navigate(ENC_LIST_PATH, { state: { companyUniqueId, projectId } });
     } catch (err) {
       Swal.fire(t("common.save_failed"), extractErr(err), "error");
     } finally {
@@ -718,18 +759,20 @@ export default function ZoneForm() {
   /* ==========================================================
         JSX
   ========================================================== */
-  return (
-    <ComponentCard
-      title={
-        isEdit
-          ? t("common.edit_item", { item: t("admin.nav.zone") })
-          : t("common.add_item", { item: t("admin.nav.zone") })
-      }
-    >
-      <form onSubmit={handleSubmit} noValidate>
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-          <div>
-            <Label>Company *</Label>
+  const closeForm = () => {
+    if (onCancel) onCancel();
+    else navigate(ENC_LIST_PATH, { state: { companyUniqueId, projectId } });
+  };
+
+  const sections = (
+    <div className="space-y-3 sm:space-y-4">
+      <FormSection
+        index={1}
+        title={t("admin.zone_form.section_organisation", "Organisation")}
+        description={t("admin.zone_form.section_organisation_desc", "Company and project this zone belongs to")}
+        columns={2}
+      >
+          <ValidatedField label={"Company"} required>
             <Select
               value={companyUniqueId}
               onValueChange={onCompanyChange}
@@ -739,7 +782,7 @@ export default function ZoneForm() {
                 companies.length === 0
               }
             >
-              <SelectTrigger>
+              <SelectTrigger className="w-full">
                 <SelectValue
                   placeholder={
                     loggedInCompanyUniqueId
@@ -767,16 +810,15 @@ export default function ZoneForm() {
             {isSuperAdmin && !loggedInCompanyUniqueId && companies.length === 0 && (
               <p className="mt-1 text-xs text-red-500">No companies found.</p>
             )}
-          </div>
+          </ValidatedField>
 
-          <div>
-            <Label>Project *</Label>
+          <ValidatedField label={"Project"} required>
             <Select
               value={projectId}
               onValueChange={setProjectId}
               disabled={!companyUniqueId || projects.length === 0}
             >
-              <SelectTrigger>
+              <SelectTrigger className="w-full">
                 <SelectValue placeholder="Select Project" />
               </SelectTrigger>
               <SelectContent>
@@ -792,12 +834,25 @@ export default function ZoneForm() {
                 No projects found for this company.
               </p>
             )}
-          </div>
+          </ValidatedField>
+      </FormSection>
 
+      <FormSection
+        index={2}
+        title={t("common.location")}
+        description={t("admin.zone_form.section_location_desc", "Continent down to the city this zone is in")}
+        columns={2}
+        hasError={Boolean(
+          fieldErrors.continent_id ||
+            fieldErrors.country_id ||
+            fieldErrors.state_id ||
+            fieldErrors.district_id ||
+            fieldErrors.city_id,
+        )}
+      >
           {/* Continent */}
           {showField("continent_id") && (
-          <div>
-            <Label>{t("admin.nav.continent")} *</Label>
+          <ValidatedField label={t("admin.nav.continent")} required error={fieldErrors.continent_id || undefined} shakeSignal={submitAttempts}>
             <Select value={continentId} onValueChange={(val) => { setContinentId(val); setCountryId(""); setStateId(""); setDistrictId(""); setCityId(""); setPendingCountry(""); setPendingState(""); setPendingDistrict(""); setPendingCity(""); setFieldErrors((prev) => ({ ...prev, continent_id: "" })); }}>
               <SelectTrigger className="input-validate w-full">
                 <SelectValue placeholder={t("common.select_item_placeholder", { item: t("admin.nav.continent") })} />
@@ -806,14 +861,12 @@ export default function ZoneForm() {
                 {continents.map((c) => <SelectItem key={c.value} value={c.value}>{c.label}</SelectItem>)}
               </SelectContent>
             </Select>
-            <FieldError message={fieldErrors.continent_id} />
-          </div>
+          </ValidatedField>
           )}
 
           {/* Country */}
           {showField("country_id") && (
-          <div>
-            <Label>{t("admin.nav.country")} *</Label>
+          <ValidatedField label={t("admin.nav.country")} required error={fieldErrors.country_id || undefined} shakeSignal={submitAttempts}>
             <Select value={countryId} onValueChange={(val) => { setCountryId(val); setStateId(""); setDistrictId(""); setCityId(""); setPendingState(""); setPendingDistrict(""); setPendingCity(""); setFieldErrors((prev) => ({ ...prev, country_id: "" })); }}>
               <SelectTrigger className="input-validate w-full">
                 <SelectValue placeholder={t("common.select_item_placeholder", { item: t("admin.nav.country") })} />
@@ -822,14 +875,12 @@ export default function ZoneForm() {
                 {countryOptions.map((opt) => <SelectItem key={opt.value} value={opt.value}>{opt.label}</SelectItem>)}
               </SelectContent>
             </Select>
-            <FieldError message={fieldErrors.country_id} />
-          </div>
+          </ValidatedField>
           )}
 
           {/* State */}
           {showField("state_id") && (
-          <div>
-            <Label>{t("admin.nav.state")} *</Label>
+          <ValidatedField label={t("admin.nav.state")} required error={fieldErrors.state_id || undefined} shakeSignal={submitAttempts}>
             <Select value={effectiveStateId} onValueChange={(val) => {
               setStateId(val);
               setDistrictId(""); setCityId(""); setPendingDistrict(""); setPendingCity("");
@@ -849,14 +900,12 @@ export default function ZoneForm() {
                 {stateOptions.map((opt) => <SelectItem key={opt.value} value={opt.value}>{opt.label}</SelectItem>)}
               </SelectContent>
             </Select>
-            <FieldError message={fieldErrors.state_id} />
-          </div>
+          </ValidatedField>
           )}
 
           {/* District */}
           {showField("district_id") && (
-          <div>
-            <Label>{t("admin.nav.district")}</Label>
+          <ValidatedField label={t("admin.nav.district")} error={fieldErrors.district_id || undefined} shakeSignal={submitAttempts}>
             <Select value={effectiveDistrictId} onValueChange={(val) => { setDistrictId(val); setCityId(""); setPendingCity(""); }}>
               <SelectTrigger className="input-validate w-full">
                 <SelectValue placeholder={t("common.select_item_placeholder", { item: t("admin.nav.district") })} />
@@ -865,13 +914,12 @@ export default function ZoneForm() {
                 {districtOptions.map((opt) => <SelectItem key={opt.value} value={opt.value}>{opt.label}</SelectItem>)}
               </SelectContent>
             </Select>
-          </div>
+          </ValidatedField>
           )}
 
           {/* City */}
           {showField("city_id") && (
-          <div>
-            <Label>{t("admin.nav.city")} *</Label>
+          <ValidatedField label={t("admin.nav.city")} required error={fieldErrors.city_id || undefined} shakeSignal={submitAttempts}>
             <Select value={effectiveCityId} onValueChange={(val) => { setCityId(val); setFieldErrors((prev) => ({ ...prev, city_id: "" })); }}>
               <SelectTrigger className="input-validate w-full">
                 <SelectValue placeholder={t("common.select_item_placeholder", { item: t("admin.nav.city") })} />
@@ -880,23 +928,33 @@ export default function ZoneForm() {
                 {cityOptions.map((opt) => <SelectItem key={opt.value} value={opt.value}>{opt.label}</SelectItem>)}
               </SelectContent>
             </Select>
-            <FieldError message={fieldErrors.city_id} />
-          </div>
+          </ValidatedField>
           )}
+      </FormSection>
 
+      <FormSection
+        index={3}
+        title={t("admin.zone_form.section_details", "Zone details")}
+        description={t("admin.zone_form.section_details_desc", "Name, status and notes")}
+        columns={2}
+        hasError={Boolean(fieldErrors.zone_name || fieldErrors.description)}
+      >
           {/* Zone Name */}
           {showField("zone_name") && (
-          <div>
-            <Label>{t("common.item_name", { item: t("admin.nav.zone") })} *</Label>
+          <ValidatedField
+            label={t("common.item_name", { item: t("admin.nav.zone") })}
+            required
+            error={fieldErrors.zone_name || undefined}
+            valid={!fieldErrors.zone_name && zoneName.trim().length > 0}
+            shakeSignal={submitAttempts}
+          >
             <Input value={zoneName} onChange={(e) => { setZoneName(e.target.value); setFieldErrors((prev) => ({ ...prev, zone_name: "" })); }} placeholder={t("common.enter_item_name", { item: t("admin.nav.zone") })} required />
-            <FieldError message={fieldErrors.zone_name} />
-          </div>
+          </ValidatedField>
           )}
 
           {/* Active Status */}
           {showField("is_active") && (
-          <div>
-            <Label>{t("common.status")} *</Label>
+          <ValidatedField label={t("common.status")} required>
             <Select value={isActive ? "true" : "false"} onValueChange={(v) => setIsActive(v === "true")}>
               <SelectTrigger className="input-validate w-full">
                 <SelectValue placeholder={t("common.select_status")} />
@@ -906,38 +964,70 @@ export default function ZoneForm() {
                 <SelectItem value="false">{t("common.inactive")}</SelectItem>
               </SelectContent>
             </Select>
-          </div>
+          </ValidatedField>
           )}
 
           {/* Description */}
           {showField("description") && (
-          <div className="md:col-span-2">
-            <Label>{t("common.description")}</Label>
-            <textarea value={description} onChange={(e) => setDescription(e.target.value)} placeholder={t("common.description_optional")} className="w-full border rounded-md p-2 focus:ring focus:ring-green-200 outline-none" rows={3} />
-          </div>
+          <ValidatedField label={t("common.description")} full error={fieldErrors.description || undefined} shakeSignal={submitAttempts}>
+            <textarea value={description} onChange={(e) => setDescription(e.target.value)} placeholder={t("common.description_optional")} className="w-full rounded-md border border-input bg-transparent p-2 text-sm outline-none transition-shadow focus:border-green-500 focus:ring-4 focus:ring-green-100 dark:focus:ring-green-500/20" rows={3} />
+          </ValidatedField>
           )}
+      </FormSection>
+    </div>
+  );
 
-        </div>
+  const actions = (
+    <>
+      <Button type="button" variant="outline" onClick={closeForm} className="rounded-lg">
+        {t("common.cancel")}
+      </Button>
+      <Button type="submit" disabled={isSubmitting} className="rounded-lg">
+        {isSubmitting ? (
+          <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white" aria-hidden />
+        ) : (
+          <Check className="h-4 w-4" aria-hidden />
+        )}
+        {isSubmitting
+          ? isEdit
+            ? t("common.updating")
+            : t("common.saving")
+          : isEdit
+            ? t("common.update")
+            : t("common.save")}
+      </Button>
+    </>
+  );
 
-        {/* BUTTONS */}
-        <div className="flex justify-end gap-3 mt-6">
-          <Button type="submit" disabled={isSubmitting}>
-            {isSubmitting
-              ? isEdit
-                ? t("common.updating")
-                : t("common.saving")
-              : isEdit
-                ? t("common.update")
-                : t("common.save")}
-          </Button>
+  const title = isEdit
+    ? t("common.edit_item", { item: t("admin.nav.zone") })
+    : t("common.add_item", { item: t("admin.nav.zone") });
 
-          <Button
-            type="button"
-            variant="destructive"
-            onClick={() => navigate(ENC_LIST_PATH, { state: { companyUniqueId, projectId } })}
-          >
-            {t("common.cancel")}
-          </Button>
+  if (isDrawer) {
+    return (
+      <FormDrawer
+        open={open}
+        onOpenChange={(next) => {
+          if (!next) closeForm();
+        }}
+        title={title}
+        description={t("admin.zone_form.drawer_desc", "Fill in the steps below; required fields are marked *.")}
+        width="lg"
+        onSubmit={handleSubmit}
+        footer={actions}
+      >
+        {sections}
+      </FormDrawer>
+    );
+  }
+
+  return (
+    <ComponentCard title={title}>
+      <form onSubmit={handleSubmit} noValidate>
+        {sections}
+        {/* Sticky on phones so Save is always reachable */}
+        <div className="sticky bottom-0 z-10 -mx-4 mt-5 flex flex-col-reverse gap-2 border-t border-gray-100 bg-white/95 px-4 py-3 backdrop-blur sm:static sm:mx-0 sm:flex-row sm:justify-end sm:border-0 sm:bg-transparent sm:px-0 sm:py-0 dark:border-white/10 dark:bg-transparent [&>*]:w-full sm:[&>*]:w-auto">
+          {actions}
         </div>
       </form>
     </ComponentCard>

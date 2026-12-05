@@ -4,11 +4,17 @@ import { applyTableFilters } from "@/utils/tableFilterMatch";
 
 import "./monthlydistance.css";
 
-import { DataTable } from "@/components/common/SafeDataTable";
+import {
+  ExpandableDataTable,
+  ExportSlot,
+  PageHeader,
+  StatCard,
+  StatGrid,
+} from "@/components/common/kit";
 import { Column } from "primereact/column";
 import { FilterMatchMode } from "primereact/api";
 import { useTranslation } from "react-i18next";
-import { Truck } from "lucide-react";
+import { Activity, Gauge, Route, Truck } from "lucide-react";
 import { useProjectSelector } from "@/contexts/ProjectSelectorContext";
 import { ProjectSelectorBar } from "@/components/common/ProjectSelectorBar";
 import { FilterBar } from "@/components/common/FilterBar";
@@ -17,7 +23,7 @@ import { useDraftFilter } from "@/components/filters/useDraftFilter";
 import { combineFilters, type FilterPart } from "@/components/filters/useOptionFilter";
 import { buildTripSummaryUrl, buildVehicleTrackingUrl } from "@/config/gpsApiConfig";
 
-import "primereact/resources/themes/lara-light-cyan/theme.css";
+import "primereact/resources/themes/lara-light-indigo/theme.css";
 import "primereact/resources/primereact.min.css";
 import "primeicons/primeicons.css";
 
@@ -151,7 +157,7 @@ export default function MonthlyDistance() {
           type="month"
           value={monthFilter.draft.month}
           onChange={(e) => monthFilter.setField("month", e.target.value)}
-          className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
+          className="h-9 w-full rounded-lg border border-input bg-background px-3 text-[13px]"
           aria-label={t("admin.reports.monthly_distance.filters.month")}
         />
       </FilterSection>
@@ -380,6 +386,65 @@ export default function MonthlyDistance() {
     [dayLabels, exportLabels, filteredRows, monthDays],
   );
 
+  /* ===== Per-vehicle summaries (row) and fleet stats (cards) ===== */
+  const activeDays = (row: VehicleDistanceRow) =>
+    monthDays.filter((d) => (row.distances[d.iso] ?? 0) > 0).length;
+  const bestDay = (row: VehicleDistanceRow) => {
+    let best: { iso: string; km: number } | null = null;
+    monthDays.forEach((d) => {
+      const km = row.distances[d.iso] ?? 0;
+      if (km > 0 && (!best || km > best.km)) best = { iso: d.iso, km };
+    });
+    return best as { iso: string; km: number } | null;
+  };
+
+  const fleetStats = useMemo(() => {
+    const total = fleetRows.reduce((sum, row) => sum + (row.total || 0), 0);
+    const moving = fleetRows.filter((row) => row.total > 0).length;
+    return {
+      total,
+      moving,
+      average: fleetRows.length ? total / fleetRows.length : 0,
+    };
+  }, [fleetRows]);
+
+  const [exportSlot, setExportSlot] = useState<HTMLDivElement | null>(null);
+
+  /** Refresh skips the per-month cache so distances are re-fetched. */
+  const refresh = () => {
+    Object.keys(cacheRef.current)
+      .filter((key) => key.startsWith(`${selectedMonth}_`))
+      .forEach((key) => delete cacheRef.current[key]);
+    return fetchFleetData();
+  };
+
+  /* The 28–31 day columns used to scroll sideways; they now live in the
+     expand panel as a day grid. Export still has every day column. */
+  const dayGrid = (row: VehicleDistanceRow) => (
+    <div className="grid grid-cols-3 gap-2 min-[420px]:grid-cols-4 sm:grid-cols-6 lg:grid-cols-8 xl:grid-cols-11">
+      {monthDays.map((d) => {
+        const km = row.distances[d.iso] ?? 0;
+        return (
+          <div
+            key={d.iso}
+            className={`rounded-lg border px-2 py-1.5 text-center ${
+              km > 0
+                ? "border-green-200 bg-green-50 dark:border-green-500/30 dark:bg-green-500/10"
+                : "border-border bg-card"
+            }`}
+          >
+            <div className="text-[10px] font-bold uppercase tracking-wide text-gray-400">
+              {dayLabels[d.iso] ?? d.label}
+            </div>
+            <div className={`text-[13px] font-semibold tabular-nums ${km > 0 ? "text-gray-900 dark:text-gray-100" : "text-gray-300 dark:text-gray-600"}`}>
+              {formatCellValue(km)}
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+
   /* ================= UI ================= */
 
   if (!contextLoading && (!TRACKING_API_URL || !TRIP_SUMMARY_API_URL)) {
@@ -395,93 +460,131 @@ export default function MonthlyDistance() {
   }
 
   return (
-    <div className="p-3">
+    <div className="p-3 sm:p-4">
       <ProjectSelectorBar />
-        <div className="flex justify-between items-center mb-6">
-          <div>
-            <h1 className="text-3xl font-bold">
-              {t("admin.reports.monthly_distance.title_with_unit")}
-            </h1>
-            <p className="text-sm text-gray-500">{monthHeadline}</p>
-          </div>
-        </div>
+      <PageHeader
+        title={t("admin.reports.monthly_distance.title_with_unit")}
+        subtitle={monthHeadline}
+        actions={<ExportSlot slotRef={setExportSlot} />}
+      />
 
-        {rosterError && <div className="p-2 text-blue-600">{t(rosterError)}</div>}
-        {fetchError && <div className="p-2 text-red-600">{t(fetchError)}</div>}
-        <div className="relative">
-          {isLoading ? (
-            <div className="absolute inset-0 z-10 flex items-center justify-center bg-white/70 backdrop-blur-sm">
-              <div className="flex items-center gap-3 rounded-2xl border border-sky-200 bg-white px-4 py-3 shadow-lg">
-                <div className="relative h-7 w-7">
-                  <Truck className="h-6 w-6 text-sky-600 animate-bounce" />
-                  <span className="absolute -bottom-1 left-0 right-0 h-1 rounded-full bg-sky-200 animate-pulse" />
+      {rosterError && (
+        <div className="mb-3 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-[13px] text-blue-700 dark:border-blue-500/30 dark:bg-blue-500/10 dark:text-blue-300">
+          {t(rosterError)}
+        </div>
+      )}
+      {fetchError && (
+        <div role="alert" className="mb-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[13px] text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-400">
+          {t(fetchError)}
+        </div>
+      )}
+
+      <StatGrid>
+        <StatCard index={0} icon={Truck} tone="primary" label="Vehicles" value={fleetRows.length} loading={isLoading && fleetRows.length === 0} trend={monthHeadline} />
+        <StatCard index={1} icon={Route} tone="secondary" label="Fleet distance" value={fleetStats.total} decimals={2} suffix=" km" loading={isLoading && fleetRows.length === 0} trend="All vehicles this month" />
+        <StatCard index={2} icon={Gauge} tone="blue" label="Avg. per vehicle" value={fleetStats.average} decimals={2} suffix=" km" loading={isLoading && fleetRows.length === 0} trend="Monthly distance" />
+        <StatCard
+          index={3}
+          icon={Activity}
+          tone="amber"
+          label="Vehicles moved"
+          value={fleetStats.moving}
+          loading={isLoading && fleetRows.length === 0}
+          trend={fleetRows.length - fleetStats.moving > 0 ? `${fleetRows.length - fleetStats.moving} with no distance` : "All vehicles moved"}
+          trendTone={fleetRows.length - fleetStats.moving > 0 ? "amber" : "neutral"}
+        />
+      </StatGrid>
+
+      <div className="relative">
+        {isLoading ? (
+          <div className="absolute inset-0 z-10 flex items-center justify-center rounded-xl bg-white/70 backdrop-blur-sm dark:bg-black/40">
+            <div className="flex items-center gap-3 rounded-2xl border border-border bg-card px-4 py-3 shadow-lg">
+              <div className="relative h-7 w-7">
+                <Truck className="h-6 w-6 animate-bounce text-green-600" />
+                <span className="absolute -bottom-1 left-0 right-0 h-1 animate-pulse rounded-full bg-green-200" />
+              </div>
+              <div className="text-sm">
+                <div className="font-semibold text-gray-800 dark:text-gray-100">
+                  {loadingFleet
+                    ? t("admin.reports.monthly_distance.loading_distances")
+                    : t("admin.reports.monthly_distance.loading_vehicles")}
                 </div>
-                <div className="text-sm">
-                  <div className="font-semibold text-slate-800">
-                    {loadingFleet
-                      ? t("admin.reports.monthly_distance.loading_distances")
-                      : t("admin.reports.monthly_distance.loading_vehicles")}
-                  </div>
-                  <div className="text-xs text-muted-foreground">
-                    {t("admin.reports.monthly_distance.title")}
-                  </div>
+                <div className="text-xs text-muted-foreground">
+                  {t("admin.reports.monthly_distance.title")}
                 </div>
               </div>
             </div>
-          ) : null}
-          <DataTable
-            value={fleetRows}
-            exportRows={exportRows}
-            exportSheetName={exportLabels.sheetName}
-            loading={false}
-            paginator
-            rows={10}
-            rowsPerPageOptions={[5, 10, 25, 50]}
-            filters={filters}
-            header={
-              <FilterBar
-                searchValue={globalFilterValue}
-                onSearchChange={onGlobalFilterChange}
-                searchPlaceholder={t("admin.reports.monthly_distance.search_placeholder")}
-              />
-            }
-            stripedRows
-            showGridlines
-            responsiveLayout="scroll"
-            globalFilterFields={["vehicleId"]}
-            filterPanel={combineFilters(monthFilterPart)}
-            className="p-datatable-sm"
-          >
+          </div>
+        ) : null}
+        <ExpandableDataTable<VehicleDistanceRow>
+          value={fleetRows}
+          dataKey="vehicleId"
+          exportRows={exportRows}
+          exportSheetName={exportLabels.sheetName}
+          documentsSlot={exportSlot}
+          onRefresh={refresh}
+          renderDetail={dayGrid}
+          loading={false}
+          paginator
+          rows={10}
+          rowsPerPageOptions={[5, 10, 25, 50]}
+          filters={filters}
+          header={
+            <FilterBar
+              searchValue={globalFilterValue}
+              onSearchChange={onGlobalFilterChange}
+              searchPlaceholder={t("admin.reports.monthly_distance.search_placeholder")}
+            />
+          }
+          stripedRows
+          showGridlines
+          globalFilterFields={["vehicleId"]}
+          filterPanel={combineFilters(monthFilterPart)}
+          className="p-datatable-sm"
+        >
           <Column
             header={t("admin.reports.monthly_distance.columns.index")}
             body={(_, o) => o.rowIndex + 1}
-            style={{ width: "80px" }}
+            style={{ width: "4.5rem" }}
           />
-
           <Column
             field="vehicleId"
             header={t("admin.reports.monthly_distance.columns.vehicle_id")}
             sortable
+            body={(r: VehicleDistanceRow) => <span className="font-semibold">{r.vehicleId}</span>}
           />
-
-          {monthDays.map((d) => (
-            <Column
-              key={d.iso}
-              header={dayLabels[d.iso] ?? d.label}
-              body={(r: VehicleDistanceRow) =>
-                formatCellValue(r.distances[d.iso])
-              }
-            />
-          ))}
-
           <Column
+            field="total"
             header={t("admin.reports.monthly_distance.columns.total")}
-            body={(r: VehicleDistanceRow) => formatCellValue(r.total)}
-            style={{ width: "120px" }}
+            sortable
+            style={{ width: "16%" }}
+            body={(r: VehicleDistanceRow) => (
+              <span className="font-semibold tabular-nums">{formatCellValue(r.total)}</span>
+            )}
           />
-          </DataTable>
-        </div>
-      
+          <Column
+            header="Active days"
+            style={{ width: "14%" }}
+            body={(r: VehicleDistanceRow) => `${activeDays(r)} / ${monthDays.length}`}
+          />
+          <Column
+            header="Best day"
+            style={{ width: "18%" }}
+            body={(r: VehicleDistanceRow) => {
+              const best = bestDay(r);
+              return best ? (
+                <span>
+                  {dayLabels[best.iso] ?? best.iso}{" "}
+                  <span className="text-gray-400">·</span>{" "}
+                  <span className="tabular-nums">{best.km.toFixed(2)}</span>
+                </span>
+              ) : (
+                "-"
+              );
+            }}
+          />
+        </ExpandableDataTable>
+      </div>
     </div>
   );
 }

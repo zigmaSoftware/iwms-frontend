@@ -1,0 +1,269 @@
+/* ============================================================
+   Post-login welcome splash:
+   Reduce / Reuse / Recycle → fold into a 3D recycling symbol →
+   "Welcome to IWMS" letter by letter → letters fly away → the landing
+   page opens out of the spinning symbol.
+   Colours come only from the login tokens in animated-login.css
+   (--brand-*, --ink-*, --page-*); no new colour codes here.
+   ============================================================ */
+.zigma-welcome{
+  position:fixed;inset:0;z-index:99990; /* above app chrome, below the request loader */
+  display:grid;place-items:center;padding:16px;
+  font-family:'Poppins',ui-rounded,'Segoe UI',system-ui,-apple-system,sans-serif;
+  color:var(--ink-900);
+  animation:zw-fadeIn .3s var(--ease-soft) both;
+  -webkit-font-smoothing:antialiased;
+  overflow:hidden;
+}
+.zigma-welcome *{box-sizing:border-box}
+
+/* page-coloured backdrop; it is what opens up to reveal the landing page */
+.zw-backdrop{
+  position:absolute;inset:0;
+  background:
+    radial-gradient(900px 600px at 50% 40%, var(--brand-050) 0%, rgba(255,255,255,0) 65%),
+    linear-gradient(160deg, var(--page-1) 0%, var(--page-2) 55%, var(--page-3) 100%);
+}
+
+.zw-stage{position:relative;z-index:1;display:flex;flex-direction:column;align-items:center;text-align:center;gap:28px}
+
+/* ---------- Emblem ---------- */
+.zw-emblem{
+  position:relative;
+  width:clamp(250px,74vw,360px);aspect-ratio:1;
+}
+.zw-emblem::before{ /* soft halo, appears with the symbol */
+  content:"";position:absolute;inset:4%;border-radius:50%;
+  background:radial-gradient(circle, var(--brand-100) 0%, rgba(255,255,255,0) 70%);
+  opacity:0;
+  animation:
+    zw-fadeIn .4s 1s var(--ease-soft) forwards,
+    zw-breathe 2.6s 1.4s var(--ease-soft) infinite;
+}
+
+/* ---------- 1. Reduce / Reuse / Recycle ---------- */
+.zw-word{
+  position:absolute;z-index:2;
+  display:flex;white-space:nowrap;
+  font-weight:700;letter-spacing:.06em;text-transform:uppercase;
+  font-size:clamp(16px,4.6vw,24px);
+  color:var(--brand-700);
+  text-shadow:0 1px 0 var(--brand-800), 0 2px 0 var(--brand-900),
+    0 6px 10px color-mix(in srgb, var(--brand-900) 25%, transparent);
+  transform:translate(-50%,-50%);
+  perspective:400px;
+  /* fold into the symbol: shrink, swirl, blur away */
+  animation:zw-wordMerge .4s calc(.9s + var(--w) * .05s) cubic-bezier(.55,0,.75,.2) forwards;
+}
+/* centred on each arrow of the symbol (top, bottom-right, bottom-left) */
+.zw-word--0{left:50%;top:22%}
+.zw-word--1{left:74%;top:68%}
+.zw-word--2{left:26%;top:68%}
+
+.zw-wchar{
+  display:inline-block;opacity:0;
+  transform-origin:50% 100%;
+  transform:translateY(22px) rotateX(-90deg);
+  animation:zw-charIn3d .35s calc(.1s + var(--w) * .17s + var(--i) * 25ms) cubic-bezier(.2,1.35,.4,1) forwards;
+}
+
+/* ---------- 2. Recycling symbol (3D) ---------- */
+.zw-3d-scene{position:absolute;inset:0;perspective:700px;perspective-origin:50% 40%}
+.zw-3d-tilt{
+  position:absolute;inset:0;transform-style:preserve-3d;
+  animation:zw-tilt .5s 1.3s var(--ease-out) both;
+}
+.zw-3d-boost{position:absolute;inset:0;transform-style:preserve-3d}
+.zw-3d{
+  position:absolute;inset:0;transform-style:preserve-3d;
+  /* once formed, it spins clockwise (the way the arrows chase): one turn that
+     speeds up, then a steady spin whose speed matches the end of that turn */
+  animation:
+    zw-spinStart 1.6s 1.35s cubic-bezier(.5,0,.8,.7),
+    zw-spinZ 1.07s 2.95s linear infinite;
+}
+.zw-layer{
+  position:absolute;inset:0;width:100%;height:100%;overflow:visible;
+  transform:translateZ(calc(var(--z) * 1.6px));
+}
+.zw-stop-a{stop-color:var(--brand-500)}
+.zw-stop-b{stop-color:var(--brand-700)}
+
+/* side / back layers: darker solid = the symbol's thickness */
+.zw-arc{
+  fill:none;stroke:var(--brand-900);stroke-width:10;stroke-linejoin:round;stroke-linecap:butt;
+  stroke-dasharray:1 2;stroke-dashoffset:1;
+  animation:zw-draw .35s calc(.95s + var(--i) * .08s) var(--ease-out) forwards;
+}
+.zw-head{
+  fill:var(--brand-900);stroke:var(--brand-900);stroke-width:1.2;stroke-linejoin:round;
+  transform-box:fill-box;transform-origin:center;
+  opacity:0;transform:scale(.2);
+  animation:zw-headIn .3s calc(1.2s + var(--i) * .08s) cubic-bezier(.2,1.5,.4,1) forwards;
+}
+/* front face: bright green gradient */
+.zw-layer--front .zw-arc{stroke:url(#zw-grad)}
+.zw-layer--front .zw-head{fill:url(#zw-grad);stroke:url(#zw-grad)}
+
+.zw-shadow{
+  position:absolute;left:50%;bottom:-6%;width:52%;height:7%;transform:translateX(-50%);border-radius:50%;
+  background:radial-gradient(ellipse, color-mix(in srgb, var(--brand-900) 28%, transparent) 0%, transparent 70%);
+  opacity:0;
+  animation:
+    zw-fadeIn .4s 1.3s var(--ease-soft) forwards,
+    zw-shadowPulse 2.6s 1.5s var(--ease-soft) infinite;
+}
+
+/* ---------- 3. Welcome to IWMS ---------- */
+.zw-title{
+  margin:0;font-weight:700;letter-spacing:-.005em;line-height:1.15;
+  font-size:clamp(28px,5.6vw,48px);
+  display:flex;flex-wrap:wrap;justify-content:center;
+  perspective:600px;
+}
+.zw-char{
+  display:inline-block;opacity:0;
+  color:var(--brand-700);
+  /* stacked shadows = extruded 3D lettering */
+  text-shadow:
+    0 1px 0 var(--brand-800),
+    0 2px 0 var(--brand-800),
+    0 3px 0 var(--brand-900),
+    0 4px 0 var(--brand-900),
+    0 10px 14px color-mix(in srgb, var(--brand-900) 30%, transparent);
+  transform-origin:50% 100%;
+  transform:translate3d(0,40px,-160px) rotateX(-95deg) rotateY(25deg);
+  filter:blur(4px);
+  animation:zw-charIn3d .45s calc(1.4s + var(--i) * 35ms) cubic-bezier(.2,1.35,.4,1) forwards;
+}
+.zw-char--space{width:.32em;text-shadow:none}
+
+/* ---------- Progress ---------- */
+.zw-progress{
+  width:min(220px,60vw);height:4px;border-radius:999px;overflow:hidden;
+  background:var(--brand-100);
+  opacity:0;animation:zw-rise .4s .2s var(--ease-out) forwards;
+}
+.zw-progress span{
+  display:block;height:100%;border-radius:inherit;
+  background:linear-gradient(90deg,var(--brand-500),var(--brand-700));
+  transform-origin:left;transform:scaleX(0);
+  animation:zw-fill 2.2s .25s var(--ease-soft) forwards;
+}
+
+/* ---------- Keyframes ---------- */
+@keyframes zw-fadeIn{from{opacity:0}to{opacity:1}}
+@keyframes zw-breathe{0%,100%{transform:scale(.94);opacity:.75}50%{transform:scale(1.05);opacity:1}}
+@keyframes zw-draw{to{stroke-dashoffset:0}}
+@keyframes zw-headIn{to{opacity:1;transform:scale(1)}}
+@keyframes zw-charIn3d{
+  0%{opacity:0}
+  35%{opacity:1;filter:blur(0)}
+  100%{opacity:1;transform:none;filter:blur(0)}
+}
+@keyframes zw-wordMerge{
+  0%{opacity:1;transform:translate(-50%,-50%) scale(1) rotate(0);filter:blur(0)}
+  100%{opacity:0;transform:translate(-50%,-50%) scale(.15) rotate(-40deg);filter:blur(6px)}
+}
+@keyframes zw-tilt{from{transform:rotateX(0deg)}to{transform:rotateX(20deg)}}
+@keyframes zw-spinStart{from{transform:rotateZ(0deg)}to{transform:rotateZ(360deg)}}
+@keyframes zw-spinZ{from{transform:rotateZ(0deg)}to{transform:rotateZ(360deg)}}
+@keyframes zw-shadowPulse{0%,100%{transform:translateX(-50%) scaleX(1)}50%{transform:translateX(-50%) scaleX(.88)}}
+@keyframes zw-rise{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+@keyframes zw-fill{to{transform:scaleX(1)}}
+
+/* ---------- 4. Letters hide one by one; symbol moves to the centre ---------- */
+.zigma-welcome.is-outro .zw-char{
+  animation:zw-charOut .3s calc(var(--i) * 15ms) cubic-bezier(.55,0,.75,.2) both;
+}
+.zigma-welcome.is-outro .zw-progress{animation:zw-fadeOut .3s var(--ease-soft) both}
+
+.zw-emblem{transition:transform .45s cubic-bezier(.65,0,.35,1)}
+.zigma-welcome.is-outro .zw-emblem{transform:translateY(var(--glide-y,0px))}
+
+/* the steady spin keeps going while the page loads, then comes to rest... */
+.zigma-welcome.is-spin .zw-3d{animation-play-state:paused}
+
+/* ---------- 5. ...then exactly one full turn ---------- */
+.zigma-welcome.is-spin .zw-3d-boost{animation:zw-oneTurn .6s cubic-bezier(.65,0,.35,1) forwards}
+
+/* ---------- 6. Symbol shrinks away ---------- */
+.zigma-welcome.is-hide .zw-3d-scene{animation:zw-symbolOut .3s cubic-bezier(.55,0,.75,.2) forwards}
+.zigma-welcome.is-hide .zw-emblem::before{animation:zw-fadeOut .3s var(--ease-soft) forwards}
+
+/* ---------- 7. Circle reveal: a window opens from the centre ---------- */
+/* The dashboard underneath never moves; only the splash backdrop gets a
+   circular hole that grows from the dot where the symbol vanished until the
+   whole page shows through. */
+@property --zw-hole{syntax:'<length>';inherits:false;initial-value:0px}
+
+.zigma-welcome.is-open{pointer-events:none}
+.zigma-welcome.is-open .zw-backdrop{
+  -webkit-mask-image:radial-gradient(circle at 50% 50%, transparent var(--zw-hole), black calc(var(--zw-hole) + 48px));
+          mask-image:radial-gradient(circle at 50% 50%, transparent var(--zw-hole), black calc(var(--zw-hole) + 48px));
+  animation:zw-irisOpen .6s cubic-bezier(.33,0,.3,1) forwards;
+}
+
+@keyframes zw-charOut{
+  from{opacity:1;transform:none;filter:blur(0)}
+  to{opacity:0;transform:translate3d(0,-26px,60px) rotateX(75deg);filter:blur(5px)}
+}
+@keyframes zw-fadeOut{to{opacity:0}}
+@keyframes zw-oneTurn{from{transform:rotateZ(0deg)}to{transform:rotateZ(360deg)}}
+@keyframes zw-symbolOut{
+  from{transform:scale(1) rotate(0deg);opacity:1}
+  to{transform:scale(0) rotate(60deg);opacity:0}
+}
+@keyframes zw-irisOpen{
+  0%  {--zw-hole:0px}
+  85% {opacity:1}
+  /* also fades at the very end, so browsers without @property still finish cleanly */
+  100%{--zw-hole:75vmax;opacity:0}
+}
+
+/* ============================================================
+   Sign-out: a circle closes in on the page, the symbol spins once,
+   then the splash fades away onto the sign-in page.
+   ============================================================ */
+.zigma-welcome.zw-signout{animation:none}
+.zw-signout .zw-backdrop{
+  -webkit-mask-image:radial-gradient(circle at 50% 50%, transparent var(--zw-hole), black calc(var(--zw-hole) + 48px));
+          mask-image:radial-gradient(circle at 50% 50%, transparent var(--zw-hole), black calc(var(--zw-hole) + 48px));
+  animation:zw-irisClose .6s cubic-bezier(.6,0,.4,1) forwards;
+}
+.zw-signout .zw-stage{gap:14px}
+.zw-bye-mark{
+  width:clamp(110px,28vw,150px);aspect-ratio:1;overflow:visible;
+  opacity:0;transform:scale(.3);
+  animation:zw-byeIn .4s .45s cubic-bezier(.2,1.4,.4,1) forwards;
+}
+.zw-bye-spin{transform-origin:50px 52px;animation:zw-oneTurn .7s .6s cubic-bezier(.65,0,.35,1) both}
+.zw-bye-arc{fill:none;stroke:url(#zw-bye-grad);stroke-width:10;stroke-linejoin:round}
+.zw-bye-head{fill:url(#zw-bye-grad);stroke:url(#zw-bye-grad);stroke-width:1.2;stroke-linejoin:round}
+.zw-bye-text{
+  margin:0;font-size:clamp(16px,3vw,20px);font-weight:600;color:var(--brand-800);
+  opacity:0;animation:zw-rise .35s .7s var(--ease-out) forwards;
+}
+.zigma-welcome.zw-signout.is-leaving{animation:zw-fadeOut .4s var(--ease-soft) forwards;pointer-events:none}
+
+@keyframes zw-irisClose{
+  0%  {--zw-hole:75vmax;opacity:.4}
+  30% {opacity:1}
+  /* end with no hole at all (the soft edge would leave a see-through dot) */
+  100%{--zw-hole:-48px;opacity:1}
+}
+@keyframes zw-byeIn{to{opacity:1;transform:scale(1)}}
+
+@media (prefers-reduced-motion:reduce){
+  .zigma-welcome,.zigma-welcome *,.zigma-welcome *::before{
+    animation-duration:.01ms !important;animation-delay:0s !important;animation-iteration-count:1 !important;
+  }
+  .zw-arc{stroke-dashoffset:0}
+}
+
+/* Appearance > Motion: "Welcome screen" / "Sign-out screen" switched off. */
+html[data-anim-splash="off"] .zigma-welcome:not(.zw-signout),html[data-anim-splash="off"] .zigma-welcome:not(.zw-signout) *,html[data-anim-splash="off"] .zigma-welcome:not(.zw-signout) *::before,
+html[data-anim-signout="off"] .zigma-welcome.zw-signout,html[data-anim-signout="off"] .zigma-welcome.zw-signout *,html[data-anim-signout="off"] .zigma-welcome.zw-signout *::before{
+  animation-duration:.01ms !important;animation-delay:0s !important;animation-iteration-count:1 !important;
+}
+html[data-anim-splash="off"] .zigma-welcome:not(.zw-signout) .zw-arc{stroke-dashoffset:0}

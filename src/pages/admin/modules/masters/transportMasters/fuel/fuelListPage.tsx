@@ -1,20 +1,26 @@
 import type { Fuel } from "./types";
-import { createCrudRoutePaths } from "@/utils/routePaths";
-import { useEffect, useRef, useState } from "react";
-import { useNavigate, useLocation} from "react-router-dom";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { useLocation } from "react-router-dom";
 import Swal from "@/lib/notify";
 import { confirmDeleteWithReason, withDeleteReason } from "@/utils/deleteReason";
-import { DataTable } from "@/components/common/SafeDataTable";
 import { Column } from "primereact/column";
-import { Button } from "primereact/button";
+import {
+  AddButton,
+  ExpandableDataTable,
+  ExportSlot,
+  PageHeader,
+  StatCard,
+  StatGrid,
+  type DetailField,
+} from "@/components/common/kit";
+import { CheckCircle2, CircleSlash, Fuel as FuelIcon } from "lucide-react";
 import type { DataTablePageEvent, DataTableSortEvent, SortOrder } from "primereact/datatable";
 
-import "primereact/resources/themes/lara-light-cyan/theme.css";
+import "primereact/resources/themes/lara-light-indigo/theme.css";
 import "primereact/resources/primereact.min.css";
 import "primeicons/primeicons.css";
 
 import { ActionMenu } from "@/components/ui/ActionMenu";
-import { getEncryptedRoute } from "@/utils/routeCache";
 import { Switch } from "@/components/ui/switch";
 import { useTranslation } from "react-i18next";
 import { useCompanyProjectFilter } from "@/components/filters/useCompanyProjectFilter";
@@ -25,7 +31,8 @@ import { FilterBar } from "@/components/common/FilterBar";
 import { Can } from "@/contexts/ScreenPermissionContext";
 import { useScreenAccess } from "@/contexts/screenPermission";
 
-// ─── Types ────────────────────────────────────────────────────────────────────
+// Add/Edit open in a slide-over; loaded on first open only.
+const FuelForm = lazy(() => import("./fuelForm"));
 
 
 const FUEL_COLUMN_FIELDS: Record<string, string[]> = {
@@ -53,7 +60,6 @@ const toRecordList = (value: unknown): Fuel[] => {
 export default function FuelList() {
   const { t } = useTranslation();
   const { canEdit } = useScreenAccess();
-  const navigate = useNavigate();
   const { showColumn: showCol, filterPayload } = useFieldVisibility(
     "transport-master",
     "fuel",
@@ -87,12 +93,16 @@ export default function FuelList() {
   const statusFilter = useStatusFilter(() => setFirst(0));
   const statusValue = statusFilter.value;
 
-  // ── Routes ────────────────────────────────────────────────────────────────
-  const { encTransportMaster, encFuel } = getEncryptedRoute();
-  const { newPath: ENC_NEW_PATH, editPath: ENC_EDIT_PATH } = createCrudRoutePaths(
-    encTransportMaster,
-    encFuel,
-  );
+  // ── Add/Edit drawer (`key` bumps per open so the form starts fresh) ──────
+  const [formDrawer, setFormDrawer] = useState<{ open: boolean; id: string | null; key: number }>({
+    open: false,
+    id: null,
+    key: 0,
+  });
+  const openFormDrawer = (id: string | null) =>
+    setFormDrawer((current) => ({ open: true, id, key: current.key + 1 }));
+  const closeFormDrawer = () => setFormDrawer((current) => ({ ...current, open: false }));
+  const [exportSlot, setExportSlot] = useState<HTMLDivElement | null>(null);
 
   const ordering = sortField && SORTABLE_FIELDS.has(sortField)
     ? `${sortOrder === -1 ? "-" : ""}${sortField}`
@@ -190,6 +200,7 @@ export default function FuelList() {
             item.unique_id === row.unique_id ? { ...item, is_active: value } : item
           )
         );
+        Swal.fire({ icon: "success", title: t("common.updated_success"), timer: 1500, showConfirmButton: false });
       } catch (err) {
         console.error("Failed to update status:", err);
       } finally {
@@ -234,7 +245,7 @@ export default function FuelList() {
   const actionTemplate = (row: Fuel) => (
     <div className="flex justify-center">
       <ActionMenu
-        onEdit={() => navigate(ENC_EDIT_PATH(row.unique_id))}
+        onEdit={() => openFormDrawer(row.unique_id)}
         onDelete={() => void handleDelete(row.unique_id)}
       />
     </div>
@@ -267,32 +278,63 @@ export default function FuelList() {
     />
   );
 
+  // ── Expand panel ──────────────────────────────────────────────────────────
+  const detailFields: DetailField<Fuel>[] = [
+    { key: "description", label: t("common.description"), group: t("common.ui_kit.details"), value: (row) => row.description, full: true },
+    { key: "company", label: t("common.company"), group: t("common.ui_kit.details"), value: (row) => row.company_name },
+    { key: "project", label: t("common.project"), group: t("common.ui_kit.details"), value: (row) => row.project_name },
+  ];
+
+  const activeOnPage = rows.filter((row) => row.is_active).length;
+
   // ── Render ────────────────────────────────────────────────────────────────
   return (
-    <div className="p-3">
-      <div className="flex min-w-0 flex-wrap items-start justify-between gap-3 mb-4">
-        <div className="min-w-0 flex-1">
-          <h1 className="text-2xl font-semibold text-gray-800 mb-1">
-            {t("admin.fuel.title")}
-          </h1>
-          <p className="text-sm text-gray-500">{t("admin.fuel.subtitle")}</p>
-        </div>
+    <div className="p-3 sm:p-4">
+      <PageHeader
+        title={t("admin.fuel.title")}
+        subtitle={t("admin.fuel.subtitle")}
+        actions={
+          <>
+            <ExportSlot slotRef={setExportSlot} />
+            <Can action="add">
+              <AddButton label={t("admin.fuel.add")} onClick={() => openFormDrawer(null)} />
+            </Can>
+          </>
+        }
+      />
 
-        <div className="flex items-center gap-3">
-          {/* Add button */}
-          <Can action="add">
-            <Button
-              label={t("admin.fuel.add")}
-              icon="pi pi-plus"
-              className="p-button-success"
-           
-              onClick={() => navigate(ENC_NEW_PATH, { state: { companyUniqueId, projectId } })}
-            />
-          </Can>
-        </div>
-      </div>
+      <StatGrid className="xl:grid-cols-3">
+        <StatCard
+          index={0}
+          icon={FuelIcon}
+          tone="primary"
+          label={`${t("common.ui_kit.total")} · ${t("admin.fuel.fuel_type")}`}
+          value={totalRecords}
+          loading={isLoading && totalRecords === 0}
+          trend={t("common.ui_kit.across_all_pages")}
+        />
+        <StatCard
+          index={1}
+          icon={CheckCircle2}
+          tone="secondary"
+          label={t("common.ui_kit.active")}
+          value={activeOnPage}
+          loading={isLoading}
+          trend={t("common.ui_kit.on_this_page")}
+        />
+        <StatCard
+          index={2}
+          icon={CircleSlash}
+          tone="amber"
+          label={t("common.ui_kit.inactive")}
+          value={rows.length - activeOnPage}
+          loading={isLoading}
+          trend={t("common.ui_kit.on_this_page")}
+          trendTone={rows.length - activeOnPage > 0 ? "amber" : "neutral"}
+        />
+      </StatGrid>
 
-      <DataTable
+      <ExpandableDataTable<Fuel>
         value={rows}
         onServerExport={onServerExport}
         dataKey="unique_id"
@@ -313,11 +355,14 @@ export default function FuelList() {
         stripedRows
         showGridlines
         className="p-datatable-sm"
+        detailFields={detailFields}
+        documentsSlot={exportSlot}
+        onRefresh={() => loadRows(first / rowsPerPage + 1, rowsPerPage)}
       >
         <Column
           header={t("common.s_no")}
           body={indexTemplate}
-          style={{ width: "80px" }}
+          style={{ width: "4.5rem" }}
         />
 
         {showCol("fuel_type") && (
@@ -325,8 +370,7 @@ export default function FuelList() {
             field="fuel_type"
             header={t("admin.fuel.fuel_type")}
             sortable={SORTABLE_FIELDS.has("fuel_type")}
-            body={(row: Fuel) => cap(row.fuel_type)}
-            style={{ minWidth: "200px" }}
+            body={(row: Fuel) => <span className="font-semibold">{cap(row.fuel_type)}</span>}
           />
         )}
 
@@ -336,16 +380,32 @@ export default function FuelList() {
             header={t("common.status")}
             sortable={SORTABLE_FIELDS.has("is_active")}
             body={statusTemplate}
-            style={{ width: "150px" }}
+            style={{ width: "7.5rem" }}
           />
         )}
 
         <Column
           header={t("common.actions")}
           body={actionTemplate}
-          style={{ width: "150px" }}
+          style={{ width: "6.5rem", textAlign: "center" }}
         />
-      </DataTable>
+      </ExpandableDataTable>
+
+      {formDrawer.key > 0 && (
+        <Suspense fallback={null}>
+          <FuelForm
+            key={formDrawer.key}
+            variant="drawer"
+            open={formDrawer.open}
+            recordId={formDrawer.id}
+            onCancel={closeFormDrawer}
+            onSaved={() => {
+              closeFormDrawer();
+              void loadRows(first / rowsPerPage + 1, rowsPerPage);
+            }}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

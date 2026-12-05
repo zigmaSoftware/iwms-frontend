@@ -225,7 +225,7 @@ const SelectContent = React.forwardRef<HTMLDivElement, SelectContentProps>(
       <PopoverContent
         ref={ref}
         align="start"
-        className={cn("w-[--radix-popover-trigger-width] p-0", className)}
+        className={cn("w-[var(--radix-popover-trigger-width)] min-w-[8rem] p-0", className)}
         // Command runs its own typeahead on keydown; nothing extra needed here,
         // Escape closes via Popover's default behavior.
       >

@@ -4,8 +4,15 @@ import { Column } from "primereact/column";
 import type { DataTableFilterMeta } from "primereact/datatable";
 
 import { api } from "@/api";
-import { DataTable } from "@/components/common/SafeDataTable";
-import { Button } from "@/components/ui/button";
+import {
+  ExpandableDataTable,
+  ExportSlot,
+  PageHeader,
+  StatCard,
+  StatGrid,
+  type DetailField,
+} from "@/components/common/kit";
+import { CalendarDays, Fingerprint, ScanFace, Users } from "lucide-react";
 import Swal from "@/lib/notify";
 import { FilterBar } from "@/components/common/FilterBar";
 import { StackCell } from "@/components/common/TableCells";
@@ -14,10 +21,6 @@ import { useCompanyProjectFilter } from "@/components/filters/useCompanyProjectF
 import { useDraftFilter } from "@/components/filters/useDraftFilter";
 import { combineFilters } from "@/components/filters/useOptionFilter";
 import { applyTableFilters } from "@/utils/tableFilterMatch";
-import {
-  exportRecordsToExcel,
-  getAdminScreenExcelFilename,
-} from "@/utils/exportExcel";
 
 const GLOBAL_FIELDS = [
   "emp_id",
@@ -50,7 +53,7 @@ type ApiError = {
 const today = () => new Date().toISOString().slice(0, 10);
 
 const DATE_INPUT_CLASS =
-  "h-10 w-full rounded-md border border-input bg-background px-3 text-sm";
+  "h-9 w-full rounded-lg border border-input bg-background px-3 text-[13px]";
 
 const text = (row: AttendanceRecord, ...keys: string[]) => {
   for (const key of keys) {
@@ -129,27 +132,27 @@ export default function ExternalAttendanceList() {
       }),
     field: (
       <FilterSection label="Date range">
+        {/* Inputs are not nested in <label>: the inline filter row hides
+            labels, so each input carries its own accessible name. */}
         <div className="grid grid-cols-2 gap-2">
-          <label className="text-sm text-gray-700">
-            <span className="mb-1 block">From date</span>
-            <input
-              type="date"
-              value={dates.draft.from}
-              max={dates.draft.to || undefined}
-              onChange={(event) => dates.setField("from", event.target.value)}
-              className={DATE_INPUT_CLASS}
-            />
-          </label>
-          <label className="text-sm text-gray-700">
-            <span className="mb-1 block">To date</span>
-            <input
-              type="date"
-              value={dates.draft.to}
-              min={dates.draft.from || undefined}
-              onChange={(event) => dates.setField("to", event.target.value)}
-              className={DATE_INPUT_CLASS}
-            />
-          </label>
+          <input
+            type="date"
+            aria-label="From date"
+            title="From date"
+            value={dates.draft.from}
+            max={dates.draft.to || undefined}
+            onChange={(event) => dates.setField("from", event.target.value)}
+            className={DATE_INPUT_CLASS}
+          />
+          <input
+            type="date"
+            aria-label="To date"
+            title="To date"
+            value={dates.draft.to}
+            min={dates.draft.from || undefined}
+            onChange={(event) => dates.setField("to", event.target.value)}
+            className={DATE_INPUT_CLASS}
+          />
         </div>
       </FilterSection>
     ),
@@ -207,43 +210,68 @@ export default function ExternalAttendanceList() {
     [rows, filters],
   );
 
-  const renderHeader = (actions: React.ReactNode) => (
-    <div className="space-y-4">
-      <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
-        <div>
-          <h1 className="text-2xl font-semibold text-gray-800">Attendance</h1>
-          <p className="text-sm text-gray-500">
-            {[companyName, projectName].filter(Boolean).join(" / ") ||
-              "Project"}{" "}
-            recognized attendance records
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-3">
-          <Button
-            onClick={fetchAttendance}
-            disabled={loading || !companyUniqueId || !projectId}
-          >
-            {loading ? "Loading..." : "Load attendance"}
-          </Button>
-          {actions}
-        </div>
-      </div>
-      <FilterBar
-        searchValue={globalFilterValue}
-        onSearchChange={(value) => {
-          setGlobalFilterValue(value);
-          setFilters({
-            global: { value, matchMode: FilterMatchMode.CONTAINS },
-          });
-        }}
-        searchPlaceholder="Search attendance..."
-      />
-    </div>
-  );
+  // ── Stats (from the loaded rows) ──────────────────────────────────────────
+  const stats = useMemo(() => {
+    const employees = new Set<string>();
+    const days = new Set<string>();
+    let scoreSum = 0;
+    let scoreCount = 0;
+    rows.forEach((row) => {
+      const employee = text(row, "emp_id", "employee_id", "name", "employee_name");
+      if (employee !== "-") employees.add(employee);
+      const day = recognitionDate(row);
+      if (day !== "-") days.add(day);
+      const score = Number.parseFloat(String(row.similarity_score ?? ""));
+      if (Number.isFinite(score)) {
+        scoreSum += score;
+        scoreCount += 1;
+      }
+    });
+    return {
+      employees: employees.size,
+      days: days.size,
+      avgScore: scoreCount ? scoreSum / scoreCount : null,
+    };
+  }, [rows]);
+
+  const [exportSlot, setExportSlot] = useState<HTMLDivElement | null>(null);
+
+  // ── Expand panel ──────────────────────────────────────────────────────────
+  const detailFields: DetailField<AttendanceRecord>[] = [
+    { key: "punch_type", label: "Punch type", value: (row) => text(row, "punch_type", "type") },
+    { key: "latitude", label: "Latitude", value: (row) => text(row, "latitude") },
+    { key: "longitude", label: "Longitude", value: (row) => text(row, "longitude") },
+    { key: "company", label: "Company", value: () => companyName },
+    { key: "project", label: "Project", value: () => projectName },
+  ];
+
+  const scopeLabel = [companyName, projectName].filter(Boolean).join(" / ");
 
   return (
-    <div className="p-3">
-      <DataTable
+    <div className="p-3 sm:p-4">
+      <PageHeader
+        title="Attendance"
+        subtitle={`${scopeLabel || "Project"} recognized attendance records`}
+        actions={<ExportSlot slotRef={setExportSlot} />}
+      />
+
+      <StatGrid>
+        <StatCard index={0} icon={Fingerprint} tone="primary" label="Records" value={rows.length} loading={loading && rows.length === 0} trend={`${fromDate} – ${toDate}`} />
+        <StatCard index={1} icon={Users} tone="secondary" label="Employees" value={stats.employees} loading={loading && rows.length === 0} trend="Distinct staff recognised" />
+        <StatCard index={2} icon={CalendarDays} tone="blue" label="Days" value={stats.days} loading={loading && rows.length === 0} trend="With at least one punch" />
+        <StatCard
+          index={3}
+          icon={ScanFace}
+          tone="amber"
+          label="Avg. similarity"
+          value={stats.avgScore === null ? "—" : stats.avgScore}
+          decimals={2}
+          loading={loading && rows.length === 0}
+          trend="Face-match score"
+        />
+      </StatGrid>
+
+      <ExpandableDataTable<AttendanceRecord>
         loadExportRows={async () => filteredForExport}
         value={rows}
         dataKey="unique_id"
@@ -261,11 +289,24 @@ export default function ExternalAttendanceList() {
           "records",
           "punch_type",
         ]}
-        renderHeaderWithActions={renderHeader}
+        header={
+          <FilterBar
+            searchValue={globalFilterValue}
+            onSearchChange={(value) => {
+              setGlobalFilterValue(value);
+              setFilters({
+                global: { value, matchMode: FilterMatchMode.CONTAINS },
+              });
+            }}
+            searchPlaceholder="Search attendance..."
+          />
+        }
         filterPanel={combineFilters(companyProject, datePart)}
+        documentsSlot={exportSlot}
+        onRefresh={fetchAttendance}
+        detailFields={detailFields}
         stripedRows
         showGridlines
-        fitWidth
         emptyMessage={
           companyUniqueId && projectId
             ? "No attendance records found."
@@ -278,13 +319,12 @@ export default function ExternalAttendanceList() {
           body={(_: AttendanceRecord, options: { rowIndex: number }) =>
             options.rowIndex + 1
           }
-          style={{ width: "5%" }}
+          style={{ width: "4.5rem" }}
         />
         <Column
           field="name"
           header="Employee"
           sortable
-          style={{ width: "28%" }}
           body={(row: AttendanceRecord) => (
             <StackCell
               primary={text(row, "name", "employee_name")}
@@ -301,7 +341,7 @@ export default function ExternalAttendanceList() {
           field="recognition_date"
           header="Date"
           sortable
-          style={{ width: "14%" }}
+          style={{ width: "16%" }}
           body={(row: AttendanceRecord) => recognitionDate(row)}
         />
         <Column
@@ -327,22 +367,9 @@ export default function ExternalAttendanceList() {
           field="similarity_score"
           header="Similarity"
           body={(row: AttendanceRecord) => text(row, "similarity_score")}
-          style={{ width: "13%" }}
+          style={{ width: "14%" }}
         />
-        <Column
-          field="latitude"
-          header="Coordinates"
-          style={{ width: "22%" }}
-          body={(row: AttendanceRecord) => (
-            <StackCell
-              lines={[
-                { label: "Lat", value: text(row, "latitude") },
-                { label: "Long", value: text(row, "longitude") },
-              ]}
-            />
-          )}
-        />
-      </DataTable>
+      </ExpandableDataTable>
     </div>
   );
 }

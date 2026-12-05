@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import Swal from "@/lib/notify";
 import { adminApi } from "@/helpers/admin/registry";
@@ -30,6 +30,9 @@ export function useLoginAudits({ companyUniqueId, projectId, sessionState, isSup
   // Rows tagged with the request they answer: still loading while the tag
   // doesn't match the current filters.
   const [result, setResult] = useState<{ key: string; rows: LoginAuditRecord[] } | null>(null);
+  // Bumped by the toolbar's Refresh to refetch the same filters.
+  const [refreshCount, setRefreshCount] = useState(0);
+  const reload = useCallback(() => setRefreshCount((count) => count + 1), []);
 
   useEffect(() => {
     if (!enabled) return;
@@ -49,10 +52,11 @@ export function useLoginAudits({ companyUniqueId, projectId, sessionState, isSup
     return () => {
       mounted = false;
     };
-  }, [enabled, params, requestKey, t]);
+  }, [enabled, params, requestKey, t, refreshCount]);
 
   return {
     rows: enabled ? result?.rows ?? [] : [],
     isLoading: enabled && result?.key !== requestKey,
+    reload,
   };
 }

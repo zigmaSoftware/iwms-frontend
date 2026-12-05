@@ -1,23 +1,31 @@
 import type { ErrorWithResponse } from "./types";
-import { appendRouteQuery, createCrudRoutePaths } from "@/utils/routePaths";
-import { useEffect, useRef, useState } from "react";
-import { useNavigate, useLocation} from "react-router-dom";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { useLocation } from "react-router-dom";
 import Swal from "@/lib/notify";
 import { confirmDeleteWithReason, withDeleteReason } from "@/utils/deleteReason";
 
-import { DataTable } from "@/components/common/SafeDataTable";
+import {
+  AddButton,
+  ColumnVisibilityMenu,
+  ExpandableDataTable,
+  ExportSlot,
+  PageHeader,
+  StatCard,
+  StatGrid,
+  useColumnVisibility,
+  type DetailField,
+} from "@/components/common/kit";
+import { CheckCircle2, CircleSlash, Layers, MapPinned } from "lucide-react";
 import { Column } from "primereact/column";
-import { Button } from "primereact/button";
 import { FilterMatchMode } from "primereact/api";
 import type { DataTablePageEvent, DataTableSortEvent, SortOrder } from "primereact/datatable";
 import { useTranslation } from "react-i18next";
 
-import "primereact/resources/themes/lara-light-cyan/theme.css";
+import "primereact/resources/themes/lara-light-indigo/theme.css";
 import "primereact/resources/primereact.min.css";
 import "primeicons/primeicons.css";
 
 import { ActionMenu } from "@/components/ui/ActionMenu";
-import { getEncryptedRoute } from "@/utils/routeCache";
 import { Switch } from "@/components/ui/switch";
 import { wardApi } from "@/helpers/admin";
 import { useCompanyProjectFilter } from "@/components/filters/useCompanyProjectFilter";
@@ -29,6 +37,9 @@ import { locationColumn } from "@/components/common/LocationColumn";
 import { useFilterBarFilters } from "@/hooks/useFilterBarFilters";
 import { Can } from "@/contexts/ScreenPermissionContext";
 import { useScreenAccess } from "@/contexts/screenPermission";
+
+// Add/Edit open in a slide-over; loaded on first open only.
+const WardForm = lazy(() => import("./WardForm"));
 
 const WARD_COLUMN_FIELDS: Record<string, string[]> = {
   zone_name: ["zone_id"],
@@ -79,9 +90,19 @@ export default function WardList() {
   const [sortField, setSortField] = useState<string | undefined>(undefined);
   const [sortOrder, setSortOrder] = useState<SortOrder>(undefined);
   const requestIdRef = useRef(0);
+  // Add/Edit drawer. `key` bumps on every open so the form starts fresh, and
+  // the form stays mounted after closing so its slide-out can play.
+  const [formDrawer, setFormDrawer] = useState<{ open: boolean; id: string | null; key: number }>({
+    open: false,
+    id: null,
+    key: 0,
+  });
+  const openFormDrawer = (id: string | null) =>
+    setFormDrawer((current) => ({ open: true, id, key: current.key + 1 }));
+  const closeFormDrawer = () => setFormDrawer((current) => ({ ...current, open: false }));
 
   const {
-    filters, onFilter, globalFilterValue, onGlobalFilterChange,
+    globalFilterValue, onGlobalFilterChange,
     statusValue, statusFilter,
   } = useFilterBarFilters({
     initialFilters: {
@@ -113,20 +134,6 @@ export default function WardList() {
     projectId: draftProjectId,
     setProjectId,
   } = companyProject.selection;
-
-  const navigate = useNavigate();
-
-  const { encMasters, encWards } = getEncryptedRoute();
-
-  const { newPath: wardNewPath, editPath: ENC_EDIT_PATH } = createCrudRoutePaths(
-    encMasters,
-    encWards,
-  );
-  const ENC_NEW_PATH = (companyId?: string | null, selectedProjectId?: string | null) =>
-    appendRouteQuery(wardNewPath, {
-      company_unique_id: companyId,
-      project_id: selectedProjectId,
-    });
 
   // Page-scoped keys (not "selected_company_unique_id"/"selected_project_id")
   // — those global keys are read by useCompanyProjectSelection as a
@@ -319,7 +326,7 @@ export default function WardList() {
   const actionTemplate = (row: WardListRecord) => (
     <div className="flex justify-center">
       <ActionMenu
-        onEdit={() => navigate(ENC_EDIT_PATH(row.unique_id))}
+        onEdit={() => openFormDrawer(row.unique_id)}
         onDelete={() => void handleDelete(row.unique_id)}
       />
     </div>
@@ -329,42 +336,101 @@ export default function WardList() {
     rowIndex + 1;
 
   // ===========================
+  //   Toolbar: optional columns + Export slot in the page header
+  // ===========================
+  const columnState = useColumnVisibility(
+    "wards",
+    useMemo(
+      () => [
+        { key: "ward_name", label: t("admin.nav.ward"), locked: true },
+        { key: "location", label: t("common.location") },
+        { key: "is_active", label: t("common.status"), locked: true },
+      ],
+      [t],
+    ),
+  );
+  const [exportSlot, setExportSlot] = useState<HTMLDivElement | null>(null);
+
+  // ===========================
+  //   Detail panel (fields not in the main row)
+  // ===========================
+  const detailFields: DetailField<WardListRecord>[] = [
+    { key: "city", label: t("admin.nav.city"), group: t("common.location"), value: (row) => cap(row.city_name ?? undefined), hidden: !showCol("city_name") || columnState.isVisible("location") },
+    { key: "zone", label: t("admin.nav.zone"), group: t("common.location"), value: (row) => cap(row.zone_name ?? undefined), hidden: !showCol("zone_name") || columnState.isVisible("location") },
+    { key: "panchayat", label: t("admin.nav.panchayat"), group: t("common.location"), value: (row) => cap(row.panchayat_name ?? undefined), field: "panchayat_name" },
+    { key: "district", label: t("admin.nav.district"), group: t("common.location"), value: (row) => cap(row.district_name), field: "district_name" },
+    { key: "state", label: t("admin.nav.state"), group: t("common.location"), value: (row) => cap(row.state_name), field: "state_name" },
+    { key: "country", label: t("admin.nav.country"), group: t("common.location"), value: (row) => cap(row.country_name), field: "country_name" },
+    { key: "company", label: t("common.company"), group: t("common.ui_kit.details"), value: (row) => row.company_name },
+    { key: "project", label: t("common.project"), group: t("common.ui_kit.details"), value: (row) => row.project_name },
+  ];
+
+  const activeOnPage = wards.filter((row) => row.is_active).length;
+  const zonesOnPage = new Set(wards.map((row) => row.zone_name).filter(Boolean)).size;
+
+  // ===========================
   //   UI
   // ===========================
   return (
-    <div className="p-3">
+    <div className="p-3 sm:p-4">
 
-        <div className="mb-4 flex min-w-0 flex-wrap items-start justify-between gap-3">
-          <div className="min-w-0 flex-1">
-            <h1 className="text-2xl font-semibold text-gray-800 mb-1">
-              {t("admin.nav.ward")}
-            </h1>
-            <p className="text-sm text-gray-500">
-              {t("common.manage_item_records", { item: t("admin.nav.ward") })}
-            </p>
-          </div>
+        <PageHeader
+          title={t("admin.nav.ward")}
+          subtitle={t("common.manage_item_records", { item: t("admin.nav.ward") })}
+          actions={
+            <>
+              <ExportSlot slotRef={setExportSlot} />
+              <Can action="add">
+                <AddButton
+                  label={t("common.add_item", { item: t("admin.nav.ward") })}
+                  onClick={() => openFormDrawer(null)}
+                />
+              </Can>
+            </>
+          }
+        />
 
-          <div className="flex flex-shrink-0 flex-wrap items-center gap-2">
-            <Can action="add">
-              <Button
-                label={t("common.add_item", { item: t("admin.nav.ward") })}
-                icon="pi pi-plus"
-                className="p-button-success"
-             
-                onClick={() =>
-                  navigate(ENC_NEW_PATH(companyUniqueId, projectId), {
-                    state: {
-                      companyUniqueId,
-                      projectId,
-                    },
-                  })
-                }
-              />
-            </Can>
-          </div>
-        </div>
+        <StatGrid>
+          <StatCard
+            index={0}
+            icon={MapPinned}
+            tone="primary"
+            label={`${t("common.ui_kit.total")} · ${t("admin.nav.ward")}`}
+            value={totalRecords}
+            loading={isLoading && totalRecords === 0}
+            trend={t("common.ui_kit.across_all_pages")}
+          />
+          <StatCard
+            index={1}
+            icon={CheckCircle2}
+            tone="secondary"
+            label={t("common.ui_kit.active")}
+            value={activeOnPage}
+            loading={isLoading}
+            trend={t("common.ui_kit.on_this_page")}
+          />
+          <StatCard
+            index={2}
+            icon={CircleSlash}
+            tone="amber"
+            label={t("common.ui_kit.inactive")}
+            value={wards.length - activeOnPage}
+            loading={isLoading}
+            trend={t("common.ui_kit.on_this_page")}
+            trendTone={wards.length - activeOnPage > 0 ? "amber" : "neutral"}
+          />
+          <StatCard
+            index={3}
+            icon={Layers}
+            tone="blue"
+            label={t("admin.nav.zone")}
+            value={zonesOnPage}
+            loading={isLoading}
+            trend={t("common.ui_kit.on_this_page")}
+          />
+        </StatGrid>
 
-        <DataTable
+        <ExpandableDataTable<WardListRecord>
           header={
             <FilterBar searchValue={globalFilterValue} onSearchChange={onGlobalFilterChange}
               searchPlaceholder={t("common.search_placeholder", { item: t("admin.nav.ward") })} />
@@ -391,10 +457,23 @@ export default function WardList() {
             item: t("admin.nav.ward"),
           })}
           className="p-datatable-sm"
+          detailFields={detailFields}
+          documentsSlot={exportSlot}
+          toolbarExtras={<ColumnVisibilityMenu state={columnState} compact />}
+          onRefresh={() => loadRows(first / rowsPerPage + 1, rowsPerPage)}
         >
-          <Column header={t("common.s_no")} body={indexTemplate} style={{ width: "80px" }} />
+          <Column header={t("common.s_no")} body={indexTemplate} style={{ width: "4.5rem" }} />
 
-          {locationColumn<WardListRecord>({
+          {showCol("ward_name") && (
+            <Column
+              field="ward_name"
+              header={t("admin.nav.ward")}
+              sortable={SORTABLE_FIELDS.has("ward_name")}
+              body={(row) => <span className="font-semibold">{cap(row.ward_name)}</span>}
+            />
+          )}
+
+          {columnState.isVisible("location") && locationColumn<WardListRecord>({
             header: t("common.location"),
             levels: [
               showCol("city_name") && {
@@ -408,30 +487,38 @@ export default function WardList() {
             ],
           })}
 
-          {showCol("ward_name") && (
-            <Column
-              field="ward_name"
-              header={t("admin.nav.ward")}
-              sortable={SORTABLE_FIELDS.has("ward_name")}
-              body={(row) => cap(row.ward_name)}
-            />
-          )}
-
           {showCol("is_active") && (
             <Column
               header={t("common.status")}
               body={statusTemplate}
-              style={{ width: "140px" }}
+              style={{ width: "7.5rem" }}
             />
           )}
 
           <Column
             header={t("common.actions")}
             body={actionTemplate}
-            style={{ width: "150px", textAlign: "center" }}
+            style={{ width: "6.5rem", textAlign: "center" }}
           />
-        </DataTable>
+        </ExpandableDataTable>
 
+        {formDrawer.key > 0 && (
+          <Suspense fallback={null}>
+            <WardForm
+              key={formDrawer.key}
+              variant="drawer"
+              open={formDrawer.open}
+              recordId={formDrawer.id}
+              initialCompanyId={companyUniqueId}
+              initialProjectId={projectId}
+              onCancel={closeFormDrawer}
+              onSaved={() => {
+                closeFormDrawer();
+                void loadRows(first / rowsPerPage + 1, rowsPerPage);
+              }}
+            />
+          </Suspense>
+        )}
     </div>
   );
 }

@@ -64,6 +64,7 @@ export const adminEndpoints = {
   ========================= */
   dailyTripAssignment: "schedule-operations/daily-trip-assignments",
   dailyTripLog: "schedule-operations/daily-trip-logs",
+  staffNotifications: "schedule-operations/staff-notifications",
   dailyTripCollectionPoint: "schedule-operations/daily-trip-collection-points",
   routeDetourWaypoints: "schedule-operations/route-detour-waypoints",
   tripPlanStaticRoutes: "schedule-operations/trip-plan-static-routes",

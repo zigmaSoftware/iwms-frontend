@@ -1,14 +1,23 @@
 import type { PlantRecord } from "./types";
-import { createCrudRoutePaths } from "@/utils/routePaths";
-import { useEffect, useRef, useState } from "react";
-import { useNavigate, useLocation } from "react-router-dom";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { useLocation } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import Swal from "@/lib/notify";
 import { confirmDeleteWithReason, withDeleteReason } from "@/utils/deleteReason";
 
-import { DataTable } from "@/components/common/SafeDataTable";
+import {
+  AddButton,
+  ColumnVisibilityMenu,
+  ExpandableDataTable,
+  ExportSlot,
+  PageHeader,
+  StatCard,
+  StatGrid,
+  useColumnVisibility,
+  type DetailField,
+} from "@/components/common/kit";
+import { CheckCircle2, CircleSlash, Factory, FolderKanban } from "lucide-react";
 import { Column } from "primereact/column";
-import { Button } from "primereact/button";
 import type {
   DataTablePageEvent,
   DataTableSortEvent,
@@ -16,7 +25,6 @@ import type {
 } from "primereact/datatable";
 
 import { ActionMenu } from "@/components/ui/ActionMenu";
-import { getEncryptedRoute } from "@/utils/routeCache";
 import { Switch } from "@/components/ui/switch";
 import { useCompanyProjectFilter } from "@/components/filters/useCompanyProjectFilter";
 import { combineFilters, useStatusFilter } from "@/components/filters/useOptionFilter";
@@ -42,12 +50,14 @@ const toRecordList = (value: unknown): PlantRecord[] => {
   return [];
 };
 
+// Add/Edit open in a slide-over; loaded on first open only.
+const PlantForm = lazy(() => import("./PlantForm"));
+
 const SORTABLE_FIELDS = new Set(["name", "is_active"]);
 
 export default function PlantListPage() {
   const { t } = useTranslation();
   const { canEdit } = useScreenAccess();
-  const navigate = useNavigate();
   const [pendingStatusId, setPendingStatusId] = useState<string | null>(null);
   const [records, setRecords] = useState<PlantRecord[]>([]);
   const [totalRecords, setTotalRecords] = useState(0);
@@ -60,6 +70,16 @@ export default function PlantListPage() {
   const [sortField, setSortField] = useState<string | undefined>(undefined);
   const [sortOrder, setSortOrder] = useState<SortOrder>(undefined);
   const requestIdRef = useRef(0);
+  // Add/Edit drawer. `key` bumps on every open so the form starts fresh, and
+  // the form stays mounted after closing so its slide-out can play.
+  const [formDrawer, setFormDrawer] = useState<{ open: boolean; id: string | null; key: number }>({
+    open: false,
+    id: null,
+    key: 0,
+  });
+  const openFormDrawer = (id: string | null) =>
+    setFormDrawer((current) => ({ open: true, id, key: current.key + 1 }));
+  const closeFormDrawer = () => setFormDrawer((current) => ({ ...current, open: false }));
   const location = useLocation();
   const restoredState = location.state as {
     companyUniqueId?: string;
@@ -72,10 +92,6 @@ export default function PlantListPage() {
   const { companyId: companyUniqueId, projectId } = companyProject;
   const { companies, isSuperAdmin } = companyProject.selection;
   const statusFilter = useStatusFilter(() => setFirst(0));
-
-  const { encMasters, encPlants } = getEncryptedRoute();
-  const { newPath: ENC_NEW_PATH, editPath: ENC_EDIT_PATH } =
-    createCrudRoutePaths(encMasters, encPlants);
 
   const ordering =
     sortField && SORTABLE_FIELDS.has(sortField)
@@ -186,11 +202,7 @@ export default function PlantListPage() {
   const actionTemplate = (row: PlantRecord) => (
     <div className="flex justify-center">
       <ActionMenu
-        onEdit={() =>
-          navigate(ENC_EDIT_PATH(String(row.unique_id)), {
-            state: { companyUniqueId, projectId },
-          })
-        }
+        onEdit={() => openFormDrawer(String(row.unique_id))}
         onDelete={() => void handleDelete(String(row.unique_id))}
       />
     </div>
@@ -209,8 +221,19 @@ export default function PlantListPage() {
               : item,
           ),
         );
+        Swal.fire({
+          icon: "success",
+          title: t("common.updated_success"),
+          timer: 1500,
+          showConfirmButton: false,
+        });
       } catch (error) {
         console.error("Failed to update plant status", error);
+        Swal.fire({
+          icon: "error",
+          title: t("common.error"),
+          text: t("common.update_status_failed"),
+        });
       } finally {
         setPendingStatusId(null);
         setIsUpdating(false);
@@ -243,35 +266,97 @@ export default function PlantListPage() {
       sheetName,
     );
 
-  return (
-    <div className="min-h-full bg-gray-50/60 p-3 sm:p-5">
-      <div className="mb-4 flex min-w-0 flex-wrap items-start justify-between gap-3 rounded-xl border border-gray-200 bg-white p-5 shadow-sm">
-        <div className="min-w-0 flex-1">
-          <div className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.16em] text-teal-600">
-            <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-teal-50">
-              <i className="pi pi-building" />
-            </span>
-            Operations masters
-          </div>
-          <h1 className="text-2xl font-semibold text-gray-900 mb-1">Plant</h1>
-          <p className="text-sm text-gray-500">Manage plant records</p>
-        </div>
-        <div className="flex items-center gap-3">
-          <Can action="add">
-            <Button
-              label="Add Plant"
-              icon="pi pi-plus"
-              className="p-button-success"
-              onClick={() =>
-                navigate(ENC_NEW_PATH, { state: { companyUniqueId, projectId } })
-              }
-            />
-          </Can>
-        </div>
-      </div>
+  const reloadCurrentPage = () =>
+    loadRows(first / rowsPerPage + 1, rowsPerPage, searchTerm, ordering);
 
-      <div className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
-      <DataTable
+  // ===========================
+  //   Toolbar: optional columns + Export slot in the page header
+  // ===========================
+  const columnState = useColumnVisibility(
+    "plants",
+    useMemo(
+      () => [
+        { key: "name", label: "Plant Name", locked: true },
+        { key: "project", label: t("admin.nav.project") },
+        { key: "coordinates", label: t("admin.plant_list.coordinates", "Coordinates") },
+        { key: "is_active", label: t("common.status"), locked: true },
+      ],
+      [t],
+    ),
+  );
+  const [exportSlot, setExportSlot] = useState<HTMLDivElement | null>(null);
+
+  // ===========================
+  //   Detail panel (fields not in the main row)
+  // ===========================
+  const projectInRow = columnState.isVisible("project");
+  const coordinatesInRow = columnState.isVisible("coordinates");
+  const detailFields: DetailField<PlantRecord>[] = [
+    { key: "latitude", label: t("common.latitude"), group: t("common.location"), value: (row) => toDisplay(row.latitude), hidden: coordinatesInRow },
+    { key: "longitude", label: t("common.longitude"), group: t("common.location"), value: (row) => toDisplay(row.longitude), hidden: coordinatesInRow },
+    { key: "company", label: t("common.company"), group: t("common.ui_kit.details"), value: (row) => toDisplay(row.company_name) },
+    { key: "project", label: t("admin.nav.project"), group: t("common.ui_kit.details"), value: (row) => toDisplay(row.project_name), hidden: projectInRow },
+  ];
+
+  const activeOnPage = rows.filter((row) => row.is_active).length;
+  const projectsOnPage = new Set(rows.map((row) => row.project_name).filter(Boolean)).size;
+
+  return (
+    <div className="p-3 sm:p-4">
+      <PageHeader
+        title={t("admin.nav.plant")}
+        subtitle="Manage plant records"
+        actions={
+          <>
+            <ExportSlot slotRef={setExportSlot} />
+            <Can action="add">
+              <AddButton label="Add Plant" onClick={() => openFormDrawer(null)} />
+            </Can>
+          </>
+        }
+      />
+
+      <StatGrid>
+        <StatCard
+          index={0}
+          icon={Factory}
+          tone="primary"
+          label={`${t("common.ui_kit.total")} · ${t("admin.nav.plant")}`}
+          value={totalRecords}
+          loading={isLoading && totalRecords === 0}
+          trend={t("common.ui_kit.across_all_pages")}
+        />
+        <StatCard
+          index={1}
+          icon={CheckCircle2}
+          tone="secondary"
+          label={t("common.ui_kit.active")}
+          value={activeOnPage}
+          loading={isLoading}
+          trend={t("common.ui_kit.on_this_page")}
+        />
+        <StatCard
+          index={2}
+          icon={CircleSlash}
+          tone="amber"
+          label={t("common.ui_kit.inactive")}
+          value={rows.length - activeOnPage}
+          loading={isLoading}
+          trend={t("common.ui_kit.on_this_page")}
+          trendTone={rows.length - activeOnPage > 0 ? "amber" : "neutral"}
+        />
+        <StatCard
+          index={3}
+          icon={FolderKanban}
+          tone="blue"
+          label={t("admin.nav.project")}
+          value={projectsOnPage}
+          loading={isLoading}
+          trend={t("common.ui_kit.on_this_page")}
+        />
+      </StatGrid>
+
+      <ExpandableDataTable<PlantRecord>
         onServerExport={onServerExport}
         header={
           <FilterBar
@@ -298,45 +383,68 @@ export default function PlantListPage() {
         showGridlines
         className="p-datatable-sm"
         emptyMessage="No plants found"
+        detailFields={detailFields}
+        documentsSlot={exportSlot}
+        toolbarExtras={<ColumnVisibilityMenu state={columnState} compact />}
+        onRefresh={reloadCurrentPage}
       >
         <Column
           header={t("common.s_no")}
           body={indexTemplate}
-          style={{ width: "80px" }}
+          style={{ width: "4.5rem" }}
         />
         <Column
           field="name"
           header="Plant Name"
           sortable={SORTABLE_FIELDS.has("name")}
-          body={(row: PlantRecord) => toDisplay(row.name)}
+          body={(row: PlantRecord) => <span className="font-semibold">{toDisplay(row.name)}</span>}
         />
-        <Column
-          field="project_name"
-          header={t("admin.nav.project")}
-          body={(row: PlantRecord) => toDisplay(row.project_name)}
-        />
-        <Column
-          field="latitude"
-          header="Latitude"
-          body={(row: PlantRecord) => toDisplay(row.latitude)}
-        />
-        <Column
-          field="longitude"
-          header="Longitude"
-          body={(row: PlantRecord) => toDisplay(row.longitude)}
-        />
+        {projectInRow && (
+          <Column
+            field="project_name"
+            header={t("admin.nav.project")}
+            body={(row: PlantRecord) => toDisplay(row.project_name)}
+          />
+        )}
+        {coordinatesInRow && (
+          <Column
+            header={t("admin.plant_list.coordinates", "Coordinates")}
+            body={(row: PlantRecord) => (
+              <span className="tabular-nums text-gray-600 dark:text-gray-300">
+                {toDisplay(row.latitude)}, {toDisplay(row.longitude)}
+              </span>
+            )}
+          />
+        )}
         <Column
           header={t("common.status")}
           body={statusTemplate}
-          style={{ width: "140px" }}
+          style={{ width: "7.5rem" }}
         />
         <Column
           header={t("common.actions")}
           body={actionTemplate}
-          style={{ width: "150px", textAlign: "center" }}
+          style={{ width: "6.5rem", textAlign: "center" }}
         />
-      </DataTable>
-      </div>
+      </ExpandableDataTable>
+
+      {formDrawer.key > 0 && (
+        <Suspense fallback={null}>
+          <PlantForm
+            key={formDrawer.key}
+            variant="drawer"
+            open={formDrawer.open}
+            recordId={formDrawer.id}
+            initialCompanyId={companyUniqueId}
+            initialProjectId={projectId}
+            onCancel={closeFormDrawer}
+            onSaved={() => {
+              closeFormDrawer();
+              void reloadCurrentPage();
+            }}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

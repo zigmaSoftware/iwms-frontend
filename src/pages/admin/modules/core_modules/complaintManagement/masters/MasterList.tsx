@@ -1,11 +1,9 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { useEffect, useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
 import Swal from "@/lib/notify";
 import { confirmDeleteWithReason, withDeleteReason } from "@/utils/deleteReason";
-import { DataTable } from "@/components/common/SafeDataTable";
 import { Column } from "primereact/column";
-import { Button } from "primereact/button";
 import { FilterBar } from "@/components/common/FilterBar";
 import type {
   DataTablePageEvent,
@@ -13,11 +11,37 @@ import type {
   SortOrder,
 } from "primereact/datatable";
 import { ActionMenu } from "@/components/ui/ActionMenu";
-import { createCrudRoutePaths } from "@/utils/routePaths";
-import { getEncryptedRoute } from "@/utils/routeCache";
 import { asArray, errorText, yesNo } from "../utils";
 import { MASTER_CONFIG, type MasterKind } from "./masterConfig";
 import { useScreenAccess } from "@/contexts/screenPermission";
+import {
+  AddButton,
+  ColumnVisibilityMenu,
+  ExpandableDataTable,
+  ExportSlot,
+  PageHeader,
+  StatusBadge,
+  useColumnVisibility,
+  type ColumnOption,
+  type DetailField,
+} from "@/components/common/kit";
+
+// Add/Edit open in a slide-over; loaded on first open only.
+const MasterForm = lazy(() => import("./MasterForm"));
+
+/** Optional (toggleable) columns per kind; hidden ones move to the expand panel. */
+const OPTIONAL_COLUMNS: Record<MasterKind, { key: string; label: string; defaultVisible?: boolean }[]> = {
+  module: [],
+  category: [
+    { key: "default_priority", label: "Default Priority", defaultVisible: false },
+    { key: "default_department", label: "Default Department", defaultVisible: false },
+  ],
+  subcategory: [],
+  priority: [],
+  status: [{ key: "allow_reopen", label: "Allow Reopen", defaultVisible: false }],
+  source: [],
+  slaRule: [{ key: "working_hours", label: "Working Hours", defaultVisible: false }],
+};
 
 type Props = {
   kind: MasterKind;
@@ -48,14 +72,19 @@ const SORTABLE_FIELDS_BY_KIND: Record<MasterKind, Set<string>> = {
 };
 
 export default function MasterList({ kind, moduleSegment, hideHeading }: Props) {
-  const navigate = useNavigate();
-  const routes = getEncryptedRoute();
+  const { t } = useTranslation();
   const config = MASTER_CONFIG[kind];
   const { canAdd } = useScreenAccess();
-  const { newPath, editPath } = createCrudRoutePaths(
-    moduleSegment ?? routes.encComplaintTicket,
-    routes[config.routeKey],
-  );
+  // Add/Edit drawer. `key` bumps on every open so the form starts fresh, and
+  // the form stays mounted after closing so its slide-out can play.
+  const [formDrawer, setFormDrawer] = useState<{ open: boolean; id: string | null; key: number }>({
+    open: false,
+    id: null,
+    key: 0,
+  });
+  const openFormDrawer = (id: string | null) =>
+    setFormDrawer((current) => ({ open: true, id, key: current.key + 1 }));
+  const closeFormDrawer = () => setFormDrawer((current) => ({ ...current, open: false }));
 
   const [rows, setRows] = useState<any[]>([]);
   const [totalRecords, setTotalRecords] = useState(0);
@@ -130,7 +159,8 @@ export default function MasterList({ kind, moduleSegment, hideHeading }: Props) 
     return () => clearTimeout(timeout);
   }, [query, kind]);
 
-  const edit = (row: any) => navigate(editPath(row.unique_id));
+  const edit = (row: any) => openFormDrawer(String(row.unique_id));
+  const reload = () => loadRows(first / rowsPerPage + 1, rowsPerPage, searchTerm, ordering);
 
   const handleDelete = async (row: any) => {
     const reason = await confirmDeleteWithReason({
@@ -162,29 +192,129 @@ export default function MasterList({ kind, moduleSegment, hideHeading }: Props) 
       sheetName,
     );
 
+  const columnState = useColumnVisibility(
+    `complaint_master_${kind}`,
+    useMemo<ColumnOption[]>(
+      () => OPTIONAL_COLUMNS[kind].map((column) => ({
+        key: column.key,
+        label: t(`admin.complaint.master.col_${column.key}`, column.label),
+        defaultVisible: column.defaultVisible,
+      })),
+      [kind, t],
+    ),
+  );
+  const hasOptionalColumns = OPTIONAL_COLUMNS[kind].length > 0;
+  const [exportSlot, setExportSlot] = useState<HTMLDivElement | null>(null);
+
+  const activeBadge = (row: any) =>
+    row.is_active !== false ? (
+      <StatusBadge tone="success">{t("common.active")}</StatusBadge>
+    ) : (
+      <StatusBadge tone="neutral">{t("common.inactive")}</StatusBadge>
+    );
+
+  const flagBadge = (value?: boolean | null) => (
+    <StatusBadge tone={value ? "info" : "neutral"}>{yesNo(value)}</StatusBadge>
+  );
+
+  const escalationText = (row: any) => {
+    const levels = [...((row.escalation_levels ?? []) as {
+      level: number;
+      resolve_within_minutes: number;
+    }[])].sort((a, b) => a.level - b.level);
+    if (levels.length === 0) return "-";
+    return levels
+      .map((level) => `L${level.level}: ${level.resolve_within_minutes}m`)
+      .join(", ");
+  };
+
+  const detailGroup = t("common.ui_kit.details");
+  const detailFields: DetailField<any>[] = [
+    {
+      key: "description",
+      label: t("common.description"),
+      group: detailGroup,
+      full: true,
+      value: (row) => row.description,
+      hidden: !["module", "category", "priority"].includes(kind),
+    },
+    {
+      key: "default_priority",
+      label: t("admin.complaint.master.col_default_priority", "Default Priority"),
+      group: detailGroup,
+      value: (row) => row.default_priority_code,
+      hidden: kind === "category" ? columnState.isVisible("default_priority") : kind !== "subcategory",
+    },
+    {
+      key: "default_department",
+      label: t("admin.complaint.master.col_default_department", "Default Department"),
+      group: detailGroup,
+      value: (row) => row.default_department_name,
+      hidden: kind !== "category" || columnState.isVisible("default_department"),
+    },
+    {
+      key: "requires_location",
+      label: t("admin.complaint.master.requires_location", "Requires location"),
+      group: detailGroup,
+      value: (row) => yesNo(row.requires_location),
+      hidden: kind !== "category",
+    },
+    {
+      key: "requires_media",
+      label: t("admin.complaint.master.requires_media", "Requires media"),
+      group: detailGroup,
+      value: (row) => yesNo(row.requires_media),
+      hidden: kind !== "category",
+    },
+    {
+      key: "allow_reopen",
+      label: t("admin.complaint.master.col_allow_reopen", "Allow Reopen"),
+      group: detailGroup,
+      value: (row) => yesNo(row.allow_reopen),
+      hidden: kind !== "status" || columnState.isVisible("allow_reopen"),
+    },
+    {
+      key: "source",
+      label: t("admin.complaint.master.source", "Source"),
+      group: detailGroup,
+      value: (row) => row.source_name || row.source_code || t("admin.complaint.master.any", "Any"),
+      hidden: kind !== "slaRule",
+    },
+    {
+      key: "working_hours",
+      label: t("admin.complaint.master.col_working_hours", "Working Hours"),
+      group: detailGroup,
+      value: (row) => yesNo(row.working_hours_only),
+      hidden: kind !== "slaRule" || columnState.isVisible("working_hours"),
+    },
+  ];
+
+  const headerActions = (
+    <>
+      <ExportSlot slotRef={setExportSlot} />
+      {canAdd && (
+        <AddButton
+          label={t("common.add_item", { item: config.title })}
+          onClick={() => openFormDrawer(null)}
+        />
+      )}
+    </>
+  );
+
   return (
-    <div className="p-3">
-      <div className="mb-6 flex min-w-0 flex-wrap items-start justify-between gap-3 gap-4">
-        <div className="min-w-0 flex-1">
-          {!hideHeading && (
-            <>
-              <h1 className="text-2xl font-semibold text-gray-800">
-                {config.titlePlural}
-              </h1>
-              <p className="text-sm text-gray-500">Complaint ticketing setup</p>
-            </>
-          )}
+    <div className="p-3 sm:p-4">
+      {hideHeading ? (
+        <div className="mb-4 flex w-full flex-wrap items-center justify-end gap-2 [&>*]:flex-1 sm:[&>*]:flex-none">
+          {headerActions}
         </div>
-        {canAdd && (
-          <Button
-            label="Add New"
-            icon="pi pi-plus"
-            className="p-button-success"
-            onClick={() => navigate(newPath)}
-          />
-        )}
-      </div>
-      <DataTable
+      ) : (
+        <PageHeader
+          title={config.titlePlural}
+          subtitle={t("admin.complaint.master.subtitle", "Complaint ticketing setup")}
+          actions={headerActions}
+        />
+      )}
+      <ExpandableDataTable<any>
         onServerExport={serverExport}
         value={rows}
         dataKey="unique_id"
@@ -203,19 +333,22 @@ export default function MasterList({ kind, moduleSegment, hideHeading }: Props) 
           <FilterBar
             searchValue={query}
             onSearchChange={setQuery}
-            searchPlaceholder="Search"
+            searchPlaceholder={t("common.search_placeholder")}
           />
         }
-        emptyMessage="No records found"
+        emptyMessage={t("common.no_items_found", { item: config.titlePlural })}
         stripedRows
         showGridlines
-        fitWidth
         className="p-datatable-sm"
+        detailFields={detailFields}
+        documentsSlot={exportSlot}
+        toolbarExtras={hasOptionalColumns ? <ColumnVisibilityMenu state={columnState} compact /> : undefined}
+        onRefresh={reload}
       >
         <Column
-          header="S.No"
+          header={t("common.s_no")}
           body={(_, options) => options.rowIndex + 1}
-          style={{ width: "5%" }}
+          style={{ width: "4.5rem" }}
         />
         {kind === "module" && (
           <Column
@@ -229,6 +362,7 @@ export default function MasterList({ kind, moduleSegment, hideHeading }: Props) 
             field="module_name"
             header="Module"
             sortable={SORTABLE_FIELDS_BY_KIND[kind].has("module_name")}
+            body={(row) => <span className="font-semibold">{row.module_name}</span>}
           />
         )}
         {kind === "category" && (
@@ -243,6 +377,7 @@ export default function MasterList({ kind, moduleSegment, hideHeading }: Props) 
             field="category_name"
             header="Category"
             sortable={SORTABLE_FIELDS_BY_KIND[kind].has("category_name")}
+            body={(row) => <span className="font-semibold">{row.category_name}</span>}
           />
         )}
         {kind === "category" && (
@@ -252,10 +387,10 @@ export default function MasterList({ kind, moduleSegment, hideHeading }: Props) 
             sortable={SORTABLE_FIELDS_BY_KIND[kind].has("module_name")}
           />
         )}
-        {kind === "category" && (
+        {kind === "category" && columnState.isVisible("default_priority") && (
           <Column field="default_priority_code" header="Default Priority" />
         )}
-        {kind === "category" && (
+        {kind === "category" && columnState.isVisible("default_department") && (
           <Column field="default_department_name" header="Default Department" />
         )}
         {kind === "subcategory" && (
@@ -270,6 +405,7 @@ export default function MasterList({ kind, moduleSegment, hideHeading }: Props) 
             field="subcategory_name"
             header="Subcategory"
             sortable={SORTABLE_FIELDS_BY_KIND[kind].has("subcategory_name")}
+            body={(row) => <span className="font-semibold">{row.subcategory_name}</span>}
           />
         )}
         {kind === "subcategory" && (
@@ -291,6 +427,7 @@ export default function MasterList({ kind, moduleSegment, hideHeading }: Props) 
             field="priority_name"
             header="Priority"
             sortable={SORTABLE_FIELDS_BY_KIND[kind].has("priority_name")}
+            body={(row) => <span className="font-semibold">{row.priority_name}</span>}
           />
         )}
         {kind === "status" && (
@@ -305,15 +442,17 @@ export default function MasterList({ kind, moduleSegment, hideHeading }: Props) 
             field="status_name"
             header="Status"
             sortable={SORTABLE_FIELDS_BY_KIND[kind].has("status_name")}
+            body={(row) => <span className="font-semibold">{row.status_name}</span>}
           />
         )}
         {kind === "status" && (
-          <Column header="Final" body={(row) => yesNo(row.is_final)} />
+          <Column header="Final" body={(row) => flagBadge(row.is_final)} style={{ width: "7rem" }} />
         )}
-        {kind === "status" && (
+        {kind === "status" && columnState.isVisible("allow_reopen") && (
           <Column
             header="Allow Reopen"
-            body={(row) => yesNo(row.allow_reopen)}
+            body={(row) => flagBadge(row.allow_reopen)}
+            style={{ width: "8rem" }}
           />
         )}
         {kind === "source" && (
@@ -328,6 +467,7 @@ export default function MasterList({ kind, moduleSegment, hideHeading }: Props) 
             field="source_name"
             header="Source"
             sortable={SORTABLE_FIELDS_BY_KIND[kind].has("source_name")}
+            body={(row) => <span className="font-semibold">{row.source_name}</span>}
           />
         )}
         {kind === "slaRule" && (
@@ -335,6 +475,7 @@ export default function MasterList({ kind, moduleSegment, hideHeading }: Props) 
             field="category_code"
             header="Category"
             sortable={SORTABLE_FIELDS_BY_KIND[kind].has("category_code")}
+            body={(row) => <span className="font-semibold">{row.category_code}</span>}
           />
         )}
         {kind === "slaRule" && (
@@ -354,33 +495,22 @@ export default function MasterList({ kind, moduleSegment, hideHeading }: Props) 
           />
         )}
         {kind === "slaRule" && (
-          <Column
-            header="Escalation Levels"
-            body={(row) => {
-              const levels = [...((row.escalation_levels ?? []) as {
-                level: number;
-                resolve_within_minutes: number;
-              }[])].sort((a, b) => a.level - b.level);
-              if (levels.length === 0) return "-";
-              return levels
-                .map((level) => `L${level.level}: ${level.resolve_within_minutes}m`)
-                .join(", ");
-            }}
-          />
+          <Column header="Escalation Levels" body={escalationText} />
         )}
-        {kind === "slaRule" && (
+        {kind === "slaRule" && columnState.isVisible("working_hours") && (
           <Column
             header="Working Hours"
-            body={(row) => yesNo(row.working_hours_only)}
+            body={(row) => flagBadge(row.working_hours_only)}
+            style={{ width: "8rem" }}
           />
         )}
         <Column
-          header="Active"
-          body={(row) => yesNo(row.is_active !== false)}
-          style={{ width: "8%" }}
+          header={t("common.status")}
+          body={activeBadge}
+          style={{ width: "7.5rem" }}
         />
         <Column
-          header="Actions"
+          header={t("common.actions")}
           body={(row) => (
             <div className="flex justify-center">
               <ActionMenu
@@ -389,9 +519,27 @@ export default function MasterList({ kind, moduleSegment, hideHeading }: Props) 
               />
             </div>
           )}
-          style={{ width: "8%" }}
+          style={{ width: "6.5rem", textAlign: "center" }}
         />
-      </DataTable>
+      </ExpandableDataTable>
+
+      {formDrawer.key > 0 && (
+        <Suspense fallback={null}>
+          <MasterForm
+            key={formDrawer.key}
+            kind={kind}
+            moduleSegment={moduleSegment}
+            variant="drawer"
+            open={formDrawer.open}
+            recordId={formDrawer.id}
+            onCancel={closeFormDrawer}
+            onSaved={() => {
+              closeFormDrawer();
+              void reload();
+            }}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

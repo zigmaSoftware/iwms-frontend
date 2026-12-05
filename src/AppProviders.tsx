@@ -6,6 +6,7 @@ import { Toaster } from "@/components/ui/toaster";
 import { Toaster as Sonner } from "@/components/ui/sonner";
 import { NotificationDialog } from "@/components/ui/notification-dialog";
 import { GlobalRequestLoader } from "@/components/common/GlobalRequestLoader";
+import WelcomeSplashHost from "@/components/auth/WelcomeSplashHost";
 import { ThemeProvider } from "@/contexts/ThemeContext";
 import { ModuleProvider } from "@/contexts/ModuleContext";
 import { UserProvider } from "@/contexts/UserContext";
@@ -32,6 +33,7 @@ export function AppProviders({ children }: Props) {
                   <GlobalRequestLoader />
                   <Toaster />
                   <Sonner />
+                  <WelcomeSplashHost />
                 </BrowserRouter>
               </TooltipProvider>
               </ProjectSelectorProvider>

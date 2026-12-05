@@ -1,10 +1,9 @@
 import { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
 import { CheckCircle2, ClipboardList, Loader2, MapPinned, UserRound } from "lucide-react";
 import Swal from "@/lib/notify";
 import ComponentCard from "@/components/common/ComponentCard";
+import { FormDrawer, useDrawerForm, type DrawerFormProps } from "@/components/common/kit";
 import AutoDetectLocationButton from "@/components/form/AutoDetectLocationButton";
-import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
 import { getEncryptedRoute } from "@/utils/routeCache";
 import { createCrudRoutePaths } from "@/utils/routePaths";
@@ -29,6 +28,14 @@ import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
 import { CompanyProjectFields } from "@/components/common/CompanyProjectFields";
 import { useCompanyProjectSelection } from "@/hooks/useCompanyProjectSelection";
+import { FormSection, ValidatedField } from "@/components/common/kit";
+
+const STEP_DESCRIPTIONS = [
+  "Organisation and who is raising the complaint.",
+  "What the complaint is about.",
+  "Where the issue is.",
+  "Check the details before creating the ticket.",
+] as const;
 
 const STEPS = [
   { label: "Citizen", icon: UserRound },
@@ -55,10 +62,11 @@ const reviewCard = (title: string, icon: React.ReactNode, body: React.ReactNode)
   </div>
 );
 
-export default function TicketWizardForm() {
-  const navigate = useNavigate();
+export default function TicketWizardForm(props: DrawerFormProps = {}) {
   const { encComplaintTicket, encComplaint } = getEncryptedRoute();
   const { listPath } = createCrudRoutePaths(encComplaintTicket, encComplaint);
+  // Page (routed) or right-hand sheet (from the list): same wizard either way.
+  const drawerForm = useDrawerForm(props, listPath);
   // A ticket is company/project-scoped, so the tenancy is part of step 1 —
   // `CompanyScopedViewSet` stamps it from the payload on create.
   const {
@@ -81,6 +89,8 @@ export default function TicketWizardForm() {
   const [sources, setSources] = useState<any[]>([]);
   const [step, setStep] = useState(0);
   const [stepError, setStepError] = useState<string | null>(null);
+  // Bumped on every failed step validation so the offending field re-shakes.
+  const [submitAttempts, setSubmitAttempts] = useState(0);
   const [saving, setSaving] = useState(false);
   const [states, setStates] = useState<GeoOption[]>([]);
   const [districts, setDistricts] = useState<GeoOption[]>([]);
@@ -353,6 +363,7 @@ export default function TicketWizardForm() {
     const error = validateStep(step);
     if (error) {
       setStepError(error);
+      setSubmitAttempts((count) => count + 1);
       return;
     }
     setStepError(null);
@@ -373,6 +384,7 @@ export default function TicketWizardForm() {
     const error = validateStep(step);
     if (error) {
       setStepError(error);
+      setSubmitAttempts((count) => count + 1);
       return;
     }
     setStepError(null);
@@ -399,8 +411,6 @@ export default function TicketWizardForm() {
       showCancelButton: true,
       confirmButtonText: "Yes, create ticket",
       cancelButtonText: "Cancel",
-      confirmButtonColor: "#0d9488",
-      cancelButtonColor: "#d33",
     });
     if (!confirmCreate.isConfirmed) return;
     setSaving(true);
@@ -435,7 +445,7 @@ export default function TicketWizardForm() {
         ward: form.ward || null,
       });
       Swal.fire("Saved", "Ticket created successfully.", "success");
-      navigate(listPath);
+      drawerForm.finish();
     } catch (err) {
       Swal.fire("Error", errorText(err, "Unable to create ticket"), "error");
     } finally {
@@ -500,8 +510,24 @@ export default function TicketWizardForm() {
     </div>
   );
 
-  return (
-    <ComponentCard title="Add Complaint Ticket">
+  // Inline errors derived from the current step's blocking check, so each
+  // clears as soon as the field is filled.
+  const showStepErrors = Boolean(stepError);
+  const citizenError =
+    showStepErrors && step === 0 && !(form.profile_name.trim() || form.customer || form.wa_phone.trim())
+      ? "Select a customer or enter a phone number / profile name to continue."
+      : undefined;
+  const categoryError = showStepErrors && step === 1 && !form.category ? "Select a category to continue." : undefined;
+  const titleError = showStepErrors && step === 1 && !form.title.trim() ? "Enter a title to continue." : undefined;
+
+  const sectionProps = {
+    index: step + 1,
+    title: STEPS[step].label,
+    description: STEP_DESCRIPTIONS[step],
+    hasError: showStepErrors,
+  };
+
+  const formBody = (
       <form
         onSubmit={save}
         onKeyDown={(event) => {
@@ -509,7 +535,8 @@ export default function TicketWizardForm() {
             event.preventDefault();
           }
         }}
-        className="space-y-6"
+        noValidate
+        className="space-y-4 sm:space-y-5"
       >
 
         <div className="flex flex-wrap gap-2 border-b border-gray-200 pb-3 dark:border-gray-800">
@@ -524,9 +551,9 @@ export default function TicketWizardForm() {
                 onClick={() => goToStep(index)}
                 className={`flex items-center gap-2 rounded-md px-3 py-2 text-sm font-medium transition ${
                   isActive
-                    ? "!bg-[#0d9488] !text-white shadow-sm"
+                    ? "!bg-green-600 !text-white shadow-sm"
                     : isCompleted
-                      ? "!bg-[#f0fdfa] !text-[#0d9488] hover:opacity-90"
+                      ? "!bg-green-50 !text-green-700 hover:opacity-90 dark:!bg-green-500/15 dark:!text-green-300"
                       : "bg-gray-100 text-gray-500 hover:bg-gray-200 dark:bg-gray-900 dark:text-gray-400"
                 }`}
               >
@@ -535,7 +562,7 @@ export default function TicketWizardForm() {
                     isActive
                       ? "bg-white/20 text-white"
                       : isCompleted
-                        ? "!bg-[#0d9488] !text-white"
+                        ? "!bg-green-600 !text-white"
                         : "bg-gray-300 text-gray-600 dark:bg-gray-700 dark:text-gray-300"
                   }`}
                 >
@@ -549,7 +576,7 @@ export default function TicketWizardForm() {
         </div>
 
         {step === 0 && (
-          <div className="grid grid-cols-1 gap-5 md:grid-cols-3">
+          <FormSection {...sectionProps} columns={3}>
             <CompanyProjectFields
               companyUniqueId={companyUniqueId}
               projectId={projectId}
@@ -560,33 +587,34 @@ export default function TicketWizardForm() {
               onCompanyChange={onCompanyChange}
               setProjectId={setProjectId}
             />
-            <div>
-              <Label>Customer</Label>
+            <ValidatedField label="Customer" error={citizenError} shakeSignal={submitAttempts}>
               <FormSelect
                 value={form.customer}
                 onChange={(v) => onCustomer(v)}
                 options={customers.map((item) => ({ value: String(item.unique_id ?? item.id), label: capitalize(item.customer_name) }))}
                 placeholder={"Walk-in / unknown"}
               />
-            </div>
-            <div><Label>Phone</Label><Input value={form.wa_phone} onChange={(e) => setValue("wa_phone", e.target.value)} /></div>
-            <div><Label>Profile Name</Label><Input value={form.profile_name} onChange={(e) => setValue("profile_name", e.target.value)} /></div>
-            <div>
-              <Label>Source</Label>
+            </ValidatedField>
+            <ValidatedField label="Phone">
+              <Input value={form.wa_phone} onChange={(e) => setValue("wa_phone", e.target.value)} />
+            </ValidatedField>
+            <ValidatedField label="Profile Name">
+              <Input value={form.profile_name} onChange={(e) => setValue("profile_name", e.target.value)} />
+            </ValidatedField>
+            <ValidatedField label="Source">
               <FormSelect
                 value={form.source}
                 onChange={(v) => setValue("source", v)}
                 options={sources.map((item) => ({ value: String(item.unique_id), label: capitalize(item.source_name) }))}
                 placeholder={"None"}
               />
-            </div>
-          </div>
+            </ValidatedField>
+          </FormSection>
         )}
 
         {step === 1 && (
-          <div className="grid grid-cols-1 gap-5 md:grid-cols-3">
-            <div>
-              <Label>Category</Label>
+          <FormSection {...sectionProps} columns={3}>
+            <ValidatedField label="Category" required error={categoryError} shakeSignal={submitAttempts}>
               <FormSelect
                 value={form.category}
                 onChange={(v) => setForm((prev) => ({ ...prev, category: v, subcategory: "" }))}
@@ -594,18 +622,16 @@ export default function TicketWizardForm() {
                 required
                 placeholder={"Select category"}
               />
-            </div>
-            <div>
-              <Label>Subcategory</Label>
+            </ValidatedField>
+            <ValidatedField label="Subcategory">
               <FormSelect
                 value={form.subcategory}
                 onChange={(v) => setValue("subcategory", v)}
                 options={filteredSubcategories.map((item) => ({ value: String(item.unique_id), label: capitalize(item.subcategory_name) }))}
                 placeholder={"None"}
               />
-            </div>
-            <div className="md:col-span-3">
-              <Label>Waste Type</Label>
+            </ValidatedField>
+            <ValidatedField label="Waste Type" full>
               <div className="flex flex-wrap gap-2">
                 {wasteTypes.length === 0 && <p className="text-sm text-gray-500">No waste types configured.</p>}
                 {wasteTypes.map((item) => {
@@ -615,11 +641,12 @@ export default function TicketWizardForm() {
                     <button
                       key={id}
                       type="button"
+                      aria-pressed={isSelected}
                       onClick={() => toggleWasteType(id)}
                       className={`rounded-full border px-3 py-1.5 text-sm font-medium transition ${
                         isSelected
-                          ? "!border-[#0d9488] !bg-[#0d9488] !text-white"
-                          : "border-gray-300 bg-white text-gray-600 hover:bg-gray-50 dark:bg-transparent dark:text-gray-300"
+                          ? "!border-green-600 !bg-green-600 !text-white"
+                          : "border-gray-300 bg-white text-gray-600 hover:bg-gray-50 dark:border-white/15 dark:bg-transparent dark:text-gray-300"
                       }`}
                     >
                       {capitalize(item.waste_type_name)}
@@ -627,56 +654,65 @@ export default function TicketWizardForm() {
                   );
                 })}
               </div>
-            </div>
-            <div className="md:col-span-3"><Label>Title</Label><Input value={form.title} onChange={(e) => setValue("title", e.target.value)} required /></div>
-            <div className="md:col-span-3"><Label>Description</Label><Textarea rows={4} value={form.description} onChange={(e) => setValue("description", e.target.value)} /></div>
+            </ValidatedField>
+            <ValidatedField
+              label="Title"
+              required
+              full
+              error={titleError}
+              valid={!titleError && form.title.trim().length > 0}
+              shakeSignal={submitAttempts}
+            >
+              <Input value={form.title} onChange={(e) => setValue("title", e.target.value)} required />
+            </ValidatedField>
+            <ValidatedField label="Description" full>
+              <Textarea rows={4} value={form.description} onChange={(e) => setValue("description", e.target.value)} />
+            </ValidatedField>
             {/* Operational context is optional and rarely filled for a
                 citizen complaint — it only applies when the complaint is
                 about a specific trip/vehicle/driver. Collapsed so the common
                 path is Category -> Title -> Description and nothing else. */}
-            <div className="md:col-span-3">
+            <div className="sm:col-span-full">
               <button
                 type="button"
                 onClick={() => setShowOperationalContext((open) => !open)}
-                className="text-sm font-medium text-green-700 hover:text-green-900"
+                aria-expanded={showOperationalContext}
+                className="text-sm font-medium text-green-700 hover:text-green-900 dark:text-green-300"
               >
                 {showOperationalContext ? "− Hide" : "+ Add"} operational context (optional)
               </button>
             </div>
             {showOperationalContext && (
               <>
-                <div>
-                  <Label>Complaint / Incident Type</Label>
+                <ValidatedField label="Complaint / Incident Type">
                   <FormSelect
                     value={form.incident_type}
                     onChange={(v) => setValue("incident_type", v)}
                     options={[{ value: "trip", label: "Trip Related" }, { value: "driver", label: "Driver Related" }, { value: "operator", label: "Operator Related" }, { value: "vehicle", label: "Vehicle Related" }, { value: "other", label: "Other" }]}
                     placeholder={null}
                   />
-                </div>
-                <div><Label>Trip Reference</Label><Input placeholder="Trip ID / trip plan code" value={form.trip_reference} onChange={(e) => setValue("trip_reference", e.target.value)} /></div>
-                <div><Label>Vehicle Reference</Label><Input placeholder="Vehicle number / ID" value={form.vehicle_reference} onChange={(e) => setValue("vehicle_reference", e.target.value)} /></div>
-                <div><Label>Driver Reference</Label><Input placeholder="Driver name / staff ID" value={form.driver_reference} onChange={(e) => setValue("driver_reference", e.target.value)} /></div>
-                <div><Label>Operator Reference</Label><Input placeholder="Operator name / staff ID" value={form.operator_reference} onChange={(e) => setValue("operator_reference", e.target.value)} /></div>
-                <div><Label>Other Context</Label><Input placeholder="Any additional operational reference" value={form.other_reference} onChange={(e) => setValue("other_reference", e.target.value)} /></div>
+                </ValidatedField>
+                <ValidatedField label="Trip Reference"><Input placeholder="Trip ID / trip plan code" value={form.trip_reference} onChange={(e) => setValue("trip_reference", e.target.value)} /></ValidatedField>
+                <ValidatedField label="Vehicle Reference"><Input placeholder="Vehicle number / ID" value={form.vehicle_reference} onChange={(e) => setValue("vehicle_reference", e.target.value)} /></ValidatedField>
+                <ValidatedField label="Driver Reference"><Input placeholder="Driver name / staff ID" value={form.driver_reference} onChange={(e) => setValue("driver_reference", e.target.value)} /></ValidatedField>
+                <ValidatedField label="Operator Reference"><Input placeholder="Operator name / staff ID" value={form.operator_reference} onChange={(e) => setValue("operator_reference", e.target.value)} /></ValidatedField>
+                <ValidatedField label="Other Context"><Input placeholder="Any additional operational reference" value={form.other_reference} onChange={(e) => setValue("other_reference", e.target.value)} /></ValidatedField>
               </>
             )}
-          </div>
+          </FormSection>
         )}
 
         {step === 2 && (
-          <div className="grid grid-cols-1 gap-5 md:grid-cols-3">
-            <div>
-              <Label>State</Label>
+          <FormSection {...sectionProps} columns={3}>
+            <ValidatedField label="State">
               <FormSelect
                 value={form.state}
                 onChange={(v) => onStateChange(v)}
                 options={states.map((item) => ({ value: String(item.unique_id), label: capitalize(item.name) }))}
                 placeholder={"Select state"}
               />
-            </div>
-            <div>
-              <Label>District</Label>
+            </ValidatedField>
+            <ValidatedField label="District">
               <FormSelect
                 value={form.district}
                 onChange={(v) => onDistrictChange(v)}
@@ -684,9 +720,8 @@ export default function TicketWizardForm() {
                 disabled={!form.state}
                 placeholder={form.state ? "Select district" : "Select a state first"}
               />
-            </div>
-            <div>
-              <Label>Panchayat</Label>
+            </ValidatedField>
+            <ValidatedField label="Panchayat">
               <FormSelect
                 value={form.panchayat}
                 onChange={(v) => onPanchayatChange(v)}
@@ -694,9 +729,8 @@ export default function TicketWizardForm() {
                 disabled={!form.district}
                 placeholder={form.district ? "Select panchayat" : "Select a district first"}
               />
-            </div>
-            <div>
-              <Label>Zone</Label>
+            </ValidatedField>
+            <ValidatedField label="Zone">
               <FormSelect
                 value={form.zone}
                 onChange={(v) => onZoneChange(v)}
@@ -704,9 +738,8 @@ export default function TicketWizardForm() {
                 disabled={!form.district}
                 placeholder={form.district ? "Select zone" : "Select a district first"}
               />
-            </div>
-            <div>
-              <Label>Ward</Label>
+            </ValidatedField>
+            <ValidatedField label="Ward">
               <FormSelect
                 value={form.ward}
                 onChange={(v) => onWardChange(v)}
@@ -714,11 +747,17 @@ export default function TicketWizardForm() {
                 disabled={!form.zone && !form.panchayat}
                 placeholder={form.zone || form.panchayat ? "Select ward" : "Select zone or panchayat first"}
               />
-            </div>
-            <div className="md:col-span-3"><Label>Location</Label><Input value={form.location_text} onChange={(e) => setValue("location_text", e.target.value)} /></div>
-            <div><Label>Latitude</Label><Input value={form.latitude} onChange={(e) => setValue("latitude", e.target.value)} /></div>
-            <div><Label>Longitude</Label><Input value={form.longitude} onChange={(e) => setValue("longitude", e.target.value)} /></div>
-            <div className="flex items-end">
+            </ValidatedField>
+            <ValidatedField label="Location" full>
+              <Input value={form.location_text} onChange={(e) => setValue("location_text", e.target.value)} />
+            </ValidatedField>
+            <ValidatedField label="Latitude">
+              <Input value={form.latitude} onChange={(e) => setValue("latitude", e.target.value)} />
+            </ValidatedField>
+            <ValidatedField label="Longitude">
+              <Input value={form.longitude} onChange={(e) => setValue("longitude", e.target.value)} />
+            </ValidatedField>
+            <div className="flex items-end pb-[18px]">
               <AutoDetectLocationButton
                 onDetected={({ latitude, longitude }) => {
                   setValue("latitude", String(latitude));
@@ -726,32 +765,37 @@ export default function TicketWizardForm() {
                 }}
               />
             </div>
-          </div>
+          </FormSection>
         )}
 
-        {step === REVIEW_STEP && renderReview()}
+        {step === REVIEW_STEP && (
+          <FormSection {...sectionProps} columns={1}>
+            {renderReview()}
+          </FormSection>
+        )}
 
-        <div className="flex flex-col gap-2">
+        {/* Sticky on phones so the step buttons are always reachable */}
+        <div className="sticky bottom-0 z-10 -mx-4 flex flex-col gap-2 border-t border-gray-100 bg-white/95 px-4 py-3 backdrop-blur sm:static sm:mx-0 sm:border-0 sm:bg-transparent sm:px-0 sm:py-0 dark:border-white/10 dark:bg-gray-900/95 sm:dark:bg-transparent">
           {stepError && (
-            <p className="max-w-full whitespace-normal break-words text-left text-sm font-medium text-red-600 dark:text-red-400">
+            <p role="alert" className="max-w-full whitespace-normal break-words text-left text-sm font-medium text-red-600 dark:text-red-400">
               {stepError}
             </p>
           )}
-          <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
-            <Button type="button" variant="destructive" onClick={() => navigate(listPath)}>
+          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end [&>*]:w-full sm:[&>*]:w-auto">
+            <Button type="button" variant="outline" className="rounded-lg" onClick={() => drawerForm.cancel()}>
               Cancel
             </Button>
             {step > 0 && (
-              <Button type="button" variant="outline" onClick={goBack}>
+              <Button type="button" variant="outline" className="rounded-lg" onClick={goBack}>
                 ← Back
               </Button>
             )}
             {step < REVIEW_STEP ? (
-              <Button type="button" onClick={goNext}>
+              <Button type="button" className="rounded-lg" onClick={goNext}>
                 Next →
               </Button>
             ) : (
-              <Button type="submit" disabled={saving} className="gap-1.5">
+              <Button type="submit" disabled={saving} className="gap-1.5 rounded-lg">
                 {saving && <Loader2 className="h-4 w-4 animate-spin" />}
                 {saving ? "Saving..." : "Confirm & Save"}
               </Button>
@@ -759,6 +803,23 @@ export default function TicketWizardForm() {
           </div>
         </div>
       </form>
-    </ComponentCard>
   );
+
+  if (drawerForm.isDrawer) {
+    return (
+      <FormDrawer
+        open={drawerForm.open}
+        onOpenChange={(next) => {
+          if (!next) drawerForm.cancel();
+        }}
+        title="Add Complaint Ticket"
+        description="Step through the details; required fields are marked *."
+        width="xl"
+      >
+        {formBody}
+      </FormDrawer>
+    );
+  }
+
+  return <ComponentCard title="Add Complaint Ticket">{formBody}</ComponentCard>;
 }

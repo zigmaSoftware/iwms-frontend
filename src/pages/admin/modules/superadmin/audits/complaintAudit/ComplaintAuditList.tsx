@@ -3,11 +3,21 @@ import type {
   ComplaintAuditFilterOptions,
   ComplaintAuditRecord,
 } from "./types";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Swal from "@/lib/notify";
 import { useTranslation } from "react-i18next";
 
-import { DataTable } from "@/components/common/SafeDataTable";
+import {
+  ExpandableDataTable,
+  ExportSlot,
+  PageHeader,
+  StatCard,
+  StatGrid,
+  StatusBadge,
+  type DetailField,
+  type StatusBadgeTone,
+} from "@/components/common/kit";
+import { AlertTriangle, MessageSquareWarning, RotateCcw, Timer } from "lucide-react";
 import { Button } from "primereact/button";
 import { Column } from "primereact/column";
 import type { DataTablePageEvent } from "primereact/datatable";
@@ -20,7 +30,7 @@ import { useDateRangeFilter } from "@/components/filters/useDateRangeFilter";
 import { useDraftFilter } from "@/components/filters/useDraftFilter";
 import { combineFilters, useOptionFilter } from "@/components/filters/useOptionFilter";
 import ComplaintAuditDetail from "./ComplaintAuditDetail";
-import { formatDateTime, formatDuration, STATUS_COLORS } from "./format";
+import { formatDateTime, formatDuration } from "./format";
 
 const toRecordList = (value: unknown): ComplaintAuditRecord[] => {
   if (Array.isArray(value)) return value as ComplaintAuditRecord[];
@@ -33,12 +43,17 @@ const toRecordList = (value: unknown): ComplaintAuditRecord[] => {
 const nameOf = (options: { label: string; value: string }[], value: string) =>
   options.find((option) => option.value === value)?.label ?? value;
 
-const StatTile = ({ label, value }: { label: string; value: ReactNode }) => (
-  <div className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
-    <div className="text-xs text-gray-500">{label}</div>
-    <div className="text-xl font-semibold text-gray-800">{value}</div>
-  </div>
-);
+const STATUS_TONES: Record<string, StatusBadgeTone> = {
+  SUBMITTED: "neutral",
+  ASSIGNED: "info",
+  IN_PROGRESS: "warning",
+  ESCALATED: "danger",
+  RESOLVED: "success",
+  REOPENED: "secondary",
+  CLOSED: "success",
+  REJECTED: "neutral",
+  CANCELLED: "neutral",
+};
 
 const HISTORY_OPTIONS = [
   { label: "Reopened", value: "reopened" },
@@ -281,184 +296,196 @@ export default function ComplaintAuditList() {
     </>
   );
 
+  const [exportSlot, setExportSlot] = useState<HTMLDivElement | null>(null);
+  const reload = () => loadRows(first / rowsPerPage + 1, rowsPerPage, queryParams);
+
+  const gComplaint = t("admin.complaint_audit.group_complaint", "Complaint");
+  const gHistory = t("admin.complaint_audit.group_history", "Reopens & escalations");
+  const gResolution = t("admin.complaint_audit.group_resolution", "Resolution");
+
+  const detailFields: DetailField<ComplaintAuditRecord>[] = [
+    { key: "category", label: "Category", group: gComplaint, value: (r) => [r.category_name, r.subcategory_name].filter(Boolean).join(" / ") },
+    { key: "priority", label: t("admin.complaint_audit.priority", "Priority"), group: gComplaint, value: (r) => r.priority_name },
+    { key: "source", label: t("admin.complaint_audit.source", "Source"), group: gComplaint, value: (r) => r.source_name },
+    { key: "company", label: "Company", group: gComplaint, value: (r) => r.company_name },
+    { key: "project", label: "Project", group: gComplaint, value: (r) => r.project_name },
+    { key: "reporter", label: t("admin.complaint_audit.reporter", "Reporter"), group: gComplaint, value: (r) => r.reporter_name },
+    { key: "assigned", label: t("admin.complaint_audit.assigned_to", "Assigned to"), group: gComplaint, value: (r) => r.assigned_staff_name },
+    { key: "delete_reason", label: t("common.delete_reason_label"), group: gComplaint, value: (r) => (r.is_deleted ? r.delete_reason : ""), tone: "danger", full: true },
+    { key: "reopens", label: "Reopens", group: gHistory, value: (r) => String(r.reopen_count ?? 0) },
+    { key: "last_reopen", label: t("admin.complaint_audit.last_reopen_reason", "Last reopen reason"), group: gHistory, value: (r) => r.last_reopen_reason },
+    {
+      key: "escalations",
+      label: "Escalations",
+      group: gHistory,
+      value: (r) =>
+        r.escalation_count
+          ? `${r.escalation_count} · up to L${r.max_escalation_level ?? "-"}${r.auto_escalation_count ? ` · ${r.auto_escalation_count} auto` : ""}`
+          : "0",
+    },
+    { key: "first_resolved", label: t("admin.complaint_audit.first_resolved_after", "First resolved after"), group: gResolution, value: (r) => (r.first_resolution_seconds == null ? "" : formatDuration(r.first_resolution_seconds)) },
+    { key: "completed_at", label: t("admin.complaint_audit.completed_at", "Completed at"), group: gResolution, value: (r) => (r.completed_at ? formatDateTime(r.completed_at) : "") },
+    { key: "closed_at", label: t("admin.complaint_audit.closed_at", "Closed at"), group: gResolution, value: (r) => (r.closed_at ? formatDateTime(r.closed_at) : "") },
+    { key: "feedback", label: t("admin.complaint_audit.feedback_rating", "Feedback rating"), group: gResolution, value: (r) => (r.feedback_rating == null ? "" : String(r.feedback_rating)) },
+    { key: "remarks", label: "Resolution remarks", group: gResolution, value: (r) => r.resolution_remarks, full: true },
+  ];
+
   return (
-    <div className="p-3">
-      <div className="mb-4 flex min-w-0 flex-wrap items-start justify-between gap-3 rounded-xl border border-gray-200 bg-white p-5 shadow-sm">
-        <div className="min-w-0 flex-1">
-          <div className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.16em] text-amber-600">
-            <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-amber-50">
-              <i className="pi pi-comments" />
-            </span>
-            Complaint lifecycle
-          </div>
-          <h1 className="text-2xl font-semibold text-gray-800">Complaint Audit</h1>
-          <p className="text-sm text-gray-500">
-            When each complaint was raised, how it was resolved, why it was reopened, every escalation,
-            and how long it took. Open a row for its full timeline.
-          </p>
-        </div>
-      </div>
+    <div className="p-3 sm:p-4">
+      <PageHeader
+        title="Complaint Audit"
+        subtitle="When each complaint was raised, how it was resolved, why it was reopened, every escalation, and how long it took. Open a row for its full timeline."
+        actions={<ExportSlot slotRef={setExportSlot} />}
+      />
 
-      <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-4">
-        <StatTile label="Complaints" value={totalRecords.toLocaleString()} />
-        <StatTile label="Reopened (this page)" value={records.filter((r) => r.reopen_count > 0).length} />
-        <StatTile label="Escalated (this page)" value={records.filter((r) => r.escalation_count > 0).length} />
-        <StatTile label="Avg. time to resolve (this page)" value={formatDuration(averageResolution)} />
-      </div>
-
-      <div className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
-        <DataTable
-          header={
-            <FilterBar
-              searchValue={globalFilterValue}
-              onSearchChange={setGlobalFilterValue}
-              searchPlaceholder="Search ticket no, title, reporter, phone…"
-            />
-          }
-          filterPanel={combineFilters({ ...scope, field: scopeField }, history, deleted, raised)}
-          loadExportRows={loadAllExportRows}
-          value={records}
-          dataKey="unique_id"
-          lazy
-          paginator
-          first={first}
-          rows={rowsPerPage}
-          rowsPerPageOptions={[5, 10, 25, 50]}
-          totalRecords={totalRecords}
-          onPage={onPage}
+      <StatGrid>
+        <StatCard
+          index={0}
+          icon={MessageSquareWarning}
+          tone="primary"
+          label="Complaints"
+          value={totalRecords}
           loading={loading}
-          stripedRows
-          showGridlines
-          fitWidth
-          className="p-datatable-sm"
-          emptyMessage="No complaints found"
-        >
-          <Column header={t("common.s_no")} body={(_, { rowIndex }) => rowIndex + 1} style={{ width: "4%" }} />
-          <Column
-            header="Ticket"
-            body={(r: ComplaintAuditRecord) => (
-              <div className="leading-tight">
-                <div className="font-medium">{r.ticket_no}</div>
-                <div className="text-xs text-gray-500">{truncate(r.title, 40) || "-"}</div>
-                <div className="text-xs text-gray-400">{r.project_name || ""}</div>
-              </div>
-            )}
-            style={{ width: "17%" }}
+          trend={t("common.ui_kit.across_all_pages")}
+        />
+        <StatCard
+          index={1}
+          icon={RotateCcw}
+          tone="secondary"
+          label="Reopened"
+          value={records.filter((r) => r.reopen_count > 0).length}
+          loading={loading}
+          trend={t("common.ui_kit.on_this_page")}
+        />
+        <StatCard
+          index={2}
+          icon={AlertTriangle}
+          tone="red"
+          label="Escalated"
+          value={records.filter((r) => r.escalation_count > 0).length}
+          loading={loading}
+          trend={t("common.ui_kit.on_this_page")}
+        />
+        <StatCard
+          index={3}
+          icon={Timer}
+          tone="amber"
+          label="Avg. time to resolve"
+          value={formatDuration(averageResolution)}
+          loading={loading}
+          trend={t("common.ui_kit.on_this_page")}
+        />
+      </StatGrid>
+
+      <ExpandableDataTable<ComplaintAuditRecord>
+        header={
+          <FilterBar
+            searchValue={globalFilterValue}
+            onSearchChange={setGlobalFilterValue}
+            searchPlaceholder="Search ticket no, title, reporter, phone…"
           />
-          <Column
-            header="Category"
-            body={(r: ComplaintAuditRecord) => (
-              <div className="leading-tight">
-                <div>{r.category_name || "-"}</div>
-                {r.subcategory_name && <div className="text-xs text-gray-500">{r.subcategory_name}</div>}
+        }
+        filterPanel={combineFilters({ ...scope, field: scopeField }, history, deleted, raised)}
+        loadExportRows={loadAllExportRows}
+        value={records}
+        dataKey="unique_id"
+        lazy
+        paginator
+        first={first}
+        rows={rowsPerPage}
+        rowsPerPageOptions={[5, 10, 25, 50]}
+        totalRecords={totalRecords}
+        onPage={onPage}
+        loading={loading}
+        stripedRows
+        showGridlines
+        className="p-datatable-sm"
+        emptyMessage="No complaints found"
+        detailFields={detailFields}
+        documentsSlot={exportSlot}
+        onRefresh={reload}
+      >
+        <Column header={t("common.s_no")} body={(_, { rowIndex }) => rowIndex + 1} style={{ width: "4.5rem" }} />
+        <Column
+          header="Ticket"
+          body={(r: ComplaintAuditRecord) => (
+            <div className="min-w-0 leading-tight">
+              <div className="font-semibold">{r.ticket_no}</div>
+              <div className="truncate text-xs text-gray-500" title={r.title ?? ""}>{truncate(r.title, 50) || "-"}</div>
+              <div className="truncate text-xs text-gray-400">
+                {[r.project_name, r.category_name].filter(Boolean).join(" · ")}
               </div>
-            )}
-            style={{ width: "13%" }}
-          />
-          <Column
-            header="Status"
-            body={(r: ComplaintAuditRecord) => (
-              <div className="flex flex-col items-start gap-1">
-                <span className={`rounded px-2 py-0.5 text-xs font-medium ${STATUS_COLORS[r.status_code ?? ""] ?? "bg-gray-100 text-gray-700"}`}>
-                  {r.status_name || r.status_code || "-"}
+            </div>
+          )}
+        />
+        <Column
+          header="Status"
+          style={{ width: "9.5rem" }}
+          body={(r: ComplaintAuditRecord) => (
+            <div className="flex flex-col items-start gap-1">
+              <StatusBadge tone={STATUS_TONES[r.status_code ?? ""] ?? "neutral"}>
+                {r.status_name || r.status_code || "-"}
+              </StatusBadge>
+              {r.is_deleted && (
+                <span title={r.delete_reason ?? ""}>
+                  <StatusBadge tone="danger">Deleted</StatusBadge>
                 </span>
-                {r.is_deleted && (
-                  <span className="rounded bg-gray-800 px-2 py-0.5 text-xs font-medium text-white" title={r.delete_reason ?? ""}>
-                    Deleted
-                  </span>
+              )}
+              {(r.reopen_count > 0 || r.escalation_count > 0) && (
+                <span className="text-[11px] text-gray-500">
+                  {r.reopen_count > 0 && <span className="text-purple-700 dark:text-purple-300">↻ {r.reopen_count}</span>}
+                  {r.reopen_count > 0 && r.escalation_count > 0 && " · "}
+                  {r.escalation_count > 0 && <span className="text-red-700 dark:text-red-400">▲ {r.escalation_count}</span>}
+                </span>
+              )}
+            </div>
+          )}
+        />
+        <Column
+          header="Raised"
+          style={{ width: "11rem" }}
+          body={(r: ComplaintAuditRecord) => (
+            <div className="leading-tight">
+              <div className="text-xs">{formatDateTime(r.created)}</div>
+              <div className="truncate text-xs text-gray-500">{r.created_by_name || r.reporter_name || "-"}</div>
+            </div>
+          )}
+        />
+        <Column
+          header="Time taken"
+          style={{ width: "8.5rem" }}
+          body={(r: ComplaintAuditRecord) =>
+            r.completed_at ? (
+              <div className="leading-tight">
+                <div className="font-medium">{formatDuration(r.total_resolution_seconds)}</div>
+                {r.reopen_count > 0 && r.first_resolution_seconds != null && (
+                  <div className="text-xs text-gray-500">first fix {formatDuration(r.first_resolution_seconds)}</div>
                 )}
               </div>
-            )}
-            style={{ width: "10%" }}
-          />
-          <Column
-            header="Raised"
-            body={(r: ComplaintAuditRecord) => (
-              <div className="leading-tight">
-                <div className="text-xs">{formatDateTime(r.created)}</div>
-                <div className="text-xs text-gray-500">{r.created_by_name || r.reporter_name || "-"}</div>
-              </div>
-            )}
-            style={{ width: "13%" }}
-          />
-          <Column
-            header="Resolution remarks"
-            body={(r: ComplaintAuditRecord) => (
-              <span className="text-xs" title={r.resolution_remarks ?? ""}>
-                {truncate(r.resolution_remarks) || "-"}
+            ) : (
+              <span className="text-xs font-medium text-amber-700">
+                {r.is_deleted ? "-" : `Open ${formatDuration(r.open_seconds)}`}
               </span>
-            )}
-            style={{ width: "16%" }}
-          />
-          <Column
-            header="Reopens / Escalations"
-            body={(r: ComplaintAuditRecord) => (
-              <div className="space-y-1 leading-tight">
-                {r.reopen_count ? (
-                  <div title={r.last_reopen_reason ?? ""}>
-                    <div className="text-xs">
-                      <span className="text-gray-500">Reopens:</span>{" "}
-                      <span className="font-medium text-purple-700">{r.reopen_count}</span>
-                    </div>
-                    <div className="text-xs text-gray-500">{truncate(r.last_reopen_reason, 40)}</div>
-                  </div>
-                ) : (
-                  <div className="text-xs text-gray-400">Reopens: 0</div>
-                )}
-                {r.escalation_count ? (
-                  <div>
-                    <div className="text-xs">
-                      <span className="text-gray-500">Escalations:</span>{" "}
-                      <span className="font-medium text-red-700">{r.escalation_count}</span>
-                    </div>
-                    <div className="text-xs text-gray-500">
-                      up to L{r.max_escalation_level}
-                      {r.auto_escalation_count ? ` · ${r.auto_escalation_count} auto` : ""}
-                    </div>
-                  </div>
-                ) : (
-                  <div className="text-xs text-gray-400">Escalations: 0</div>
-                )}
-              </div>
-            )}
-            style={{ width: "12%" }}
-          />
-          <Column
-            header="Time taken"
-            body={(r: ComplaintAuditRecord) =>
-              r.completed_at ? (
-                <div className="leading-tight">
-                  <div className="font-medium">{formatDuration(r.total_resolution_seconds)}</div>
-                  {r.reopen_count > 0 && r.first_resolution_seconds != null && (
-                    <div className="text-xs text-gray-500">first fix {formatDuration(r.first_resolution_seconds)}</div>
-                  )}
-                </div>
-              ) : (
-                <span className="text-xs font-medium text-amber-700">
-                  {r.is_deleted ? "-" : `Open ${formatDuration(r.open_seconds)}`}
-                </span>
-              )
-            }
-            style={{ width: "9%" }}
-          />
-          <Column
-            header={t("common.actions")}
-            body={(row: ComplaintAuditRecord) => (
-              <div className="flex justify-center">
-                <Button
-                  icon="pi pi-eye"
-                  className="p-button-sm p-button-text p-button-info"
-                  tooltip="Timeline"
-                  tooltipOptions={{ position: "top" }}
-                  aria-label="Timeline"
-                  onClick={() => void openDetail(row)}
-                />
-              </div>
-            )}
-            style={{ width: "6%" }}
-          />
-        </DataTable>
-      </div>
+            )
+          }
+        />
+        <Column
+          header={t("common.actions")}
+          style={{ width: "6.5rem", textAlign: "center" }}
+          body={(row: ComplaintAuditRecord) => (
+            <div className="flex justify-center">
+              <Button
+                icon="pi pi-eye"
+                className="p-button-sm p-button-text p-button-info"
+                tooltip="Timeline"
+                tooltipOptions={{ position: "top" }}
+                aria-label="Timeline"
+                onClick={() => void openDetail(row)}
+              />
+            </div>
+          )}
+        />
+      </ExpandableDataTable>
 
       <ComplaintAuditDetail record={selectedDetail} onClose={() => setSelectedDetail(null)} />
     </div>

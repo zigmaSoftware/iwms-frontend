@@ -15,9 +15,9 @@ const cardSurface = "bg-white dark:bg-(--admin-surfaceAlt)";
 const tabBase =
   "flex items-center whitespace-nowrap px-4 py-2 text-sm transition-[background-color,border-color,box-shadow,color] duration-200 ease-out";
 const tabActiveClasses =
-  "border-transparent bg-linear-to-r from-green-500 to-green-600 font-semibold text-white dark:from-green-400 dark:to-green-500 dark:text-green-950 shadow-[0_6px_16px_-6px_rgba(13,148,136,0.55)] dark:shadow-green-900/40";
+  "border-transparent bg-linear-to-r from-green-500 to-green-600 font-semibold text-white dark:from-green-400 dark:to-green-500 dark:text-green-950 shadow-[0_6px_16px_-6px_rgba(91,78,224,0.55)] dark:shadow-green-900/40";
 const tabInactiveClasses =
-  "border-gray-100 font-medium text-gray-600 hover:border-green-200 hover:text-green-700 hover:shadow-[0_6px_16px_-6px_rgba(13,148,136,0.35)] dark:border-white/10 dark:text-gray-300 dark:hover:border-green-400/40 dark:hover:text-green-300";
+  "border-gray-100 font-medium text-gray-600 hover:border-green-200 hover:text-green-700 hover:shadow-[0_6px_16px_-6px_rgba(91,78,224,0.35)] dark:border-white/10 dark:text-gray-300 dark:hover:border-green-400/40 dark:hover:text-green-300";
 
 const AdminSubNav: React.FC = () => {
   const { t } = useTranslation();

@@ -1,21 +1,16 @@
 import type { BinCERecord } from "./types";
 import type { TableFilters } from "./types";
-import { createCrudRoutePaths } from "@/utils/routePaths";
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { useLocation } from "react-router-dom";
 import Swal from "@/lib/notify";
 import { useTranslation } from "react-i18next";
-import { DataTable } from "@/components/common/SafeDataTable";
 import type { DataTableFilterEvent } from "@/components/common/SafeDataTable";
 import { Column } from "primereact/column";
-import { Button } from "primereact/button";
 import { FilterMatchMode } from "primereact/api";
 import { ActionMenu } from "@/components/ui/ActionMenu";
 import { binCollectionEventApi } from "@/helpers/admin";
-import { KpiCard } from "../dailyTripLog/tripLogDisplay";
 import { formatKg } from "../dailyTripLog/tripLogSummary";
-import { getEncryptedRoute } from "@/utils/routeCache";
 import { FilterBar } from "@/components/common/FilterBar";
 import { locationColumn } from "@/components/common/LocationColumn";
 import { StackCell } from "@/components/common/TableCells";
@@ -28,6 +23,23 @@ import { formatTimeOnly } from "@/utils/formatTime";
 import { wasteTypeColorClass } from "@/utils/wasteTypeColors";
 import { useScreenAccess } from "@/contexts/screenPermission";
 import { confirmDeleteWithReason, withDeleteReason } from "@/utils/deleteReason";
+import {
+  AddButton,
+  ColumnVisibilityMenu,
+  ExpandableDataTable,
+  ExportSlot,
+  PageHeader,
+  StatCard,
+  StatGrid,
+  StatusBadge,
+  useColumnVisibility,
+  type DetailField,
+  type StatusBadgeTone,
+} from "@/components/common/kit";
+import { CalendarCheck, CircleX, ListChecks, Scale } from "lucide-react";
+
+// Add/Edit open in a slide-over; loaded on first open only.
+const BinCollectionEventForm = lazy(() => import("./binCollectionEventForm"));
 
 const extractError = (error: unknown): string | null => {
   const data = (error as any)?.response?.data;
@@ -109,21 +121,19 @@ const STATUS_VALUES = ["Collected", "Not Collected", "Collect Later"] as const;
 const statusLabelKey = (value: string) =>
   `admin.bin_collection_event.status_values.${value.toLowerCase().replace(/\s+/g, "_")}`;
 
-const STATUS_STYLES: Record<string, string> = {
-  Collected: "bg-green-100 text-green-800",
-  "Not Collected": "bg-red-100 text-red-800",
-  "Collect Later": "bg-amber-100 text-amber-800",
+const STATUS_TONES: Record<string, StatusBadgeTone> = {
+  Collected: "success",
+  "Not Collected": "danger",
+  "Collect Later": "warning",
 };
 
-const StatusBadge = ({ value }: { value?: string }) => {
+const CollectionStatus = ({ value }: { value?: string }) => {
   const { t } = useTranslation();
   const status = value ?? "Collected";
   return (
-    <span
-      className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold ${STATUS_STYLES[value ?? ""] ?? "bg-gray-100 text-gray-600"}`}
-    >
+    <StatusBadge tone={STATUS_TONES[status] ?? "neutral"} pulse={status === "Collect Later"}>
       {t(statusLabelKey(status), { defaultValue: status })}
-    </span>
+    </StatusBadge>
   );
 };
 
@@ -133,7 +143,6 @@ const N = "admin.bin_collection_event.";
 
 export default function BinCollectionEventList() {
   const { t } = useTranslation();
-  const navigate = useNavigate();
   const { canAdd, canEdit } = useScreenAccess();
 
   const location = useLocation();
@@ -167,16 +176,6 @@ export default function BinCollectionEventList() {
   });
   const dateFilter = datePart.applied.collection_date;
   const statusFilter = statusPart.value;
-
-  const { encScheduleOperations, encBinCollectionEvent } = getEncryptedRoute();
-  const { newPath: NEW_PATH } = createCrudRoutePaths(
-    encScheduleOperations,
-    encBinCollectionEvent,
-  );
-  const { editPath: VIEW_PATH } = createCrudRoutePaths(
-    encScheduleOperations,
-    encBinCollectionEvent,
-  );
 
   const [records, setRecords] = useState<BinCERecord[]>([]);
   const [loading, setLoading] = useState(false);
@@ -340,13 +339,15 @@ export default function BinCollectionEventList() {
   };
 
   /* ── summary stats — computed from filtered rows only ── */
-  const { dailyWeight, dailyCount, overallWeight, totalRecords } = useMemo(() => {
+  const { dailyWeight, dailyCount, overallWeight, totalRecords, notCollected } = useMemo(() => {
     let daily = 0;
     let dailyEvents = 0;
     let overall = 0;
+    let missed = 0;
     filteredRows.forEach((r) => {
       const w = Number(r.collected_weight_kg ?? 0);
       overall += w;
+      if (r.status === "Not Collected") missed += 1;
       if (r.collection_date === today) {
         daily += w;
         dailyEvents += 1;
@@ -357,6 +358,7 @@ export default function BinCollectionEventList() {
       dailyCount: dailyEvents,
       overallWeight: overall,
       totalRecords: filteredRows.length,
+      notCollected: missed,
     };
   }, [filteredRows]);
 
@@ -366,79 +368,119 @@ export default function BinCollectionEventList() {
         type="date"
         value={datePart.draft.collection_date}
         onChange={(e) => datePart.setField("collection_date", e.target.value)}
-        className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
+        className="h-9 w-full rounded-lg border border-input bg-background px-3 text-[13px]"
         aria-label={t(`${N}collection_date`)}
       />
     </FilterSection>
   );
 
-  const renderHeader = (actions: ReactNode) => (
-    <div className="space-y-4">
-      <div>
-        <h1 className="text-2xl font-semibold text-gray-800">
-          {t(`${N}title`)}
-        </h1>
-        <p className="text-sm text-gray-500">
-          {t(`${N}subtitle`)}
-        </p>
-      </div>
+  // ── Add/Edit drawer ───────────────────────────────────────────────────────
+  // `key` bumps on every open so the form starts fresh; the form stays
+  // mounted after closing so its slide-out can play.
+  const [formDrawer, setFormDrawer] = useState<{ open: boolean; id: string | null; key: number }>({
+    open: false,
+    id: null,
+    key: 0,
+  });
+  const openFormDrawer = (id: string | null) =>
+    setFormDrawer((current) => ({ open: true, id, key: current.key + 1 }));
+  const closeFormDrawer = () => setFormDrawer((current) => ({ ...current, open: false }));
 
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <KpiCard
-          icon="pi pi-box"
-          tone="bg-emerald-50 text-emerald-600"
-          label={t(`${N}kpi_overall_weight`)}
-          value={formatKg(overallWeight)}
-          hint={t(`${N}kpi_overall_hint`, { count: totalRecords, formattedCount: totalRecords.toLocaleString() })}
-        />
-        <KpiCard
-          icon="pi pi-calendar"
-          tone="bg-cyan-50 text-cyan-600"
-          label={t(`${N}kpi_today_weight`)}
-          value={formatKg(dailyWeight)}
-          hint={t(`${N}kpi_today_hint`, { count: dailyCount, formattedCount: dailyCount.toLocaleString() })}
-        />
-      </div>
-
-      {/* Global search + Add button + Filters / Documents */}
-      <FilterBar
-        searchValue={globalFilterValue}
-        onSearchChange={(value) => {
-          setGlobalFilterValue(value);
-          setFilters((f) => ({
-            ...f,
-            global: { value, matchMode: FilterMatchMode.CONTAINS },
-          }));
-        }}
-        searchPlaceholder={t("common.search_placeholder")}
-        trailing={
-          <div className="flex flex-wrap items-center gap-2">
-            {canAdd && (
-              <Button
-                label={t(`${N}add_button`)}
-                icon="pi pi-plus"
-                className="p-button-success p-button-sm"
-                onClick={() =>
-                  navigate(NEW_PATH, { state: { companyUniqueId, projectId } })
-                }
-              />
-            )}
-            {actions}
-          </div>
-        }
-      />
-    </div>
+  // ── Toolbar: optional columns + Export slot in the page header ────────────
+  const columnState = useColumnVisibility(
+    "bin-collection-events",
+    useMemo(
+      () => [
+        { key: "_trip_plan", label: t(`${N}trip_plan`), locked: true },
+        { key: "location", label: t("common.location") },
+        { key: "_vehicle", label: t("common.vehicle") },
+        { key: "status", label: t("common.status"), locked: true },
+      ],
+      [t],
+    ),
   );
+  const [exportSlot, setExportSlot] = useState<HTMLDivElement | null>(null);
+
+  type Row = (typeof rows)[number];
+  const detailFields: DetailField<Row>[] = [
+    { key: "bin", label: t(`${N}bin`), value: (row) => row._bin },
+    { key: "plb", label: t("common.panchayat"), value: (row) => String(row._panchayat), hidden: columnState.isVisible("location") },
+    { key: "zone", label: t("common.zone"), value: (row) => String(row._zone), hidden: columnState.isVisible("location") },
+    { key: "ward", label: t("common.ward"), value: (row) => String(row._ward), hidden: columnState.isVisible("location") },
+    {
+      key: "vehicle",
+      label: t("common.vehicle"),
+      value: (row) => (
+        <div className="space-y-1">
+          <div>{row._vehicle}</div>
+          {row.breakdown_info ? <BreakdownCell row={row} /> : null}
+        </div>
+      ),
+      hidden: columnState.isVisible("_vehicle"),
+    },
+  ];
 
   return (
-    <div className="p-3">
-      <DataTable
+    <div className="p-3 sm:p-4">
+      <PageHeader
+        title={t(`${N}title`)}
+        subtitle={t(`${N}subtitle`)}
+        actions={
+          <>
+            <ExportSlot slotRef={setExportSlot} />
+            {canAdd && <AddButton label={t(`${N}add_button`)} onClick={() => openFormDrawer(null)} />}
+          </>
+        }
+      />
+
+      <StatGrid>
+        <StatCard
+          index={0}
+          icon={Scale}
+          tone="primary"
+          label={t(`${N}kpi_overall_weight`)}
+          value={formatKg(overallWeight)}
+          loading={loading && rows.length === 0}
+          trend={t(`${N}kpi_overall_hint`, { count: totalRecords, formattedCount: totalRecords.toLocaleString() })}
+        />
+        <StatCard
+          index={1}
+          icon={CalendarCheck}
+          tone="blue"
+          label={t(`${N}kpi_today_weight`)}
+          value={formatKg(dailyWeight)}
+          loading={loading && rows.length === 0}
+          trend={t(`${N}kpi_today_hint`, { count: dailyCount, formattedCount: dailyCount.toLocaleString() })}
+        />
+        <StatCard
+          index={2}
+          icon={ListChecks}
+          tone="secondary"
+          label={t(`${N}stat_events`, "Collection events")}
+          value={totalRecords}
+          loading={loading && rows.length === 0}
+          trend={t(`${N}stat_events_hint`, "Matching the current filters")}
+        />
+        <StatCard
+          index={3}
+          icon={CircleX}
+          tone="red"
+          label={t(statusLabelKey("Not Collected"), { defaultValue: "Not Collected" })}
+          value={notCollected}
+          loading={loading && rows.length === 0}
+          trend={notCollected > 0 ? t(`${N}stat_review`, "Review needed") : t(`${N}stat_all_clear`, "All clear")}
+          trendTone={notCollected > 0 ? "red" : "neutral"}
+        />
+      </StatGrid>
+
+      <ExpandableDataTable<Row>
         loadExportRows={async () => buildExportRows()}
         onPdfRequest={handleDownloadPdf}
         value={rows}
         dataKey="unique_id"
         paginator
         rows={10}
+        rowsPerPageOptions={[5, 10, 25, 50]}
         loading={loading}
         filters={filters}
         onFilter={(e: DataTableFilterEvent) =>
@@ -454,56 +496,66 @@ export default function BinCollectionEventList() {
           "_zone",
           "collection_date",
         ]}
-        renderHeaderWithActions={renderHeader}
+        header={
+          <FilterBar
+            searchValue={globalFilterValue}
+            onSearchChange={(value) => {
+              setGlobalFilterValue(value);
+              setFilters((f) => ({
+                ...f,
+                global: { value, matchMode: FilterMatchMode.CONTAINS },
+              }));
+            }}
+            searchPlaceholder={t("common.search_placeholder")}
+          />
+        }
         filterPanel={combineFilters(
           companyProject,
           { ...datePart, field: dateField },
           statusPart,
         )}
         exportable={false}
+        documentsSlot={exportSlot}
+        toolbarExtras={<ColumnVisibilityMenu state={columnState} compact />}
+        onRefresh={loadRecords}
+        detailFields={detailFields}
         stripedRows
         showGridlines
-        fitWidth
         className="p-datatable-sm"
         emptyMessage={t(`${N}empty_message`)}
       >
         <Column
           header={t("common.s_no")}
           body={(_, { rowIndex }) => rowIndex + 1}
-          style={{ width: "4%" }}
+          style={{ width: "4.5rem" }}
         />
         <Column
           field="_trip_plan"
           header={t(`${N}trip_plan`)}
-          filter
-          showFilterMatchModes={false}
-          style={{ width: "22%" }}
-          body={(row: (typeof rows)[number]) => (
+          body={(row: Row) => (
             <StackCell
-              primary={row._trip_plan}
+              primary={<span className="font-semibold">{row._trip_plan}</span>}
               lines={[
                 { icon: "pi-map-marker", value: row._collection_point, title: t(`${N}collection_point`) },
-                { label: t(`${N}bin`), value: row._bin },
               ]}
             />
           )}
         />
-        {locationColumn<(typeof rows)[number]>({
-          header: t("common.location"),
-          style: { width: "14%" },
-          levels: [
-            { label: t("common.panchayat"), value: (row) => String(row._panchayat) },
-            { label: t("common.zone"), value: (row) => String(row._zone) },
-            { label: t("common.ward"), value: (row) => String(row._ward) },
-          ],
-        })}
+        {columnState.isVisible("location") &&
+          locationColumn<Row>({
+            header: t("common.location"),
+            style: { width: "15%" },
+            levels: [
+              { label: t("common.panchayat"), value: (row) => String(row._panchayat) },
+              { label: t("common.zone"), value: (row) => String(row._zone) },
+              { label: t("common.ward"), value: (row) => String(row._ward) },
+            ],
+          })}
         <Column
           field="_waste_type"
           header={t("common.waste_type")}
-          filter
-          showFilterMatchModes={false}
-          style={{ width: "11%" }}
-          body={(row: BinCERecord & { _waste_type?: string }) => (
+          style={{ width: "12%" }}
+          body={(row: Row) => (
             <span
               className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold ${wasteTypeColorClass(row._waste_type)}`}
             >
@@ -511,24 +563,25 @@ export default function BinCollectionEventList() {
             </span>
           )}
         />
-        <Column
-          field="_vehicle"
-          header={t("common.vehicle")}
-          style={{ width: "18%" }}
-          body={(row: (typeof rows)[number]) => (
-            <StackCell
-              primary={row._vehicle}
-              lines={[row.breakdown_info ? <BreakdownCell row={row} /> : null]}
-            />
-          )}
-        />
+        {columnState.isVisible("_vehicle") && (
+          <Column
+            field="_vehicle"
+            header={t("common.vehicle")}
+            style={{ width: "15%" }}
+            body={(row: Row) => (
+              <StackCell
+                primary={row._vehicle}
+                lines={[row.breakdown_info ? <BreakdownCell row={row} /> : null]}
+              />
+            )}
+          />
+        )}
         <Column
           field="collection_date"
           header={t(`${N}collected_on`)}
-          filter
-          showFilterMatchModes={false}
+          sortable
           style={{ width: "13%" }}
-          body={(row: BinCERecord) => (
+          body={(row: Row) => (
             <StackCell
               primary={formatDate(row.collection_date)}
               lines={[
@@ -540,8 +593,8 @@ export default function BinCollectionEventList() {
         <Column
           field="collected_weight_kg"
           header={t(`${N}weight_kg`)}
-          style={{ width: "11%" }}
-          body={(row: BinCERecord) =>
+          style={{ width: "10%" }}
+          body={(row: Row) =>
             row.collected_weight_kg != null && row.collected_weight_kg !== ""
               ? formatKg(Number(row.collected_weight_kg))
               : "-"
@@ -550,26 +603,16 @@ export default function BinCollectionEventList() {
         <Column
           field="status"
           header={t("common.status")}
-          filter
-          showFilterMatchModes={false}
           style={{ width: "12%" }}
-          body={(row: BinCERecord) => (
-            <StackCell
-              primary={<StatusBadge value={row.status} />}
-            />
-          )}
+          body={(row: Row) => <CollectionStatus value={row.status} />}
         />
         <Column
           header={t("common.actions")}
-          style={{ width: "6%" }}
-          body={(row: BinCERecord) => (
+          style={{ width: "6rem" }}
+          body={(row: Row) => (
             <div className="flex justify-center">
               <ActionMenu
-                onEdit={canEdit ? () =>
-                  navigate(VIEW_PATH(row.unique_id ?? ""), {
-                    state: { companyUniqueId, projectId },
-                  })
-                : undefined}
+                onEdit={canEdit ? () => openFormDrawer(row.unique_id ?? null) : undefined}
                 onDelete={canEdit ? async () => {
                   const reason = await confirmDeleteWithReason();
                   if (reason === null) return;
@@ -594,7 +637,25 @@ export default function BinCollectionEventList() {
             </div>
           )}
         />
-      </DataTable>
+      </ExpandableDataTable>
+
+      {formDrawer.key > 0 && (
+        <Suspense fallback={null}>
+          <BinCollectionEventForm
+            key={formDrawer.key}
+            variant="drawer"
+            open={formDrawer.open}
+            recordId={formDrawer.id}
+            initialCompanyId={companyUniqueId}
+            initialProjectId={projectId}
+            onCancel={closeFormDrawer}
+            onSaved={() => {
+              closeFormDrawer();
+              loadRecords();
+            }}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

@@ -1,14 +1,22 @@
 import type { ErrorWithResponse, StateRecord } from "./types";
-import { createCrudRoutePaths } from "@/utils/routePaths";
 
-import { useEffect, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import Swal from "@/lib/notify";
 import { confirmDeleteWithReason, withDeleteReason } from "@/utils/deleteReason";
 
-import { DataTable } from "@/components/common/SafeDataTable";
+import {
+  AddButton,
+  ColumnVisibilityMenu,
+  ExpandableDataTable,
+  ExportSlot,
+  PageHeader,
+  StatCard,
+  StatGrid,
+  useColumnVisibility,
+  type DetailField,
+} from "@/components/common/kit";
+import { CheckCircle2, CircleSlash, Flag, MapPinned } from "lucide-react";
 import { Column } from "primereact/column";
-import { Button } from "primereact/button";
 import type {
   DataTablePageEvent,
   DataTableSortEvent,
@@ -16,12 +24,11 @@ import type {
 } from "primereact/datatable";
 import { useTranslation } from "react-i18next";
 
-import "primereact/resources/themes/lara-light-cyan/theme.css";
+import "primereact/resources/themes/lara-light-indigo/theme.css";
 import "primereact/resources/primereact.min.css";
 import "primeicons/primeicons.css";
 
 import { ActionMenu } from "@/components/ui/ActionMenu";
-import { getEncryptedRoute } from "@/utils/routeCache";
 import { Switch } from "@/components/ui/switch";
 import { useFieldVisibility } from "@/hooks/useFieldVisibility";
 import { stateApi } from "@/helpers/admin";
@@ -31,10 +38,9 @@ import { useFilterBarFilters } from "@/hooks/useFilterBarFilters";
 import { combineFilters } from "@/components/filters/useOptionFilter";
 import { Can } from "@/contexts/ScreenPermissionContext";
 import { useScreenAccess } from "@/contexts/screenPermission";
-import {
-  exportRecordsToExcel,
-  getAdminScreenExcelFilename,
-} from "@/utils/exportExcel";
+
+// Add/Edit open in a slide-over; loaded on first open only.
+const StateForm = lazy(() => import("./StateForm"));
 
 const STATE_COLUMN_FIELDS: Record<string, string[]> = {
   country_name: ["country_id"],
@@ -100,12 +106,17 @@ export default function StateList() {
     statusFilter,
   } = useFilterBarFilters();
 
-  const navigate = useNavigate();
-
-  const { encMasters, encStates } = getEncryptedRoute();
-
-  const { newPath: ENC_NEW_PATH, editPath: ENC_EDIT_PATH } =
-    createCrudRoutePaths(encMasters, encStates);
+  // Add/Edit drawer: `key` bumps on every open so the form starts fresh; the
+  // form stays mounted after closing so its slide-out can play.
+  const [formDrawer, setFormDrawer] = useState<{ open: boolean; id: string | null; key: number }>({
+    open: false,
+    id: null,
+    key: 0,
+  });
+  const openFormDrawer = (id: string | null) =>
+    setFormDrawer((current) => ({ open: true, id, key: current.key + 1 }));
+  const closeFormDrawer = () => setFormDrawer((current) => ({ ...current, open: false }));
+  const [exportSlot, setExportSlot] = useState<HTMLDivElement | null>(null);
 
   const ordering =
     sortField && SORTABLE_FIELDS.has(sortField)
@@ -150,6 +161,9 @@ export default function StateList() {
       if (requestId === requestIdRef.current) setIsLoading(false);
     }
   };
+
+  const reloadCurrentPage = () =>
+    loadRows(first / rowsPerPage + 1, rowsPerPage, searchTerm, statusValue, ordering);
 
   useEffect(() => {
     void loadRows(
@@ -220,6 +234,12 @@ export default function StateList() {
             : item,
         ),
       );
+      Swal.fire({
+        icon: "success",
+        title: t("common.updated_success"),
+        timer: 1500,
+        showConfirmButton: false,
+      });
     } catch {
       Swal.fire(t("common.error"), t("common.update_status_failed"), "error");
     } finally {
@@ -264,7 +284,7 @@ export default function StateList() {
   const actionTemplate = (row: StateRecord) => (
     <div className="flex justify-center">
       <ActionMenu
-        onEdit={() => navigate(ENC_EDIT_PATH(row.unique_id))}
+        onEdit={() => openFormDrawer(String(row.unique_id))}
         onDelete={() => void handleDelete(String(row.unique_id))}
       />
     </div>
@@ -273,32 +293,101 @@ export default function StateList() {
   const indexTemplate = (_: StateRecord, options: { rowIndex: number }) =>
     options.rowIndex + 1;
 
+  // Optional columns (remembered per viewer); unticked ones move to the
+  // row's expand panel.
+  const columnState = useColumnVisibility(
+    "states",
+    useMemo(
+      () => [
+        { key: "name", label: t("admin.nav.state"), locked: true },
+        { key: "country", label: t("admin.nav.country") },
+        { key: "label", label: t("common.label") },
+        { key: "is_active", label: t("common.status"), locked: true },
+      ],
+      [t],
+    ),
+  );
+
+  const detailFields: DetailField<StateRecord>[] = [
+    {
+      key: "country",
+      label: t("admin.nav.country"),
+      value: (row) => cap(row.country_name),
+      hidden: !showCol("country_name") || columnState.isVisible("country"),
+    },
+    {
+      key: "label",
+      label: t("common.label"),
+      value: (row) => row.label?.toUpperCase() ?? "",
+      hidden: !showCol("label") || columnState.isVisible("label"),
+    },
+  ];
+  const hasDetails = detailFields.some((field) => !field.hidden);
+
+  const activeOnPage = states.filter((row) => row.is_active).length;
+  const countriesOnPage = new Set(
+    states.map((row) => row.country_name).filter(Boolean),
+  ).size;
+
   return (
-    <div className="p-3">
-      <div className="flex min-w-0 flex-wrap items-start justify-between gap-3 mb-4">
-        <div className="min-w-0 flex-1">
-          <h1 className="text-2xl font-semibold text-gray-800 mb-1">
-            {t("admin.nav.state")}
-          </h1>
+    <div className="p-3 sm:p-4">
+      <PageHeader
+        title={t("admin.nav.state")}
+        subtitle={t("common.manage_item_records", { item: t("admin.nav.state") })}
+        actions={
+          <>
+            <ExportSlot slotRef={setExportSlot} />
+            <Can action="add">
+              <AddButton
+                label={t("common.add_item", { item: t("admin.nav.state") })}
+                onClick={() => openFormDrawer(null)}
+              />
+            </Can>
+          </>
+        }
+      />
 
-          <p className="text-sm text-gray-500">
-            {t("common.manage_item_records", {
-              item: t("admin.nav.state"),
-            })}
-          </p>
-        </div>
+      <StatGrid>
+        <StatCard
+          index={0}
+          icon={MapPinned}
+          tone="primary"
+          label={`${t("common.ui_kit.total")} · ${t("admin.nav.state")}`}
+          value={totalRecords}
+          loading={isLoading && totalRecords === 0}
+          trend={t("common.ui_kit.across_all_pages")}
+        />
+        <StatCard
+          index={1}
+          icon={CheckCircle2}
+          tone="secondary"
+          label={t("common.ui_kit.active")}
+          value={activeOnPage}
+          loading={isLoading}
+          trend={t("common.ui_kit.on_this_page")}
+        />
+        <StatCard
+          index={2}
+          icon={CircleSlash}
+          tone="amber"
+          label={t("common.ui_kit.inactive")}
+          value={states.length - activeOnPage}
+          loading={isLoading}
+          trend={t("common.ui_kit.on_this_page")}
+          trendTone={states.length - activeOnPage > 0 ? "amber" : "neutral"}
+        />
+        <StatCard
+          index={3}
+          icon={Flag}
+          tone="blue"
+          label={t("admin.nav.country")}
+          value={countriesOnPage}
+          loading={isLoading}
+          trend={t("common.ui_kit.on_this_page")}
+        />
+      </StatGrid>
 
-        <Can action="add">
-          <Button
-            label={t("common.add_item", { item: t("admin.nav.state") })}
-            icon="pi pi-plus"
-            className="p-button-success"
-            onClick={() => navigate(ENC_NEW_PATH)}
-          />
-        </Can>
-      </div>
-
-      <DataTable
+      <ExpandableDataTable<StateRecord>
         filterPanel={combineFilters(statusFilter)}
         header={
           <FilterBar
@@ -326,15 +415,30 @@ export default function StateList() {
         stripedRows
         showGridlines
         className="p-datatable-sm"
+        emptyMessage={t("common.no_items_found", { item: t("admin.nav.state") })}
+        detailFields={detailFields}
+        canExpand={() => hasDetails}
+        documentsSlot={exportSlot}
+        toolbarExtras={<ColumnVisibilityMenu state={columnState} compact />}
+        onRefresh={() => reloadCurrentPage()}
       >
         <Column
           header={t("common.s_no")}
           body={indexTemplate}
-          style={{ width: "70px" }}
+          style={{ width: "4.5rem" }}
         />
 
-        {locationColumn<StateRecord>({
-          header: t("common.location"),
+        {showCol("name") && (
+          <Column
+            field="name"
+            header={t("admin.nav.state")}
+            body={(r: StateRecord) => <span className="font-semibold">{cap(r.name)}</span>}
+            sortable={SORTABLE_FIELDS.has("name")}
+          />
+        )}
+
+        {columnState.isVisible("country") && locationColumn<StateRecord>({
+          header: t("admin.nav.country"),
           levels: [
             showCol("country_name") && {
               label: t("admin.nav.country"),
@@ -343,29 +447,40 @@ export default function StateList() {
           ],
         })}
 
-        {showCol("name") && (
-          <Column
-            field="name"
-            header={t("admin.nav.state")}
-            body={(r) => cap(r.name)}
-            sortable={SORTABLE_FIELDS.has("name")}
-          />
-        )}
-
-        {showCol("label") && (
+        {showCol("label") && columnState.isVisible("label") && (
           <Column
             field="label"
             header={t("common.label")}
-            body={(r) => r.label?.toUpperCase() ?? ""}
+            body={(r: StateRecord) => r.label?.toUpperCase() ?? ""}
           />
         )}
 
         {showCol("is_active") && (
-          <Column header={t("common.status")} body={statusTemplate} />
+          <Column header={t("common.status")} body={statusTemplate} style={{ width: "7.5rem" }} />
         )}
 
-        <Column header={t("common.actions")} body={actionTemplate} />
-      </DataTable>
+        <Column
+          header={t("common.actions")}
+          body={actionTemplate}
+          style={{ width: "6.5rem", textAlign: "center" }}
+        />
+      </ExpandableDataTable>
+
+      {formDrawer.key > 0 && (
+        <Suspense fallback={null}>
+          <StateForm
+            key={formDrawer.key}
+            variant="drawer"
+            open={formDrawer.open}
+            recordId={formDrawer.id}
+            onCancel={closeFormDrawer}
+            onSaved={() => {
+              closeFormDrawer();
+              void reloadCurrentPage();
+            }}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

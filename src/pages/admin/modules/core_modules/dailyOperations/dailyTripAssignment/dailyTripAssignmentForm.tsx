@@ -4,13 +4,12 @@ import type { FormState, SelectOption } from "./types";
 import { createCrudRoutePaths } from "@/utils/routePaths";
 import { useEffect, useMemo, useState } from "react";
 import type { FormEvent } from "react";
-import { useLocation, useNavigate, useParams } from "react-router-dom";
 import Swal from "@/lib/notify";
 import { useTranslation } from "react-i18next";
 import { MultiSelect } from "primereact/multiselect";
 
 import ComponentCard from "@/components/common/ComponentCard";
-import Label from "@/components/form/Label";
+import { FormDrawer, useDrawerForm, type DrawerFormProps } from "@/components/common/kit";
 import Select from "@/components/form/Select";
 import { Input } from "@/components/ui/input";
 
@@ -22,7 +21,9 @@ import { useZonePanchayatVisibility } from "@/hooks/useZonePanchayatVisibility";
 import { normalizeList } from "@/utils/forms";
 import { dailyTripAssignmentSchema } from "@/schemas/core_modules/dailyOperations/dailyTripAssignment.schema";
 import { parseWithSchema, type FieldErrors } from "@/schemas/shared/parseFormErrors";
-import { FieldError } from "@/components/form/FieldError";
+import { FormSection, ValidatedField } from "@/components/common/kit";
+import { Button } from "@/components/ui/button";
+import { Check } from "lucide-react";
 import { FormSelect } from "@/components/common/FormSelect";
 
 
@@ -207,18 +208,18 @@ const binLabel = (point: DailyTripCollectionPointInline): string =>
 
 // ─── Component ────────────────────────────────────────────────────────────────
 
-export default function DailyTripAssignmentForm() {
+export default function DailyTripAssignmentForm(props: DrawerFormProps = {}) {
   const { t } = useTranslation();
   const statusLabel = (value: string) =>
     t(`admin.daily_trip_assignment.status_labels.${value}`, { defaultValue: value });
   const STATUS_OPTIONS: SelectOption[] = STATUS_VALUES.map((value) => ({ value, label: statusLabel(value) }));
   const POINT_STATUS_OPTIONS: SelectOption[] = POINT_STATUS_VALUES.map((value) => ({ value, label: statusLabel(value) }));
   const STOP_STATUS_OPTIONS: SelectOption[] = STOP_STATUS_VALUES.map((value) => ({ value, label: statusLabel(value) }));
-  const navigate = useNavigate();
-  const { id } = useParams<{ id?: string }>();
-  const location = useLocation();
-  const routeState = location.state as { companyUniqueId?: string; projectId?: string } | null;
-  const isEdit = Boolean(id);
+  const { encScheduleOperations, encDailyTripAssignment } = getEncryptedRoute();
+  const { listPath: LIST_PATH } = createCrudRoutePaths(encScheduleOperations, encDailyTripAssignment);
+  // Page (routed) or right-hand sheet (from the list): same form either way.
+  const drawerForm = useDrawerForm(props, LIST_PATH);
+  const { id, isEdit, routeState } = drawerForm;
 
   const {
     companyUniqueId, projectId, projects, companies,
@@ -234,9 +235,6 @@ export default function DailyTripAssignmentForm() {
     companyId: companyUniqueId,
     projectId,
   });
-
-  const { encScheduleOperations, encDailyTripAssignment } = getEncryptedRoute();
-  const { listPath: LIST_PATH } = createCrudRoutePaths(encScheduleOperations, encDailyTripAssignment);
 
   // ── Form & record state ───────────────────────────────────────────────────
   const [formData, setFormData] = useState<FormState>({
@@ -272,6 +270,7 @@ export default function DailyTripAssignmentForm() {
   const [pendingRecord, setPendingRecord] = useState<DailyTripAssignmentRecord | null>(null);
   const [loadingRecord, setLoadingRecord] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [submitAttempts, setSubmitAttempts] = useState(0);
 
   // ── Dropdown state ────────────────────────────────────────────────────────
   const [fetching, setFetching] = useState(false);
@@ -871,6 +870,7 @@ export default function DailyTripAssignmentForm() {
     });
     if (!validation.success) {
       setFieldErrors(validation.errors);
+      setSubmitAttempts((count) => count + 1);
       Swal.fire(t("common.warning"), t("common.missing_fields"), "warning");
       return;
     }
@@ -941,7 +941,7 @@ export default function DailyTripAssignmentForm() {
         await dailyTripAssignmentApi.create(payload);
         Swal.fire(t("common.success"), t("common.added_success"), "success");
       }
-      navigate(LIST_PATH, { state: { companyUniqueId, projectId } });
+      drawerForm.finish({ companyUniqueId, projectId });
     } catch (err: any) {
       Swal.fire(t("common.save_failed"), extractError(err) ?? t("common.save_failed_desc"), "error");
     } finally {
@@ -959,18 +959,26 @@ export default function DailyTripAssignmentForm() {
   };
 
   // ── Render ────────────────────────────────────────────────────────────────
-  return (
-    <div className="p-3">
-      <ComponentCard
-        title={isEdit ? t("admin.daily_trip_assignment.form_title_edit") : t("admin.daily_trip_assignment.form_title_new")}
-        desc={t("admin.daily_trip_assignment.form_desc")}
-      >
-        <form onSubmit={handleSubmit} className="space-y-6">
-          <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
+  const scheduleHasError = Boolean(
+    fieldErrors.trip_date || fieldErrors.scheduled_time || fieldErrors.trip_plan_id || fieldErrors.staff_template_id,
+  );
+  const coverageHasError = Boolean(fieldErrors.ward_ids);
+  const goBack = () => drawerForm.cancel({ companyUniqueId, projectId });
 
+  const title = isEdit
+    ? t("admin.daily_trip_assignment.form_title_edit")
+    : t("admin.daily_trip_assignment.form_title_new");
+
+  const formBody = (
+        <form onSubmit={handleSubmit} noValidate className="space-y-3 sm:space-y-4">
+          <FormSection
+            index={1}
+            title={t("admin.daily_trip_assignment.section_organisation", "Organisation")}
+            description={t("admin.daily_trip_assignment.section_organisation_desc", "Company and project this trip belongs to.")}
+            columns={2}
+          >
             {/* Company */}
-            <div>
-              <Label>{t("admin.nav.company")}</Label>
+            <ValidatedField label={t("admin.nav.company")}>
               <FormSelect
                 value={companyUniqueId}
                 onChange={(v) => onCompanyChange(v)}
@@ -980,11 +988,10 @@ export default function DailyTripAssignmentForm() {
                     ? t("common.company_from_profile")
                     : t("common.select_item_placeholder", { item: t("admin.nav.company") })}
               />
-            </div>
+            </ValidatedField>
 
             {/* Project */}
-            <div>
-              <Label>{t("admin.nav.project")}</Label>
+            <ValidatedField label={t("admin.nav.project")}>
               <FormSelect
                 value={projectId}
                 onChange={(v) => setProjectId(v)}
@@ -994,11 +1001,23 @@ export default function DailyTripAssignmentForm() {
                     ? t("common.select_item_placeholder", { item: t("admin.nav.project") })
                     : t("common.select_company_first")}
               />
-            </div>
+            </ValidatedField>
+          </FormSection>
 
+          <FormSection
+            index={2}
+            title={t("admin.daily_trip_assignment.section_schedule", "Schedule & crew")}
+            description={t("admin.daily_trip_assignment.section_schedule_desc", "When the trip runs, which plan it follows and who works it.")}
+            columns={2}
+            hasError={scheduleHasError}
+          >
             {/* Trip Date */}
-            <div>
-              <Label>{t("admin.daily_trip_assignment.trip_date")} <span className="text-red-500">*</span></Label>
+            <ValidatedField
+              label={t("admin.daily_trip_assignment.trip_date")}
+              required
+              error={fieldErrors.trip_date || undefined}
+              shakeSignal={submitAttempts}
+            >
               <Input
                 type="date"
                 value={formData.trip_date}
@@ -1006,12 +1025,15 @@ export default function DailyTripAssignmentForm() {
                 disabled={!projectId}
                 required
               />
-              <FieldError message={fieldErrors.trip_date} />
-            </div>
+            </ValidatedField>
 
             {/* Start Time */}
-            <div>
-              <Label>{t("admin.daily_trip_assignment.start_time")} <span className="text-red-500">*</span></Label>
+            <ValidatedField
+              label={t("admin.daily_trip_assignment.start_time")}
+              required
+              error={fieldErrors.scheduled_time || undefined}
+              shakeSignal={submitAttempts}
+            >
               <Input
                 type="time"
                 value={formData.scheduled_time}
@@ -1019,12 +1041,15 @@ export default function DailyTripAssignmentForm() {
                 disabled={!projectId}
                 required
               />
-              <FieldError message={fieldErrors.scheduled_time} />
-            </div>
+            </ValidatedField>
 
             {/* Trip Plan */}
-            <div>
-              <Label>{t("admin.daily_trip_assignment.trip_plan")} <span className="text-red-500">*</span></Label>
+            <ValidatedField
+              label={t("admin.daily_trip_assignment.trip_plan")}
+              required
+              error={fieldErrors.trip_plan_id || undefined}
+              shakeSignal={submitAttempts}
+            >
               <Select
                 value={formData.trip_plan_id}
                 onChange={handleTripPlanChange}
@@ -1032,12 +1057,15 @@ export default function DailyTripAssignmentForm() {
                 placeholder={t("admin.daily_trip_assignment.select_trip_plan")}
                 disabled={fetching || !projectId}
               />
-              <FieldError message={fieldErrors.trip_plan_id} />
-            </div>
+            </ValidatedField>
 
             {/* Staff Template */}
-            <div>
-              <Label>{t("admin.daily_trip_assignment.staff_template")} <span className="text-red-500">*</span></Label>
+            <ValidatedField
+              label={t("admin.daily_trip_assignment.staff_template")}
+              required
+              error={fieldErrors.staff_template_id || undefined}
+              shakeSignal={submitAttempts}
+            >
               <Select
                 value={formData.staff_template_id}
                 onChange={set("staff_template_id")}
@@ -1045,16 +1073,15 @@ export default function DailyTripAssignmentForm() {
                 placeholder={t("admin.daily_trip_assignment.select_staff_template")}
                 disabled={fetching || !projectId}
               />
-              <FieldError message={fieldErrors.staff_template_id} />
-            </div>
+            </ValidatedField>
 
             {/* Alternative Staff Template — only shown when alternatives exist for the selected staff template */}
             {altStaffOptions.length > 0 && (
-              <div className="md:col-span-2">
-                <Label>
-                  {t("admin.daily_trip_assignment.alt_staff_template")}{" "}
-                  <span className="text-xs font-normal text-gray-400">{t("admin.daily_trip_assignment.alt_staff_template_hint")}</span>
-                </Label>
+              <ValidatedField
+                full
+                label={t("admin.daily_trip_assignment.alt_staff_template")}
+                hint={t("admin.daily_trip_assignment.alt_staff_template_hint")}
+              >
                 <Select
                   value={formData.alt_staff_template_id}
                   onChange={set("alt_staff_template_id")}
@@ -1062,16 +1089,16 @@ export default function DailyTripAssignmentForm() {
                   placeholder={t("admin.daily_trip_assignment.select_alt_staff_template")}
                   disabled={fetching || !projectId}
                 />
-              </div>
+              </ValidatedField>
             )}
 
             {/* Effective Staff Banner */}
             {formData.staff_template_id && formData.trip_date && (
-              <div className="md:col-span-2">
+              <div className="sm:col-span-full">
                 <div className={`rounded-lg border px-4 py-2.5 text-sm font-medium ${
                   resolvedAltStaff
-                    ? "border-amber-300 bg-amber-50 text-amber-800"
-                    : "border-green-300 bg-green-50 text-green-800"
+                    ? "border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-300"
+                    : "border-success-300 bg-success-50 text-success-800 dark:border-success-500/40 dark:bg-success-500/10 dark:text-success-300"
                 }`}>
                   {resolvedAltStaff
                     ? t("admin.daily_trip_assignment.alt_staff_active", { code: resolvedAltStaff.display_code ?? resolvedAltStaff.unique_id })
@@ -1079,25 +1106,30 @@ export default function DailyTripAssignmentForm() {
                 </div>
               </div>
             )}
+          </FormSection>
 
+          <FormSection
+            index={3}
+            title={t("admin.daily_trip_assignment.section_coverage", "Coverage & waste types")}
+            description={t("admin.daily_trip_assignment.section_coverage_desc", "Area served by this trip and the waste streams it collects.")}
+            columns={2}
+            hasError={coverageHasError}
+          >
             {/* Zone — shown when trip plan has a zone (auto-filled, read-only) */}
             {formData.zone_id && (
-              <div>
-                <Label>{t("common.zone")}</Label>
+              <ValidatedField label={t("common.zone")}>
                 <Select
                   value={formData.zone_id}
                   onChange={handleZoneChange}
                   options={resolvedZones}
                   placeholder={t("common.select_item_placeholder", { item: t("common.zone") })}
-                  
                 />
-              </div>
+              </ValidatedField>
             )}
 
             {/* Panchayat — shown when trip plan has a panchayat (auto-filled) */}
             {formData.panchayat_id && (
-              <div>
-                <Label>{t("admin.nav.panchayat")}</Label>
+              <ValidatedField label={t("admin.nav.panchayat")}>
                 <Select
                   value={formData.panchayat_id}
                   onChange={(value) =>
@@ -1107,16 +1139,18 @@ export default function DailyTripAssignmentForm() {
                   placeholder={t("admin.daily_trip_assignment.select_plb")}
                   disabled={fetching || !projectId}
                 />
-              </div>
+              </ValidatedField>
             )}
 
             {/* Wards — shown when zone or panchayat is set */}
             {(formData.zone_id || formData.panchayat_id) && (
-              <div>
-                <Label>
-                  {t("admin.daily_trip_assignment.wards")} <span className="text-red-500">*</span>
-                  <span className="ml-1 text-xs font-normal text-gray-400">{t("admin.daily_trip_assignment.select_one_or_more")}</span>
-                </Label>
+              <ValidatedField
+                label={t("admin.daily_trip_assignment.wards")}
+                required
+                hint={t("admin.daily_trip_assignment.select_one_or_more")}
+                error={fieldErrors.ward_ids || undefined}
+                shakeSignal={submitAttempts}
+              >
                 <MultiSelect
                   value={formData.ward_ids}
                   onChange={(e) => {
@@ -1132,25 +1166,28 @@ export default function DailyTripAssignmentForm() {
                   className="w-full"
                   disabled={fetching || !projectId}
                 />
-                <FieldError message={fieldErrors.ward_ids} />
-              </div>
+              </ValidatedField>
             )}
 
             {/* Fallback — no trip plan selected yet: let user manually pick Zone or Panchayat */}
             {!formData.trip_plan_id && !formData.zone_id && !formData.panchayat_id && (
-              <div>
-                <Label>{t("admin.daily_trip_assignment.zone_plb")} <span className="text-red-500">*</span></Label>
-                <p className="mt-1 text-xs text-gray-400">{t("admin.daily_trip_assignment.select_plan_autofill")}</p>
-              </div>
+              <ValidatedField
+                label={t("admin.daily_trip_assignment.zone_plb")}
+                required
+                error={fieldErrors.ward_ids || undefined}
+                shakeSignal={submitAttempts}
+              >
+                <p className="text-xs text-gray-400">{t("admin.daily_trip_assignment.select_plan_autofill")}</p>
+              </ValidatedField>
             )}
 
             {/* Waste Types */}
             {(hasBinStops || hasHouseholdStops) && (
-              <div>
-                <Label>
-                  {t("admin.daily_trip_assignment.waste_types")} <span className="text-red-500">*</span>
-                  <span className="ml-1 text-xs font-normal text-gray-400">{t("admin.daily_trip_assignment.select_one_or_more")}</span>
-                </Label>
+              <ValidatedField
+                label={t("admin.daily_trip_assignment.waste_types")}
+                required
+                hint={t("admin.daily_trip_assignment.select_one_or_more")}
+              >
                 <MultiSelect
                   value={formData.waste_type_ids}
                   onChange={(e) => {
@@ -1175,39 +1212,42 @@ export default function DailyTripAssignmentForm() {
                     dropdownIcon: { className: "!h-4 !w-4 !opacity-50" },
                   }}
                 />
-              </div>
+              </ValidatedField>
             )}
+          </FormSection>
 
+          <FormSection
+            index={4}
+            title={t("admin.daily_trip_assignment.section_status", "Status & remarks")}
+            description={t("admin.daily_trip_assignment.section_status_desc", "Progress of the trip and any notes for the crew.")}
+            columns={2}
+          >
             {/* Status — edit only */}
             {isEdit && (
-              <div>
-                <Label>{t("common.status")}</Label>
+              <ValidatedField label={t("common.status")}>
                 <Select
                   value={formData.status}
                   onChange={set("status")}
                   options={STATUS_OPTIONS}
                   placeholder={t("common.select_status")}
                 />
-              </div>
+              </ValidatedField>
             )}
 
             {isEdit && (
-              <div>
-                <Label>{t("admin.daily_trip_assignment.actual_start_time")}</Label>
+              <ValidatedField label={t("admin.daily_trip_assignment.actual_start_time")}>
                 <Input value={actualStartTime || "—"} disabled className="bg-gray-50" />
-              </div>
+              </ValidatedField>
             )}
 
             {isEdit && (
-              <div>
-                <Label>{t("admin.daily_trip_assignment.actual_end_time")}</Label>
+              <ValidatedField label={t("admin.daily_trip_assignment.actual_end_time")}>
                 <Input value={actualEndTime || "—"} disabled className="bg-gray-50" />
-              </div>
+              </ValidatedField>
             )}
 
             {/* Remarks */}
-            <div className="md:col-span-2">
-              <Label>{t("admin.daily_trip_assignment.remarks")}</Label>
+            <ValidatedField full label={t("admin.daily_trip_assignment.remarks")}>
               <textarea
                 value={formData.remarks}
                 onChange={(e) => set("remarks")(e.target.value)}
@@ -1215,8 +1255,8 @@ export default function DailyTripAssignmentForm() {
                 placeholder={t("admin.daily_trip_assignment.remarks_placeholder")}
                 className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
               />
-            </div>
-          </div>
+            </ValidatedField>
+          </FormSection>
 
           {isEdit && (collectionPoints.length > 0 || householdCollectionPoints.length > 0) && (() => {
             const binWeight = collectionPoints.reduce(
@@ -1243,24 +1283,22 @@ export default function DailyTripAssignmentForm() {
             );
           })()}
 
-          <div className="rounded-lg border border-gray-200">
-            <div className="flex items-center justify-between border-b border-gray-200 px-4 py-3">
-              <div>
-                <h2 className="text-base font-semibold text-gray-800">{t("admin.daily_trip_assignment.collection_points_title")}</h2>
-                <p className="text-xs text-gray-500">
-                  {isEdit
-                    ? t("admin.daily_trip_assignment.collection_points_desc_edit")
-                    : t("admin.daily_trip_assignment.collection_points_desc_new")}
-                </p>
-              </div>
-              {(visibleCollectionPoints.length > 0 || (!isEdit && formData.trip_plan_id)) && (
-                <span className="rounded-full bg-gray-100 px-3 py-1 text-xs font-semibold text-gray-700">
-                  {collectionPoints.length > 0
-                    ? t("admin.daily_trip_assignment.stops_count", { count: countCollectionPointStops(visibleCollectionPoints) })
-                    : t("admin.daily_trip_assignment.stops_count_preview", { count: countCollectionPointStops((tripPlanRecords.find(p => (p.unique_id ?? p.id) === formData.trip_plan_id)?.plan_collection_points ?? []).filter((s: any) => s.collection_type === "bin_collection" && s.bin_id && s.is_active !== false)) })}
-                </span>
-              )}
-            </div>
+          <FormSection
+            index={5}
+            title={t("admin.daily_trip_assignment.collection_points_title")}
+            description={isEdit
+              ? t("admin.daily_trip_assignment.collection_points_desc_edit")
+              : t("admin.daily_trip_assignment.collection_points_desc_new")}
+            columns={1}
+            bodyClassName="gap-0 p-0 sm:p-0"
+            aside={(visibleCollectionPoints.length > 0 || (!isEdit && formData.trip_plan_id)) ? (
+              <span className="rounded-full bg-gray-100 px-3 py-1 text-xs font-semibold text-gray-700 dark:bg-white/10 dark:text-gray-200">
+                {collectionPoints.length > 0
+                  ? t("admin.daily_trip_assignment.stops_count", { count: countCollectionPointStops(visibleCollectionPoints) })
+                  : t("admin.daily_trip_assignment.stops_count_preview", { count: countCollectionPointStops((tripPlanRecords.find(p => (p.unique_id ?? p.id) === formData.trip_plan_id)?.plan_collection_points ?? []).filter((s: any) => s.collection_type === "bin_collection" && s.bin_id && s.is_active !== false)) })}
+              </span>
+            ) : undefined}
+          >
 
             {visibleCollectionPoints.length === 0 ? (
               (() => {
@@ -1395,7 +1433,7 @@ export default function DailyTripAssignmentForm() {
                 </table>
               </div>
             )}
-          </div>
+          </FormSection>
 
           {/* Daily Trip Household Collection Points */}
           {/* Customer stops are split into Household and Bulk Waste sections
@@ -1626,24 +1664,43 @@ export default function DailyTripAssignmentForm() {
             );
           })}
 
-          {/* Actions */}
-          <div className="flex justify-end gap-3">
-            <button
-              type="submit"
-              disabled={isSubmitting || loadingRecord || fetching}
-              className="rounded-lg bg-green-custom px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-50"
-            >
-              {isSubmitting ? t("common.saving") : isEdit ? t("common.update") : t("common.save")}
-            </button>
-            <button
-              type="button"
-              onClick={() => navigate(LIST_PATH, { state: { companyUniqueId, projectId } })}
-              className="rounded-lg border border-gray-300 px-5 py-2.5 text-sm font-semibold text-gray-600"
-            >
+          {/* Actions — sticky on phones so Save is always reachable */}
+          <div className="sticky bottom-0 z-10 -mx-4 mt-5 flex flex-col-reverse gap-2 border-t border-gray-100 bg-white/95 px-4 py-3 backdrop-blur sm:static sm:mx-0 sm:flex-row sm:justify-end sm:border-0 sm:bg-transparent sm:px-0 sm:py-0 dark:border-white/10 dark:bg-transparent [&>*]:w-full sm:[&>*]:w-auto">
+            <Button type="button" variant="outline" onClick={goBack} className="rounded-lg">
               {t("common.cancel")}
-            </button>
+            </Button>
+            <Button type="submit" disabled={isSubmitting || loadingRecord || fetching} className="rounded-lg">
+              {isSubmitting ? (
+                <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white" aria-hidden />
+              ) : (
+                <Check className="h-4 w-4" aria-hidden />
+              )}
+              {isSubmitting ? t("common.saving") : isEdit ? t("common.update") : t("common.save")}
+            </Button>
           </div>
         </form>
+  );
+
+  if (drawerForm.isDrawer) {
+    return (
+      <FormDrawer
+        open={drawerForm.open}
+        onOpenChange={(next) => {
+          if (!next) goBack();
+        }}
+        title={title}
+        description={t("admin.daily_trip_assignment.form_desc")}
+        width="full"
+      >
+        {formBody}
+      </FormDrawer>
+    );
+  }
+
+  return (
+    <div className="p-3">
+      <ComponentCard title={title} desc={t("admin.daily_trip_assignment.form_desc")}>
+        {formBody}
       </ComponentCard>
     </div>
   );

@@ -1,23 +1,35 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { useNavigate, useLocation } from "react-router-dom";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { useFormDrawerState } from "@/hooks/useFormDrawerState";
+
+// Add/Edit open in the right-hand sheet; loaded on first open only.
+const StaffAccessConfigForm = lazy(() => import("./StaffAccessConfigForm"));
+import { useLocation } from "react-router-dom";
 import Swal from "@/lib/notify";
 import { confirmDeleteWithReason, withDeleteReason } from "@/utils/deleteReason";
 
-import { DataTable } from "@/components/common/SafeDataTable";
 import { StackCell } from "@/components/common/TableCells";
-import ComponentCard from "@/components/common/ComponentCard";
+import {
+  AddButton,
+  ColumnVisibilityMenu,
+  ExpandableDataTable,
+  ExportSlot,
+  PageHeader,
+  StatCard,
+  StatGrid,
+  StatusBadge,
+  useColumnVisibility,
+  type DetailField,
+} from "@/components/common/kit";
+import { CheckCircle2, CircleSlash, ShieldCheck, Smartphone } from "lucide-react";
 import { Column } from "primereact/column";
-import { Button } from "primereact/button";
 import { useTranslation } from "react-i18next";
 import type { DataTablePageEvent, DataTableSortEvent, SortOrder } from "primereact/datatable";
 
-import "primereact/resources/themes/lara-light-cyan/theme.css";
+import "primereact/resources/themes/lara-light-indigo/theme.css";
 import "primereact/resources/primereact.min.css";
 import "primeicons/primeicons.css";
 
 import { ActionMenu } from "@/components/ui/ActionMenu";
-import { getEncryptedRoute } from "@/utils/routeCache";
-import { appendRouteQuery, createCrudRoutePaths } from "@/utils/routePaths";
 import { staffAccessConfigurationApi } from "@/helpers/admin";
 import { useCompanyProjectFilter } from "@/components/filters/useCompanyProjectFilter";
 import { combineFilters } from "@/components/filters/useOptionFilter";
@@ -64,7 +76,8 @@ const extractErrorMessage = (error: unknown, fallback: string): string => {
 
 export default function StaffAccessConfigList() {
   const { t } = useTranslation();
-  const navigate = useNavigate();
+  // Add/Edit open in the right-hand sheet.
+  const { drawer, openDrawer, closeDrawer } = useFormDrawerState();
 
   const [rows, setRows] = useState<StaffAccessConfigRecord[]>([]);
   const [totalRecords, setTotalRecords] = useState(0);
@@ -117,11 +130,6 @@ export default function StaffAccessConfigList() {
     setFirst(0);
   }
 
-  const { encAdmins, encStaffAccessConfiguration } = getEncryptedRoute();
-  const { newPath, editPath } = createCrudRoutePaths(encAdmins, encStaffAccessConfiguration);
-  const ENC_NEW_PATH = appendRouteQuery(newPath, {
-    company_unique_id: companyUniqueId,
-  });
 
   const ordering = sortField && SORTABLE_FIELD_ORDERING[sortField]
     ? `${sortOrder === -1 ? "-" : ""}${SORTABLE_FIELD_ORDERING[sortField]}`
@@ -207,7 +215,7 @@ export default function StaffAccessConfigList() {
     return (
       <div className="flex justify-center">
         <ActionMenu
-          onEdit={() => navigate(editPath(staffUniqueId), { state: { companyUniqueId, projectId } })}
+          onEdit={() => openDrawer(staffUniqueId)}
           onDelete={() => void handleDelete(String(row.unique_id))}
         />
       </div>
@@ -226,15 +234,17 @@ export default function StaffAccessConfigList() {
     return names.length > 0 ? names.join(", ") : "All Projects";
   };
 
-  const statusTemplate = (row: ListRow) => {
+  const isRowActive = (row: ListRow) => {
     const record = row as Record<string, unknown>;
-    const active = record.active_status !== false && record.is_active !== false;
+    return record.active_status !== false && record.is_active !== false;
+  };
+
+  const statusTemplate = (row: ListRow) => {
+    const active = isRowActive(row);
     return (
-      <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${
-        active ? "bg-green-50 text-green-700" : "bg-red-50 text-red-700"
-      }`}>
+      <StatusBadge tone={active ? "success" : "danger"}>
         {active ? "Active" : "Inactive"}
-      </span>
+      </StatusBadge>
     );
   };
 
@@ -251,46 +261,115 @@ export default function StaffAccessConfigList() {
     setSortOrder(event.sortOrder);
   };
 
-  // Title row, then the search with the Filters button + Documents menu.
-  const renderHeader = (actions: ReactNode) => (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-semibold text-gray-800">
-            {t("admin.staff_access_configuration.title")}
-          </h1>
-          <p className="text-sm text-gray-500">
-            {t("admin.staff_access_configuration.subtitle")}
-          </p>
-        </div>
-        <Can action="add">
-          <Button
-            label={t("common.add_item", {
-              item: t("admin.staff_access_configuration.item_label"),
-            })}
-            icon="pi pi-plus"
-            className="p-button-success p-button-sm"
-            onClick={() => navigate(ENC_NEW_PATH, { state: { companyUniqueId, projectId } })}
-          />
-        </Can>
-      </div>
+  const openNewPage = () => openDrawer(null);
+  const [exportSlot, setExportSlot] = useState<HTMLDivElement | null>(null);
 
-      <div className="flex min-w-0 flex-wrap items-center gap-3">
-        <div className="min-w-0 flex-1">
+  const permissionsTemplate = (row: ListRow) => row.screen_count ?? row.main_screen_count ?? "-";
+  const joinNames = (names?: string[]) => (names && names.length > 0 ? names.join(", ") : null);
+
+  // Optional columns (remembered per viewer); unticked ones move to the
+  // row's expand panel.
+  const columnState = useColumnVisibility(
+    "staff-access-configuration",
+    useMemo(
+      () => [
+        { key: "staff_id", label: "ID" },
+        { key: "staff_name", label: t("admin.staff_access_configuration.staff_name"), locked: true },
+        { key: "company", label: t("admin.nav.company") },
+        { key: "permissions", label: "Permissions" },
+        { key: "status", label: "Status", locked: true },
+      ],
+      [t],
+    ),
+  );
+
+  const detailFields: DetailField<ListRow>[] = [
+    { key: "staff_id", label: "ID", group: t("common.ui_kit.details"), value: (row) => row.staff_id, hidden: columnState.isVisible("staff_id") },
+    { key: "role", label: "Role", group: t("common.ui_kit.details"), value: roleTemplate },
+    { key: "username", label: t("admin.staff_access_configuration.username", "Username"), group: t("common.ui_kit.details"), value: (row) => row.username },
+    { key: "app_module", label: t("admin.staff_access_configuration.app_module", "Mobile app"), group: t("common.ui_kit.details"), value: (row) => row.app_module_label ?? row.app_module_key },
+    { key: "permissions", label: "Permissions", group: t("common.ui_kit.details"), value: permissionsTemplate, hidden: columnState.isVisible("permissions") },
+    { key: "company", label: t("admin.nav.company"), group: t("admin.staff_access_configuration.scope", "Access scope"), value: (row) => row.company_name, hidden: columnState.isVisible("company") },
+    { key: "projects", label: t("admin.nav.project"), group: t("admin.staff_access_configuration.scope", "Access scope"), value: projectTemplate, hidden: columnState.isVisible("company") },
+    { key: "states", label: t("admin.nav.state"), group: t("admin.staff_access_configuration.scope", "Access scope"), value: (row) => joinNames(row.state_names) },
+    { key: "districts", label: t("admin.nav.district"), group: t("admin.staff_access_configuration.scope", "Access scope"), value: (row) => joinNames(row.district_names) },
+    { key: "cities", label: t("admin.nav.city"), group: t("admin.staff_access_configuration.scope", "Access scope"), value: (row) => joinNames(row.city_names) },
+    { key: "zones", label: t("admin.nav.zone"), group: t("admin.staff_access_configuration.scope", "Access scope"), value: (row) => joinNames(row.zone_names) },
+    { key: "panchayats", label: t("admin.nav.panchayat"), group: t("admin.staff_access_configuration.scope", "Access scope"), value: (row) => joinNames(row.panchayat_names) },
+    { key: "wards", label: t("admin.nav.ward"), group: t("admin.staff_access_configuration.scope", "Access scope"), value: (row) => joinNames(row.ward_names), full: true },
+  ];
+
+  const activeOnPage = records.filter(isRowActive).length;
+  const mobileOnPage = records.filter((row) => Boolean(row.app_module_id || row.app_module_key)).length;
+
+  return (
+    <div className="p-3 sm:p-4">
+      <PageHeader
+        title={t("admin.staff_access_configuration.title")}
+        subtitle={t("admin.staff_access_configuration.subtitle")}
+        actions={
+          <>
+            <ExportSlot slotRef={setExportSlot} />
+            <Can action="add">
+              <AddButton
+                label={t("common.add_item", {
+                  item: t("admin.staff_access_configuration.item_label"),
+                })}
+                onClick={openNewPage}
+              />
+            </Can>
+          </>
+        }
+      />
+
+      <StatGrid>
+        <StatCard
+          index={0}
+          icon={ShieldCheck}
+          tone="primary"
+          label={`${t("common.ui_kit.total")} · ${t("admin.staff_access_configuration.item_label")}`}
+          value={totalRecords}
+          loading={isLoading && totalRecords === 0}
+          trend={t("common.ui_kit.across_all_pages")}
+        />
+        <StatCard
+          index={1}
+          icon={CheckCircle2}
+          tone="secondary"
+          label={t("common.ui_kit.active")}
+          value={activeOnPage}
+          loading={isLoading}
+          trend={t("common.ui_kit.on_this_page")}
+        />
+        <StatCard
+          index={2}
+          icon={CircleSlash}
+          tone="amber"
+          label={t("common.ui_kit.inactive")}
+          value={records.length - activeOnPage}
+          loading={isLoading}
+          trend={t("common.ui_kit.on_this_page")}
+          trendTone={records.length - activeOnPage > 0 ? "amber" : "neutral"}
+        />
+        <StatCard
+          index={3}
+          icon={Smartphone}
+          tone="blue"
+          label={t("admin.staff_access_configuration.stat_mobile_access", "Mobile app access")}
+          value={mobileOnPage}
+          loading={isLoading}
+          trend={t("common.ui_kit.on_this_page")}
+        />
+      </StatGrid>
+
+      <ExpandableDataTable<ListRow>
+        header={
           <FilterBar
             searchValue={globalFilterValue}
             onSearchChange={onGlobalFilterChange}
             searchPlaceholder={t("common.search_placeholder")}
           />
-        </div>
-        <div className="ml-auto shrink-0">{actions}</div>
-      </div>
-    </div>
-  );
-
-  return (
-    <ComponentCard title="">
-      <DataTable
+        }
         value={records}
         onServerExport={onServerExport}
         dataKey="unique_id"
@@ -305,27 +384,29 @@ export default function StaffAccessConfigList() {
         onSort={onSort}
         loading={isLoading}
         rowsPerPageOptions={[5, 10, 25, 50]}
-        renderHeaderWithActions={renderHeader}
         filterPanel={combineFilters(companyProject, statusFilter)}
         stripedRows
         emptyMessage={t("common.no_items_found", {
           item: t("admin.staff_access_configuration.item_label"),
         })}
         className="p-datatable-sm"
-        fitWidth
+        detailFields={detailFields}
+        documentsSlot={exportSlot}
+        toolbarExtras={<ColumnVisibilityMenu state={columnState} compact />}
+        onRefresh={() => loadRows(first / rowsPerPage + 1, rowsPerPage)}
       >
-        <Column header={t("common.s_no")} body={indexTemplate} style={{ width: "5%" }} />
-        <Column
-          field="staff_id"
-          header="ID"
-          sortable={Boolean(SORTABLE_FIELD_ORDERING.staff_id)}
-          style={{ width: "12%" }}
-        />
+        <Column header={t("common.s_no")} body={indexTemplate} style={{ width: "4.5rem" }} />
+        {columnState.isVisible("staff_id") && (
+          <Column
+            field="staff_id"
+            header="ID"
+            sortable={Boolean(SORTABLE_FIELD_ORDERING.staff_id)}
+          />
+        )}
         <Column
           field="staff_name"
           header={t("admin.staff_access_configuration.staff_name")}
           sortable={Boolean(SORTABLE_FIELD_ORDERING.staff_name)}
-          style={{ width: "24%" }}
           body={(row: ListRow) => (
             <StackCell
               primary={row.staff_name}
@@ -333,25 +414,46 @@ export default function StaffAccessConfigList() {
             />
           )}
         />
-        <Column
-          field="company_name"
-          header={t("admin.nav.company")}
-          style={{ width: "31%" }}
-          body={(row: ListRow) => (
-            <StackCell
-              primary={row.company_name}
-              lines={[{ label: t("admin.nav.project"), value: projectTemplate(row) }]}
-            />
-          )}
-        />
-        <Column
-          header="Permissions"
-          body={(row: ListRow) => row.screen_count ?? row.main_screen_count ?? "-"}
-          style={{ width: "10%" }}
-        />
-        <Column header="Status" body={statusTemplate} style={{ width: "10%" }} />
-        <Column header={t("common.actions")} body={actionTemplate} style={{ width: "8%", textAlign: "center" }} />
-      </DataTable>
-    </ComponentCard>
+        {columnState.isVisible("company") && (
+          <Column
+            field="company_name"
+            header={t("admin.nav.company")}
+            body={(row: ListRow) => (
+              <StackCell
+                primary={row.company_name}
+                lines={[{ label: t("admin.nav.project"), value: projectTemplate(row) }]}
+              />
+            )}
+          />
+        )}
+        {columnState.isVisible("permissions") && (
+          <Column
+            header="Permissions"
+            body={permissionsTemplate}
+            style={{ width: "7.5rem" }}
+          />
+        )}
+        <Column header="Status" body={statusTemplate} style={{ width: "7.5rem" }} />
+        <Column header={t("common.actions")} body={actionTemplate} style={{ width: "6.5rem", textAlign: "center" }} />
+      </ExpandableDataTable>
+
+      {drawer.key > 0 && (
+        <Suspense fallback={null}>
+          <StaffAccessConfigForm
+            key={drawer.key}
+            variant="drawer"
+            open={drawer.open}
+            recordId={drawer.id}
+            initialCompanyId={companyUniqueId}
+            initialProjectId={projectId}
+            onCancel={closeDrawer}
+            onSaved={() => {
+              closeDrawer();
+              void loadRows(first / rowsPerPage + 1, rowsPerPage);
+            }}
+          />
+        </Suspense>
+      )}
+    </div>
   );
 }

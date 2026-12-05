@@ -1,21 +1,29 @@
-import { createCrudRoutePaths } from "@/utils/routePaths";
-import { useEffect, useState, useRef } from "react";
-import { useNavigate, useLocation } from "react-router-dom";
+import { lazy, Suspense, useEffect, useMemo, useState, useRef } from "react";
+import { useLocation } from "react-router-dom";
 import Swal from "@/lib/notify";
 import { confirmDeleteWithReason, withDeleteReason } from "@/utils/deleteReason";
 
-import { DataTable } from "@/components/common/SafeDataTable";
+import {
+  AddButton,
+  ColumnVisibilityMenu,
+  ExpandableDataTable,
+  ExportSlot,
+  PageHeader,
+  StatCard,
+  StatGrid,
+  useColumnVisibility,
+  type DetailField,
+} from "@/components/common/kit";
+import { CheckCircle2, CircleSlash, Home, Layers } from "lucide-react";
 import { Column } from "primereact/column";
-import { Button } from "primereact/button";
 import { FilterMatchMode } from "primereact/api";
 import { useTranslation } from "react-i18next";
 
-import "primereact/resources/themes/lara-light-cyan/theme.css";
+import "primereact/resources/themes/lara-light-indigo/theme.css";
 import "primereact/resources/primereact.min.css";
 import "primeicons/primeicons.css";
 
 import { ActionMenu } from "@/components/ui/ActionMenu";
-import { getEncryptedRoute } from "@/utils/routeCache";
 import { Switch } from "@/components/ui/switch";
 import { useFieldVisibility } from "@/hooks/useFieldVisibility";
 import { adminApi } from "@/helpers/admin/registry";
@@ -56,6 +64,9 @@ const SUB_PROPERTY_COLUMN_FIELDS: Record<string, string[]> = {
   is_active: ["is_active"],
 };
 
+// Add/Edit open in a slide-over; loaded on first open only.
+const SubPropertyForm = lazy(() => import("./SubPropertyForm"));
+
 export default function SubPropertyList() {
   const { t } = useTranslation();
   const { canEdit } = useScreenAccess();
@@ -63,6 +74,16 @@ export default function SubPropertyList() {
   const [isLoading, setIsLoading] = useState(true);
   const [updatingStatusId, setUpdatingStatusId] = useState<string | null>(null);
   const requestIdRef = useRef(0);
+  // Add/Edit drawer: `key` bumps on every open so the form starts fresh; the
+  // form stays mounted after closing so its slide-out can play.
+  const [formDrawer, setFormDrawer] = useState<{ open: boolean; id: string | null; key: number }>({
+    open: false,
+    id: null,
+    key: 0,
+  });
+  const openFormDrawer = (id: string | null) =>
+    setFormDrawer((current) => ({ open: true, id, key: current.key + 1 }));
+  const closeFormDrawer = () => setFormDrawer((current) => ({ ...current, open: false }));
   const {
     filters,
     onFilter,
@@ -80,7 +101,6 @@ export default function SubPropertyList() {
     },
   });
 
-  const navigate = useNavigate();
   const location = useLocation();
   const restoredState = location.state as {
     companyUniqueId?: string;
@@ -92,11 +112,6 @@ export default function SubPropertyList() {
   });
   const { companyId: companyUniqueId, projectId } = companyProject;
   const { companies, isSuperAdmin } = companyProject.selection;
-  const { encMasters, encSubProperties } = getEncryptedRoute();
-
-  const { newPath: ENC_NEW_PATH, editPath: ENC_EDIT_PATH } =
-    createCrudRoutePaths(encMasters, encSubProperties);
-
   const { showColumn: showCol, filterPayload } = useFieldVisibility(
     "masters",
     "sub-properties",
@@ -179,12 +194,20 @@ export default function SubPropertyList() {
               : subProperty,
           ),
         );
+        Swal.fire({
+          icon: "success",
+          title: t("common.updated_success"),
+          timer: 1500,
+          showConfirmButton: false,
+        });
       } catch (err) {
         Swal.fire({
           icon: "error",
           title: t("common.error"),
           text: extractErrorMessage(err, t("common.update_status_failed")),
         });
+      } finally {
+        setUpdatingStatusId(null);
       }
     };
 
@@ -224,7 +247,7 @@ export default function SubPropertyList() {
   const actionTemplate = (row: SubPropertyRecord) => (
     <div className="flex justify-center">
       <ActionMenu
-        onEdit={() => navigate(ENC_EDIT_PATH(String(row.unique_id)))}
+        onEdit={() => openFormDrawer(String(row.unique_id))}
         onDelete={() => void handleDelete(String(row.unique_id))}
       />
     </div>
@@ -235,36 +258,110 @@ export default function SubPropertyList() {
     { rowIndex }: { rowIndex: number },
   ) => rowIndex + 1;
 
+  // Optional columns (Columns menu); hidden ones move into the expand panel.
+  const columnState = useColumnVisibility(
+    "sub-properties",
+    useMemo(
+      () => [
+        { key: "sub_property_name", label: t("admin.nav.sub_property"), locked: true },
+        { key: "property_name", label: t("admin.nav.property") },
+        { key: "project_name", label: t("admin.nav.project"), defaultVisible: false },
+        { key: "is_active", label: t("common.status"), locked: true },
+      ],
+      [t],
+    ),
+  );
+  const [exportSlot, setExportSlot] = useState<HTMLDivElement | null>(null);
+
+  const textOf = (value: unknown) =>
+    value === null || value === undefined ? "" : String(value);
+
+  const detailFields: DetailField<SubPropertyRecord>[] = [
+    {
+      key: "property",
+      label: t("admin.nav.property"),
+      group: t("common.ui_kit.details"),
+      value: (row) => cap(row.property_name),
+      hidden: !showCol("property_name") || columnState.isVisible("property_name"),
+    },
+    {
+      key: "company",
+      label: t("admin.nav.company"),
+      group: t("common.ui_kit.details"),
+      value: (row) => textOf(row.company_name),
+    },
+    {
+      key: "project",
+      label: t("admin.nav.project"),
+      group: t("common.ui_kit.details"),
+      value: (row) => textOf(row.project_name),
+      hidden: columnState.isVisible("project_name"),
+    },
+  ];
+
+  const activeCount = filteredSubProperties.filter((row) => row.is_active).length;
+  const propertyCount = new Set(
+    filteredSubProperties.map((row) => row.property_name).filter(Boolean),
+  ).size;
+
   /* ================= UI ================= */
   return (
-    <div className="p-3">
-      <div className="flex min-w-0 flex-wrap items-start justify-between gap-3 mb-4">
-        <div className="min-w-0 flex-1">
-          <h1 className="text-2xl font-semibold text-gray-800 mb-1">
-            {t("admin.nav.sub_property")}
-          </h1>
-          <p className="text-sm text-gray-500">
-            {t("common.manage_item_records", {
-              item: t("admin.nav.sub_property"),
-            })}
-          </p>
-        </div>
+    <div className="p-3 sm:p-4">
+      <PageHeader
+        title={t("admin.nav.sub_property")}
+        subtitle={t("common.manage_item_records", {
+          item: t("admin.nav.sub_property"),
+        })}
+        actions={
+          <>
+            <ExportSlot slotRef={setExportSlot} />
+            <Can action="add">
+              <AddButton
+                label={t("common.add_item", { item: t("admin.nav.sub_property") })}
+                onClick={() => openFormDrawer(null)}
+              />
+            </Can>
+          </>
+        }
+      />
 
-        <div className="flex items-center gap-3">
-          <Can action="add">
-            <Button
-              label={t("common.add_item", { item: t("admin.nav.sub_property") })}
-              icon="pi pi-plus"
-              className="p-button-success"
-              onClick={() =>
-                navigate(ENC_NEW_PATH, { state: { companyUniqueId, projectId } })
-              }
-            />
-          </Can>
-        </div>
-      </div>
+      <StatGrid>
+        <StatCard
+          index={0}
+          icon={Layers}
+          tone="primary"
+          label={`${t("common.ui_kit.total")} · ${t("admin.nav.sub_property")}`}
+          value={filteredSubProperties.length}
+          loading={isLoading && filteredSubProperties.length === 0}
+        />
+        <StatCard
+          index={1}
+          icon={CheckCircle2}
+          tone="secondary"
+          label={t("common.ui_kit.active")}
+          value={activeCount}
+          loading={isLoading}
+        />
+        <StatCard
+          index={2}
+          icon={CircleSlash}
+          tone="amber"
+          label={t("common.ui_kit.inactive")}
+          value={filteredSubProperties.length - activeCount}
+          loading={isLoading}
+          trendTone={filteredSubProperties.length - activeCount > 0 ? "amber" : "neutral"}
+        />
+        <StatCard
+          index={3}
+          icon={Home}
+          tone="blue"
+          label={t("admin.nav.property")}
+          value={propertyCount}
+          loading={isLoading}
+        />
+      </StatGrid>
 
-      <DataTable
+      <ExpandableDataTable<SubPropertyRecord>
         header={
           <FilterBar
             searchValue={globalFilterValue}
@@ -272,7 +369,6 @@ export default function SubPropertyList() {
             searchPlaceholder={t("common.search_placeholder", {
               item: t("admin.nav.sub_property"),
             })}
-            className="mb-4"
           />
         }
         filterPanel={combineFilters(companyProject, statusFilter)}
@@ -298,32 +394,43 @@ export default function SubPropertyList() {
           "project_name",
         ]}
         className="p-datatable-sm"
+        detailFields={detailFields}
+        documentsSlot={exportSlot}
+        toolbarExtras={<ColumnVisibilityMenu state={columnState} compact />}
+        onRefresh={() => loadSubProperties()}
       >
         <Column
           header={t("common.s_no")}
           body={indexTemplate}
-          style={{ width: "80px" }}
+          style={{ width: "4.5rem" }}
         />
-
-        {showCol("property_name") && (
-          <Column
-            field="property_name"
-            header={t("admin.nav.property")}
-            sortable
-            filter
-            showFilterMatchModes={false}
-            body={(row: SubPropertyRecord) => cap(row.property_name)}
-          />
-        )}
 
         {showCol("sub_property_name") && (
           <Column
             field="sub_property_name"
             header={t("admin.nav.sub_property")}
             sortable
-            filter
-            showFilterMatchModes={false}
-            body={(row: SubPropertyRecord) => cap(row.sub_property_name)}
+            body={(row: SubPropertyRecord) => (
+              <span className="font-semibold">{cap(row.sub_property_name)}</span>
+            )}
+          />
+        )}
+
+        {showCol("property_name") && columnState.isVisible("property_name") && (
+          <Column
+            field="property_name"
+            header={t("admin.nav.property")}
+            sortable
+            body={(row: SubPropertyRecord) => cap(row.property_name)}
+          />
+        )}
+
+        {columnState.isVisible("project_name") && (
+          <Column
+            field="project_name"
+            header={t("admin.nav.project")}
+            sortable
+            body={(row: SubPropertyRecord) => textOf(row.project_name)}
           />
         )}
 
@@ -331,16 +438,34 @@ export default function SubPropertyList() {
           <Column
             header={t("common.status")}
             body={statusTemplate}
-            style={{ width: "140px" }}
+            style={{ width: "7.5rem" }}
           />
         )}
 
         <Column
           header={t("common.actions")}
           body={actionTemplate}
-          style={{ width: "150px", textAlign: "center" }}
+          style={{ width: "6.5rem", textAlign: "center" }}
         />
-      </DataTable>
+      </ExpandableDataTable>
+
+      {formDrawer.key > 0 && (
+        <Suspense fallback={null}>
+          <SubPropertyForm
+            key={formDrawer.key}
+            variant="drawer"
+            open={formDrawer.open}
+            recordId={formDrawer.id}
+            initialCompanyId={companyUniqueId}
+            initialProjectId={projectId}
+            onCancel={closeFormDrawer}
+            onSaved={() => {
+              closeFormDrawer();
+              void loadSubProperties();
+            }}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

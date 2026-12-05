@@ -589,11 +589,6 @@ export const isStoredSuperAdmin = (): boolean => {
   return role === "superadmin" || role === "super_admin";
 };
 
-/** Where an admin lands after sign-in: platform super admins open the
- * Superadmin Dashboard, everyone else the (company/project) Admin Dashboard. */
-export const adminLandingPath = (): string =>
-  isStoredSuperAdmin() ? "/admin/superadmin-dashboard" : "/admin";
-
 const resolveSimpleColumnEntry = (
   columnPermissions: ColumnPermissionsPayload,
   screenName: string,

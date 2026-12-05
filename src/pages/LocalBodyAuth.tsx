@@ -1,5 +1,5 @@
 import { useEffect, useState, type ChangeEvent, type FormEvent, useRef } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
+import { useLocation } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { lbApi } from "@/api";
 import { useToast } from "@/hooks/use-toast";
@@ -8,6 +8,7 @@ import ZigmaLogo from "../images/logo.png";
 import AnimatedLoginScene from "@/components/auth/AnimatedLoginScene";
 import LoginFeatureChain from "@/components/auth/LoginFeatureChain";
 import "@/components/auth/animated-login.css";
+import { loadWelcomeSplash, startWelcomeSplash } from "@/components/auth/welcomeSplashStore";
 import {
   persistLocalBodySession,
   unwrapLoginPayload,
@@ -20,13 +21,17 @@ export default function LocalBodyAuth() {
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
 
+  // Fetch the post-login splash now so it plays instantly after sign-in.
+  useEffect(() => {
+    void loadWelcomeSplash();
+  }, []);
+
   const [userInvalid, setUserInvalid] = useState(false);
   const [passInvalid, setPassInvalid] = useState(false);
   const [passHint, setPassHint] = useState("");
   const [shake, setShake] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
 
-  const navigate = useNavigate();
   const location = useLocation();
   const { toast } = useToast();
   const { t } = useTranslation();
@@ -75,7 +80,7 @@ export default function LocalBodyAuth() {
       // session in the same browser is left untouched.
       persistLocalBodySession(unwrapLoginPayload(res.data));
 
-      navigate("/localbody", { replace: true });
+      startWelcomeSplash("/localbody");
     } catch (error: any) {
       const errorMessage =
         error?.response?.data?.non_field_errors?.[0] ||

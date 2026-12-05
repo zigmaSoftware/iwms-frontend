@@ -1,7 +1,7 @@
 import { DataCard } from "@/components/ui/DataCard";
 import Label from "@/components/form/Label";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { ReactNode, WheelEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { PointerEvent, ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   Activity,
@@ -55,6 +55,7 @@ import {
   CartesianGrid,
   Tooltip as RechartsTooltip,
 } from "recharts";
+import { animationOn } from "@/utils/accessibilityPrefs";
 
 type WardTrip = {
   trip_id: string;
@@ -704,6 +705,10 @@ const WARD_FALLBACK_COLOR = {
   text: "text-slate-600 dark:text-slate-300",
 };
 
+const TICKER_SPEED_PX_PER_SEC = 50;
+const tickerDuration = (loopWidth: number) => (loopWidth / TICKER_SPEED_PX_PER_SEC) * 1000;
+const prefersReducedMotion = () => !animationOn("ticker");
+
 function WardTicker({
   wards,
 }: {
@@ -741,10 +746,29 @@ function WardTicker({
   const trackRef = useRef<HTMLDivElement | null>(null);
   const [hasOverflow, setHasOverflow] = useState(false);
   const [hoveredKey, setHoveredKey] = useState<string | null>(null);
-  const [isInteracting, setIsInteracting] = useState(false);
   const renderedWards = hasOverflow
     ? [...displayWards, ...displayWards, ...displayWards]
     : displayWards;
+
+  // The strip is moved by a Web Animation on `transform`, which the browser
+  // runs on the compositor thread: it stays smooth even while the dashboard
+  // is busy (data refresh, map, charts) — the old JS frame loop stalled then
+  // and the strip visibly jumped, worst on large control-room screens.
+  // Three copies of the cards; the animation slides exactly one copy's width
+  // and repeats, so the loop is seamless.
+  const animationRef = useRef<Animation | null>(null);
+  const loopWidthRef = useRef(0);
+  const dragRef = useRef<{ x: number; time: number } | null>(null);
+
+  /** Move the running animation by `px` (positive = further left), wrapping. */
+  const nudge = useCallback((px: number, fromTime?: number) => {
+    const animation = animationRef.current;
+    const loop = loopWidthRef.current;
+    if (!animation || loop <= 0) return;
+    const duration = tickerDuration(loop);
+    const base = fromTime ?? Number(animation.currentTime ?? 0);
+    animation.currentTime = (((base + (px / TICKER_SPEED_PX_PER_SEC) * 1000) % duration) + duration) % duration;
+  }, []);
 
   useLayoutEffect(() => {
     const container = containerRef.current;
@@ -754,50 +778,87 @@ function WardTicker({
     const measure = () => {
       const firstCard = track.children[0] as HTMLElement | undefined;
       const repeatedFirstCard = track.children[displayWards.length] as HTMLElement | undefined;
-      const loopWidth = firstCard && repeatedFirstCard
+      const oneCopy = firstCard && repeatedFirstCard
         ? repeatedFirstCard.offsetLeft - firstCard.offsetLeft
         : track.scrollWidth;
-      const overflow = loopWidth > container.clientWidth + 1;
+      const overflow = oneCopy > container.clientWidth + 1;
       setHasOverflow(overflow);
-      if (overflow && (container.scrollLeft < 1 || container.scrollLeft >= loopWidth * 2)) {
-        container.scrollLeft = loopWidth;
-      }
+      const loop = overflow && repeatedFirstCard ? oneCopy : 0;
+      if (Math.abs(loop - loopWidthRef.current) < 0.5 && (loop === 0) === !animationRef.current) return;
+      loopWidthRef.current = loop;
+
+      const previous = animationRef.current;
+      // Keep the same position (as a fraction of the loop) across re-measures,
+      // so a data refresh or resize never makes the strip jump back.
+      const progress = previous?.effect?.getComputedTiming().progress ?? 0;
+      const wasPaused = previous?.playState === "paused";
+      previous?.cancel();
+      animationRef.current = null;
+      if (loop <= 0 || typeof track.animate !== "function") return;
+
+      const animation = track.animate(
+        [
+          { transform: `translate3d(${-loop}px, 0, 0)` },
+          { transform: `translate3d(${-loop * 2}px, 0, 0)` },
+        ],
+        { duration: tickerDuration(loop), iterations: Infinity, easing: "linear" },
+      );
+      animation.currentTime = (progress ?? 0) * tickerDuration(loop);
+      if (wasPaused || prefersReducedMotion()) animation.pause();
+      animationRef.current = animation;
     };
     measure();
 
     const resizeObserver = new ResizeObserver(measure);
     resizeObserver.observe(container);
     resizeObserver.observe(track);
-    return () => {
-      resizeObserver.disconnect();
-    };
+    return () => resizeObserver.disconnect();
   }, [displayWards, hasOverflow]);
 
+  useEffect(
+    () => () => {
+      animationRef.current?.cancel();
+      animationRef.current = null;
+    },
+    [],
+  );
+
+  // Pause while a ward card is hovered (its details card is open).
+  useEffect(() => {
+    const animation = animationRef.current;
+    if (!animation) return;
+    if (hoveredKey !== null || prefersReducedMotion()) animation.pause();
+    else if (!dragRef.current) animation.play();
+  }, [hoveredKey]);
+
+  // Mouse wheel / trackpad moves the strip without scrolling the page.
   useEffect(() => {
     const container = containerRef.current;
-    const track = trackRef.current;
-    if (!container || !track || !hasOverflow) return;
-
-    let animationFrame = 0;
-    let previousTime = performance.now();
-    const animate = (time: number) => {
-      const firstCard = track.children[0] as HTMLElement | undefined;
-      const repeatedFirstCard = track.children[displayWards.length] as HTMLElement | undefined;
-      const loopWidth = firstCard && repeatedFirstCard
-        ? repeatedFirstCard.offsetLeft - firstCard.offsetLeft
-        : track.scrollWidth / 3;
-      if (!hoveredKey && !isInteracting) {
-        const elapsed = Math.min(time - previousTime, 50);
-        container.scrollLeft += elapsed * 0.09;
-      }
-      if (container.scrollLeft >= loopWidth * 2) container.scrollLeft -= loopWidth;
-      if (container.scrollLeft < 1) container.scrollLeft += loopWidth;
-      previousTime = time;
-      animationFrame = requestAnimationFrame(animate);
+    if (!container || !hasOverflow) return;
+    const onWheel = (event: globalThis.WheelEvent) => {
+      event.preventDefault();
+      nudge(Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY);
     };
-    animationFrame = requestAnimationFrame(animate);
-    return () => cancelAnimationFrame(animationFrame);
-  }, [displayWards.length, hasOverflow, hoveredKey, isInteracting]);
+    container.addEventListener("wheel", onWheel, { passive: false });
+    return () => container.removeEventListener("wheel", onWheel);
+  }, [hasOverflow, nudge]);
+
+  const handlePointerDown = (event: PointerEvent<HTMLDivElement>) => {
+    const animation = animationRef.current;
+    if (!hasOverflow || !animation || event.button !== 0) return;
+    animation.pause();
+    dragRef.current = { x: event.clientX, time: Number(animation.currentTime ?? 0) };
+  };
+  const handlePointerMove = (event: PointerEvent<HTMLDivElement>) => {
+    const drag = dragRef.current;
+    if (!drag) return;
+    nudge(drag.x - event.clientX, drag.time);
+  };
+  const endDrag = () => {
+    if (!dragRef.current) return;
+    dragRef.current = null;
+    if (hoveredKey === null && !prefersReducedMotion()) animationRef.current?.play();
+  };
 
   const districtNames = useMemo(
     () => Array.from(new Set(displayWards.map((w) => w.district_name).filter(Boolean))),
@@ -807,23 +868,6 @@ function WardTicker({
     if (!name) return WARD_FALLBACK_COLOR;
     const idx = districtNames.indexOf(name);
     return WARD_DISTRICT_PALETTE[idx % WARD_DISTRICT_PALETTE.length];
-  };
-
-  const scrollOneCard = (direction: -1 | 1) => {
-    containerRef.current?.scrollBy({
-      left: direction * 222,
-      behavior: "smooth",
-    });
-  };
-
-  const handleTickerWheel = (event: WheelEvent<HTMLDivElement>) => {
-    const container = containerRef.current;
-    if (!container || !hasOverflow) return;
-    event.preventDefault();
-    event.stopPropagation();
-    container.scrollLeft += Math.abs(event.deltaX) > Math.abs(event.deltaY)
-      ? event.deltaX
-      : event.deltaY;
   };
 
   return (
@@ -841,29 +885,18 @@ function WardTicker({
       }
       className="py-2"
     >
-      <style>{`
-        .ward-ticker-scroll {
-          -ms-overflow-style: none;
-          scrollbar-width: none;
-          overscroll-behavior: contain;
-          touch-action: pan-x;
-        }
-        .ward-ticker-scroll::-webkit-scrollbar {
-          display: none;
-        }
-      `}</style>
       <div
         ref={containerRef}
-        onWheelCapture={handleTickerWheel}
-        onPointerDown={() => setIsInteracting(true)}
-        onPointerUp={() => setIsInteracting(false)}
-        onPointerCancel={() => setIsInteracting(false)}
-        onPointerLeave={() => setIsInteracting(false)}
-        className="ward-ticker-scroll overflow-x-auto overflow-y-hidden scroll-smooth"
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={endDrag}
+        onPointerCancel={endDrag}
+        onPointerLeave={endDrag}
+        className="overflow-hidden [touch-action:pan-y]"
       >
         <div
           ref={trackRef}
-          className="flex w-max gap-3 pr-1"
+          className="flex w-max gap-3 pr-1 will-change-transform"
         >
           {renderedWards.map((ward, index) => {
             const isDelayed = ward.status === "delayed";

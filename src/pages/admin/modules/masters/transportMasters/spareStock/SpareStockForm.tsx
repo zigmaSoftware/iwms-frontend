@@ -1,9 +1,10 @@
 import type { SpareStock } from "./types";
 import { useEffect, useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
+import { useTranslation } from "react-i18next";
+import { Check } from "lucide-react";
 import Swal from "@/lib/notify";
 import ComponentCard from "@/components/common/ComponentCard";
-import Label from "@/components/form/Label";
 import Select from "@/components/form/Select";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -12,9 +13,9 @@ import { adminApi } from "@/helpers/admin/registry";
 import { getEncryptedRoute } from "@/utils/routeCache";
 import { createCrudRoutePaths } from "@/utils/routePaths";
 import { useFieldVisibility } from "@/hooks/useFieldVisibility";
-import { parseWithSchema, type FieldErrors } from "@/schemas/shared/parseFormErrors";
-import { FieldError } from "@/components/form/FieldError";
+import { type FieldErrors } from "@/schemas/shared/parseFormErrors";
 import { FormSelect } from "@/components/common/FormSelect";
+import { FormDrawer, FormSection, ValidatedField } from "@/components/common/kit";
 
 const UNIT_PRICE_DECIMAL = 2;
 
@@ -32,12 +33,43 @@ const SPARE_STOCK_FIELDS: Record<string, string[]> = {
 
 const STATUS_OPTIONS = [{ value: "true", label: "Active" }, { value: "false", label: "Inactive" }];
 
-export default function SpareStockForm() {
+export type SpareStockFormProps = {
+  /** "page" (default) = the routed /new and /:id/edit screens;
+   *  "drawer" = the slide-over opened from the Spare Stock list. */
+  variant?: "page" | "drawer";
+  /** Drawer only: whether the panel is open. */
+  open?: boolean;
+  /** Drawer only: the record to edit; omit to add a new one. */
+  recordId?: string | null;
+  /** Drawer only: company/project the list is currently filtered to. */
+  initialCompanyId?: string | null;
+  initialProjectId?: string | null;
+  /** Drawer only: close without saving. */
+  onCancel?: () => void;
+  /** Drawer only: called after a successful create/update. */
+  onSaved?: () => void;
+};
+
+export default function SpareStockForm({
+  variant = "page",
+  open = true,
+  recordId,
+  initialCompanyId,
+  initialProjectId,
+  onCancel,
+  onSaved,
+}: SpareStockFormProps = {}) {
+  const isDrawer = variant === "drawer";
+  const { t } = useTranslation();
   const navigate = useNavigate();
-  const { id } = useParams<{ id: string }>();
+  const params = useParams<{ id: string }>();
+  const id = isDrawer ? (recordId ?? undefined) : params.id;
   const location = useLocation();
   const isEdit = Boolean(id);
-  const state = location.state as { companyUniqueId?: string; projectId?: string } | null;
+  const pageState = location.state as { companyUniqueId?: string; projectId?: string } | null;
+  const state = isDrawer
+    ? { companyUniqueId: initialCompanyId ?? undefined, projectId: initialProjectId ?? undefined }
+    : pageState;
   const { encTransportMaster, encSpareStocks } = getEncryptedRoute();
   const { listPath } = createCrudRoutePaths(encTransportMaster, encSpareStocks);
   const {
@@ -66,6 +98,7 @@ export default function SpareStockForm() {
   const [isActive, setIsActive] = useState(true);
   const [saving, setSaving] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
+  const [submitAttempts, setSubmitAttempts] = useState(0);
   const [existingDocument, setExistingDocument] = useState<string | null>(null);
   const [documentFile, setDocumentFile] = useState<File | null>(null);
   const [documentPreviewUrl, setDocumentPreviewUrl] = useState<string | null>(null);
@@ -159,12 +192,26 @@ export default function SpareStockForm() {
     }).catch(() => Swal.fire("Error", "Unable to load spare stock record.", "error"));
   }, [id]);
 
+  const requiredMessage = t("common.field_required", "This field is required.");
+  const clearError = (key: string) => setFieldErrors((prev) => ({ ...prev, [key]: "" }));
+
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!companyUniqueId || !projectId || !categoryId || !itemId || !receivedDate || !receivedQuantity || !unitPrice) {
+      setFieldErrors({
+        company: companyUniqueId ? "" : requiredMessage,
+        project: projectId ? "" : requiredMessage,
+        category: categoryId ? "" : requiredMessage,
+        item: itemId ? "" : requiredMessage,
+        received_date: receivedDate ? "" : requiredMessage,
+        received_quantity: receivedQuantity ? "" : requiredMessage,
+        unit_price: unitPrice ? "" : requiredMessage,
+      });
+      setSubmitAttempts((count) => count + 1);
       Swal.fire("Required fields", "Please complete all required fields.", "warning");
       return;
     }
+    setFieldErrors({});
     setSaving(true);
     const payload = new FormData();
     Object.entries({
@@ -183,7 +230,8 @@ export default function SpareStockForm() {
       if (id) await adminApi.spareStocks.uploadUpdate(id, payload);
       else await adminApi.spareStocks.upload(payload);
       Swal.fire("Saved", "Spare stock received saved successfully.", "success");
-      navigate(listPath);
+      if (onSaved) onSaved();
+      else navigate(listPath);
     } catch (error: any) {
       const data = error?.response?.data;
       const message = typeof data === "object" ? Object.values(data).flat().join(" ") : "Unable to save spare stock received.";
@@ -191,31 +239,88 @@ export default function SpareStockForm() {
     } finally { setSaving(false); }
   };
 
-  return <ComponentCard title={isEdit ? "Edit Spare Stock Received" : "Add Spare Stock Received"}>
-    <form onSubmit={submit} className="space-y-6">
-      <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
-        <div><Label>Company <span className="text-red-500">*</span></Label><FormSelect value={companyUniqueId} onChange={onCompanyChange} options={companies} placeholder="Select company" disabled={!isSuperAdmin} /></div>
-        <div><Label>Project <span className="text-red-500">*</span></Label><FormSelect value={projectId} onChange={setProjectId} options={projects} placeholder="Select project" disabled={!companyUniqueId} /></div>
-        <div><Label>Item Category <span className="text-red-500">*</span></Label><Select value={categoryId} onChange={onCategoryChange} options={categories.map((c: any) => ({ value: c.unique_id, label: c.category_name }))} placeholder="Select category" disabled={!companyUniqueId || !projectId} /></div>
-        <div><Label>Item <span className="text-red-500">*</span></Label><Select value={itemId} onChange={setItemId} options={filteredItems.map((s: any) => ({ value: s.unique_id, label: s.item_name }))} placeholder={categoryId ? "Select item" : "Select category first"} disabled={!categoryId} /></div>
-        <div><Label>Item Code</Label><Input value={selectedItem?.item_code ?? ""} placeholder="Auto-filled from item" readOnly /></div>
-        <div><Label>Unit</Label><Input value={selectedItem?.unit ?? ""} placeholder="Auto-filled from item" readOnly /></div>
-        <div><Label>Received Date <span className="text-red-500">*</span></Label><Input type="date" max={new Date().toLocaleDateString("en-CA")} value={receivedDate} onChange={(e) => setReceivedDate(e.target.value)} placeholder="Enter received date" /></div>
-        <div><Label>Received Quantity <span className="text-red-500">*</span></Label><Input type="number" min="1" step="1" value={receivedQuantity} onChange={(e) => { const value = e.target.value; if (value === "" || Number(value) >= 0) setReceivedQuantity(value); }} placeholder="Enter received quantity" /></div>
-        <div><Label>Unit Price <span className="text-red-500">*</span></Label><Input type="number" min="0" step="0.01" value={unitPrice} onChange={(e) => { const value = e.target.value; if (value === "" || Number(value) >= 0) setUnitPrice(value); }} placeholder="Enter unit price" /></div>
-        <div><Label>Total Amount</Label><Input value={totalAmount} placeholder="Calculated automatically" readOnly /></div>
-        <div><Label>Supplier</Label><Input value={supplier} onChange={(e) => setSupplier(e.target.value)} placeholder="Enter supplier" /></div>
-        <div><Label>Remarks</Label><Input value={remarks} onChange={(e) => setRemarks(e.target.value)} placeholder="Enter remarks" /></div>
-        <div>
-          <Label>Purchase Document</Label>
+  const closeForm = () => {
+    if (onCancel) onCancel();
+    else navigate(listPath);
+  };
+
+  const sections = (
+    <div className="space-y-3 sm:space-y-4">
+      <FormSection
+        index={1}
+        title={t("admin.spare_stock.section_organisation", "Organisation")}
+        description={t("admin.spare_stock.section_organisation_desc", "Company and project receiving the stock.")}
+        columns={2}
+        hasError={Boolean(fieldErrors.company || fieldErrors.project)}
+      >
+        <ValidatedField label="Company" required error={fieldErrors.company || undefined} shakeSignal={submitAttempts}>
+          <FormSelect value={companyUniqueId} onChange={(value) => { onCompanyChange(value); clearError("company"); }} options={companies} placeholder="Select company" disabled={!isSuperAdmin} />
+        </ValidatedField>
+        <ValidatedField label="Project" required error={fieldErrors.project || undefined} shakeSignal={submitAttempts}>
+          <FormSelect value={projectId} onChange={(value) => { setProjectId(value); clearError("project"); }} options={projects} placeholder="Select project" disabled={!companyUniqueId} />
+        </ValidatedField>
+      </FormSection>
+
+      <FormSection
+        index={2}
+        title={t("admin.spare_stock.section_item", "Item")}
+        description={t("admin.spare_stock.section_item_desc", "Category and item received; code and unit fill in automatically.")}
+        columns={2}
+        hasError={Boolean(fieldErrors.category || fieldErrors.item)}
+      >
+        <ValidatedField label="Item Category" required error={fieldErrors.category || undefined} shakeSignal={submitAttempts}>
+          <Select value={categoryId} onChange={(value) => { onCategoryChange(value); clearError("category"); }} options={categories.map((c: any) => ({ value: c.unique_id, label: c.category_name }))} placeholder="Select category" disabled={!companyUniqueId || !projectId} />
+        </ValidatedField>
+        <ValidatedField label="Item" required error={fieldErrors.item || undefined} shakeSignal={submitAttempts}>
+          <Select value={itemId} onChange={(value) => { setItemId(value); clearError("item"); }} options={filteredItems.map((s: any) => ({ value: s.unique_id, label: s.item_name }))} placeholder={categoryId ? "Select item" : "Select category first"} disabled={!categoryId} />
+        </ValidatedField>
+        <ValidatedField label="Item Code">
+          <Input value={selectedItem?.item_code ?? ""} placeholder="Auto-filled from item" readOnly />
+        </ValidatedField>
+        <ValidatedField label="Unit">
+          <Input value={selectedItem?.unit ?? ""} placeholder="Auto-filled from item" readOnly />
+        </ValidatedField>
+      </FormSection>
+
+      <FormSection
+        index={3}
+        title={t("admin.spare_stock.section_receipt", "Receipt")}
+        description={t("admin.spare_stock.section_receipt_desc", "Date, quantity, price and supplier of this purchase.")}
+        columns={2}
+        hasError={Boolean(fieldErrors.received_date || fieldErrors.received_quantity || fieldErrors.unit_price)}
+      >
+        <ValidatedField label="Received Date" required error={fieldErrors.received_date || undefined} shakeSignal={submitAttempts}>
+          <Input type="date" max={new Date().toLocaleDateString("en-CA")} value={receivedDate} onChange={(e) => { setReceivedDate(e.target.value); clearError("received_date"); }} placeholder="Enter received date" />
+        </ValidatedField>
+        <ValidatedField label="Received Quantity" required error={fieldErrors.received_quantity || undefined} shakeSignal={submitAttempts}>
+          <Input type="number" min="1" step="1" value={receivedQuantity} onChange={(e) => { const value = e.target.value; if (value === "" || Number(value) >= 0) { setReceivedQuantity(value); clearError("received_quantity"); } }} placeholder="Enter received quantity" />
+        </ValidatedField>
+        <ValidatedField label="Unit Price" required error={fieldErrors.unit_price || undefined} shakeSignal={submitAttempts}>
+          <Input type="number" min="0" step="0.01" value={unitPrice} onChange={(e) => { const value = e.target.value; if (value === "" || Number(value) >= 0) { setUnitPrice(value); clearError("unit_price"); } }} placeholder="Enter unit price" />
+        </ValidatedField>
+        <ValidatedField label="Total Amount">
+          <Input value={totalAmount} placeholder="Calculated automatically" readOnly />
+        </ValidatedField>
+        <ValidatedField label="Supplier">
+          <Input value={supplier} onChange={(e) => setSupplier(e.target.value)} placeholder="Enter supplier" />
+        </ValidatedField>
+      </FormSection>
+
+      <FormSection
+        index={4}
+        title={t("admin.spare_stock.section_document", "Document & notes")}
+        description={t("admin.spare_stock.section_document_desc", "Purchase document, remarks and record status.")}
+        columns={2}
+      >
+        <ValidatedField label="Purchase Document" full={Boolean(previewUrl)}>
           <Input
             type="file"
             accept="image/*,.pdf,.doc,.docx"
             onChange={(e) => setDocumentFile(e.target.files?.[0] ?? null)}
           />
-        </div>
+        </ValidatedField>
         {previewUrl && (
-          <div className="md:col-span-2 flex items-center gap-3">
+          <div className="flex items-center gap-3 sm:col-span-full">
             <a
               href={previewUrl}
               target="_blank"
@@ -242,9 +347,61 @@ export default function SpareStockForm() {
             </div>
           </div>
         )}
-        <div><Label>Status</Label><Select value={isActive ? "true" : "false"} onChange={(value) => setIsActive(value === "true")} options={STATUS_OPTIONS} /></div>
-      </div>
-      <div className="flex justify-end gap-3"><Button type="submit" disabled={saving}>{saving ? "Saving..." : "Save"}</Button><Button type="button" variant="destructive" onClick={() => navigate(listPath)}>Cancel</Button></div>
-    </form>
-  </ComponentCard>;
+        <ValidatedField label="Remarks">
+          <Input value={remarks} onChange={(e) => setRemarks(e.target.value)} placeholder="Enter remarks" />
+        </ValidatedField>
+        <ValidatedField label="Status">
+          <Select value={isActive ? "true" : "false"} onChange={(value) => setIsActive(value === "true")} options={STATUS_OPTIONS} />
+        </ValidatedField>
+      </FormSection>
+    </div>
+  );
+
+  const actions = (
+    <>
+      <Button type="button" variant="outline" onClick={closeForm} className="rounded-lg">
+        {t("common.cancel")}
+      </Button>
+      <Button type="submit" disabled={saving} className="rounded-lg">
+        {saving ? (
+          <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white" aria-hidden />
+        ) : (
+          <Check className="h-4 w-4" aria-hidden />
+        )}
+        {saving ? "Saving..." : "Save"}
+      </Button>
+    </>
+  );
+
+  const title = isEdit ? "Edit Spare Stock Received" : "Add Spare Stock Received";
+
+  if (isDrawer) {
+    return (
+      <FormDrawer
+        open={open}
+        onOpenChange={(next) => {
+          if (!next) closeForm();
+        }}
+        title={title}
+        description={t("admin.spare_stock.drawer_desc", "Record a spare-parts purchase; it adds to current stock.")}
+        width="lg"
+        onSubmit={submit}
+        footer={actions}
+      >
+        {sections}
+      </FormDrawer>
+    );
+  }
+
+  return (
+    <ComponentCard title={title}>
+      <form onSubmit={submit} noValidate>
+        {sections}
+        {/* Sticky on phones so Save is always reachable */}
+        <div className="sticky bottom-0 z-10 -mx-4 mt-5 flex flex-col-reverse gap-2 border-t border-gray-100 bg-white/95 px-4 py-3 backdrop-blur sm:static sm:mx-0 sm:flex-row sm:justify-end sm:border-0 sm:bg-transparent sm:px-0 sm:py-0 dark:border-white/10 dark:bg-transparent [&>*]:w-full sm:[&>*]:w-auto">
+          {actions}
+        </div>
+      </form>
+    </ComponentCard>
+  );
 }

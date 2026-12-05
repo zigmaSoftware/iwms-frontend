@@ -1,4 +1,5 @@
 import { useTranslation } from "react-i18next";
+import { Languages } from "lucide-react";
 import { Button } from "../components/ui/button";
 import { GIcon } from "../components/ui/gicon";
 import {
@@ -38,6 +39,11 @@ type LanguageSwitcherProps = {
   className?: string;
   triggerClassName?: string;
   iconClassName?: string;
+  /** Select variant: show only the short code (EN / TA / HI) in the trigger;
+   *  the dropdown still lists the full language names. */
+  compact?: boolean;
+  /** Select variant: flat top-bar look (plain icon, no badge / rainbow border). */
+  plain?: boolean;
 };
 
 export const LanguageSwitcher: React.FC<LanguageSwitcherProps> = ({
@@ -45,6 +51,8 @@ export const LanguageSwitcher: React.FC<LanguageSwitcherProps> = ({
   className,
   triggerClassName,
   iconClassName,
+  compact = false,
+  plain = false,
 }) => {
   const { i18n, t } = useTranslation();
   const rawLanguage = i18n.resolvedLanguage || i18n.language || "en";
@@ -68,18 +76,32 @@ export const LanguageSwitcher: React.FC<LanguageSwitcherProps> = ({
         >
           <SelectTrigger
             className={cn(
-              "rainbow-border h-10 w-full gap-2 py-2 text-xs",
+              !plain && "rainbow-border",
+              "h-10 w-full gap-2 py-2 text-xs",
               triggerClassName
             )}
           >
             <div className="flex min-w-0 flex-1 items-center gap-2">
-              <span className={iconBadgeClass}>
-                <GIcon name="translate" className={iconClass} />
-              </span>
-              <SelectValue
-                className="min-w-0 truncate"
-                placeholder={t("common.language_en")}
-              />
+              {plain ? (
+                <Languages className="h-4 w-4 shrink-0 text-gray-500 dark:text-gray-400" aria-hidden />
+              ) : (
+                <span className={iconBadgeClass}>
+                  <GIcon name="translate" className={iconClass} />
+                </span>
+              )}
+              {compact ? (
+                <span
+                  className="shrink-0 font-bold tracking-wide"
+                  title={t(LANGUAGES.find((l) => l.value === current)?.labelKey ?? "common.language_en")}
+                >
+                  {current.toUpperCase()}
+                </span>
+              ) : (
+                <SelectValue
+                  className="min-w-0 truncate"
+                  placeholder={t("common.language_en")}
+                />
+              )}
             </div>
           </SelectTrigger>
           <SelectContent>

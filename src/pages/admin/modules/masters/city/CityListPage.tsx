@@ -1,22 +1,30 @@
 import type { CityRecord, CityWithRelations } from "./types";
-import { appendRouteQuery, createCrudRoutePaths } from "@/utils/routePaths";
-import { useEffect, useState, useMemo, useRef } from "react";
-import { useNavigate, useLocation } from "react-router-dom";
+import { lazy, Suspense, useEffect, useState, useMemo, useRef } from "react";
+import { useLocation } from "react-router-dom";
 import Swal from "@/lib/notify";
 import { confirmDeleteWithReason, withDeleteReason } from "@/utils/deleteReason";
 
-import { DataTable } from "@/components/common/SafeDataTable";
+import {
+  AddButton,
+  ColumnVisibilityMenu,
+  ExpandableDataTable,
+  ExportSlot,
+  PageHeader,
+  StatCard,
+  StatGrid,
+  useColumnVisibility,
+  type DetailField,
+} from "@/components/common/kit";
+import { Building2, CheckCircle2, CircleSlash, Map as MapIcon } from "lucide-react";
 import { Column } from "primereact/column";
-import { Button } from "primereact/button";
 import { FilterMatchMode } from "primereact/api";
 import { useTranslation } from "react-i18next";
 
-import "primereact/resources/themes/lara-light-cyan/theme.css";
+import "primereact/resources/themes/lara-light-indigo/theme.css";
 import "primereact/resources/primereact.min.css";
 import "primeicons/primeicons.css";
 
 import { ActionMenu } from "@/components/ui/ActionMenu";
-import { getEncryptedRoute } from "@/utils/routeCache";
 import { Switch } from "@/components/ui/switch";
 import { cityApi } from "@/helpers/admin";
 import { useCompanyProjectFilter } from "@/components/filters/useCompanyProjectFilter";
@@ -31,6 +39,9 @@ import {
   exportRecordsToExcel,
   getAdminScreenExcelFilename,
 } from "@/utils/exportExcel";
+
+// Add/Edit open in a slide-over; loaded on first open only.
+const CityForm = lazy(() => import("./CityForm"));
 
 const CITY_COLUMN_FIELDS: Record<string, string[]> = {
   country_name: ["country_id"],
@@ -54,6 +65,29 @@ export default function CityList() {
   const [isUpdating, setIsUpdating] = useState(false);
   const [pendingStatusId, setPendingStatusId] = useState<string | null>(null);
   const requestIdRef = useRef(0);
+  // Add/Edit drawer. `key` bumps on every open so the form starts fresh, and
+  // the form stays mounted after closing so its slide-out can play.
+  const [formDrawer, setFormDrawer] = useState<{
+    open: boolean;
+    id: string | null;
+    companyId: string | null;
+    projectId: string | null;
+    key: number;
+  }>({ open: false, id: null, companyId: null, projectId: null, key: 0 });
+  const openFormDrawer = (
+    id: string | null,
+    companyId: string | null,
+    selectedProjectId: string | null,
+  ) =>
+    setFormDrawer((current) => ({
+      open: true,
+      id,
+      companyId,
+      projectId: selectedProjectId,
+      key: current.key + 1,
+    }));
+  const closeFormDrawer = () =>
+    setFormDrawer((current) => ({ ...current, open: false }));
 
   const {
     filters,
@@ -82,57 +116,42 @@ export default function CityList() {
   const { companyId: companyUniqueId, projectId } = companyProject;
   const { companies, isSuperAdmin } = companyProject.selection;
 
-  const navigate = useNavigate();
+  const loadCities = async () => {
+    const requestId = ++requestIdRef.current;
+    setIsLoading(true);
+    try {
+      const params: Record<string, string> = {};
+      if (companyUniqueId) params.company_id = companyUniqueId;
+      if (projectId) params.project_id = projectId;
 
-  const { encMasters, encCities } = getEncryptedRoute();
-
-  const { newPath: cityNewPath, editPath: ENC_EDIT_PATH } =
-    createCrudRoutePaths(encMasters, encCities);
-  const ENC_NEW_PATH = (
-    companyId?: string | null,
-    selectedProjectId?: string | null,
-  ) =>
-    appendRouteQuery(cityNewPath, {
-      company_unique_id: companyId,
-      project_id: selectedProjectId,
-    });
+      const data = await cityApi.readAll({ params });
+      if (requestId !== requestIdRef.current) return;
+      setAllCities(data as CityRecord[]);
+    } catch (error) {
+      if (requestId !== requestIdRef.current) return;
+      const errorData = (error as { response?: { data?: unknown } })?.response
+        ?.data;
+      Swal.fire({
+        icon: "error",
+        title: t("common.error"),
+        text: String(errorData ?? error),
+      });
+    } finally {
+      if (requestId === requestIdRef.current) setIsLoading(false);
+    }
+  };
 
   useEffect(() => {
     if (isSuperAdmin && companies.length === 0) return;
     if (!companyUniqueId && !isSuperAdmin) return;
 
-    let mounted = true;
-
-    const loadCities = async () => {
-      const requestId = ++requestIdRef.current;
-      setIsLoading(true);
-      try {
-        const params: Record<string, string> = {};
-        if (companyUniqueId) params.company_id = companyUniqueId;
-        if (projectId) params.project_id = projectId;
-
-        const data = await cityApi.readAll({ params });
-        if (!mounted || requestId !== requestIdRef.current) return;
-        setAllCities(data as CityRecord[]);
-      } catch (error) {
-        if (!mounted || requestId !== requestIdRef.current) return;
-        const errorData = (error as { response?: { data?: unknown } })?.response
-          ?.data;
-        Swal.fire({
-          icon: "error",
-          title: t("common.error"),
-          text: String(errorData ?? error),
-        });
-      } finally {
-        if (mounted && requestId === requestIdRef.current) setIsLoading(false);
-      }
-    };
-
     void loadCities();
 
     return () => {
-      mounted = false;
+      // Drop the in-flight response (same as the old `mounted` flag).
+      requestIdRef.current += 1;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [t, companyUniqueId, projectId, isSuperAdmin, companies.length]);
 
   // Company/project scoping is now applied server-side (tenant users are
@@ -176,8 +195,19 @@ export default function CityList() {
             : item,
         ),
       );
+      Swal.fire({
+        icon: "success",
+        title: t("common.updated_success"),
+        timer: 1500,
+        showConfirmButton: false,
+      });
     } catch (error) {
       console.error("Status update failed:", error);
+      Swal.fire({
+        icon: "error",
+        title: t("common.error"),
+        text: t("common.update_status_failed"),
+      });
     } finally {
       setPendingStatusId(null);
       setIsUpdating(false);
@@ -221,15 +251,15 @@ export default function CityList() {
   const actionTemplate = (city: CityRecord) => (
     <div className="flex justify-center">
       <ActionMenu
-        onEdit={() =>
-          navigate(ENC_EDIT_PATH(city.unique_id), {
-            state: {
-              city,
-              companyUniqueId: city.company_id ?? city.company_unique_id,
-              projectId: city.project_id ?? city.project_unique_id,
-            },
-          })
-        }
+        onEdit={() => {
+          const companyId = city.company_id ?? city.company_unique_id;
+          const recordProjectId = city.project_id ?? city.project_unique_id;
+          openFormDrawer(
+            String(city.unique_id),
+            companyId != null ? String(companyId) : null,
+            recordProjectId != null ? String(recordProjectId) : null,
+          );
+        }}
         onDelete={() => void handleDelete(String(city.unique_id))}
       />
     </div>
@@ -238,38 +268,95 @@ export default function CityList() {
   const indexTemplate = (_: CityRecord, { rowIndex }: { rowIndex: number }) =>
     rowIndex + 1;
 
+  // ===========================
+  //   Toolbar: optional columns + Export slot in the page header
+  // ===========================
+  const columnState = useColumnVisibility(
+    "cities",
+    useMemo(
+      () => [
+        { key: "name", label: t("admin.nav.city"), locked: true },
+        { key: "location", label: t("common.location") },
+        { key: "is_active", label: t("common.status"), locked: true },
+      ],
+      [t],
+    ),
+  );
+  const [exportSlot, setExportSlot] = useState<HTMLDivElement | null>(null);
+
+  // ===========================
+  //   Detail panel (fields not in the main row)
+  // ===========================
+  const locationInRow = columnState.isVisible("location");
+  const detailFields: DetailField<CityWithRelations>[] = [
+    { key: "country", label: t("admin.nav.country"), group: t("common.location"), value: (row) => cap(row.country_name ?? undefined), hidden: !showCol("country_name") || locationInRow },
+    { key: "state", label: t("admin.nav.state"), group: t("common.location"), value: (row) => cap(row.state_name ?? undefined), hidden: !showCol("state_name") || locationInRow },
+    { key: "district", label: t("admin.nav.district"), group: t("common.location"), value: (row) => cap(row.district_name ?? undefined), hidden: !showCol("district_name") || locationInRow },
+    { key: "company", label: t("common.company"), group: t("common.ui_kit.details"), value: (row) => row.company_name },
+    { key: "project", label: t("common.project"), group: t("common.ui_kit.details"), value: (row) => row.project_name },
+  ];
+
+  const allCityRows = cities as CityWithRelations[];
+  const activeCount = allCityRows.filter((row) => row.is_active).length;
+  const districtCount = new Set(
+    allCityRows.map((row) => row.district_name).filter(Boolean),
+  ).size;
+
   return (
-    <div className="p-3">
-      <div className="flex min-w-0 flex-wrap items-start justify-between gap-3 mb-4">
-        <div className="min-w-0 flex-1">
-          <h1 className="text-2xl font-semibold text-gray-800 mb-1">
-            {t("admin.nav.city")}
-          </h1>
-          <p className="text-sm text-gray-500">
-            {t("common.manage_item_records", { item: t("admin.nav.city") })}
-          </p>
-        </div>
+    <div className="p-3 sm:p-4">
+      <PageHeader
+        title={t("admin.nav.city")}
+        subtitle={t("common.manage_item_records", { item: t("admin.nav.city") })}
+        actions={
+          <>
+            <ExportSlot slotRef={setExportSlot} />
+            <Can action="add">
+              <AddButton
+                label={t("common.add_item", { item: t("admin.nav.city") })}
+                onClick={() => openFormDrawer(null, companyUniqueId, projectId)}
+              />
+            </Can>
+          </>
+        }
+      />
 
-        <div className="flex items-center gap-3">
-          <Can action="add">
-            <Button
-              label={t("common.add_item", { item: t("admin.nav.city") })}
-              icon="pi pi-plus"
-              className="p-button-success"
-              onClick={() =>
-                navigate(ENC_NEW_PATH(companyUniqueId, projectId), {
-                  state: {
-                    companyUniqueId,
-                    projectId,
-                  },
-                })
-              }
-            />
-          </Can>
-        </div>
-      </div>
+      <StatGrid>
+        <StatCard
+          index={0}
+          icon={Building2}
+          tone="primary"
+          label={`${t("common.ui_kit.total")} · ${t("admin.nav.city")}`}
+          value={allCityRows.length}
+          loading={isLoading && allCityRows.length === 0}
+        />
+        <StatCard
+          index={1}
+          icon={CheckCircle2}
+          tone="secondary"
+          label={t("common.ui_kit.active")}
+          value={activeCount}
+          loading={isLoading && allCityRows.length === 0}
+        />
+        <StatCard
+          index={2}
+          icon={CircleSlash}
+          tone="amber"
+          label={t("common.ui_kit.inactive")}
+          value={allCityRows.length - activeCount}
+          loading={isLoading && allCityRows.length === 0}
+          trendTone={allCityRows.length - activeCount > 0 ? "amber" : "neutral"}
+        />
+        <StatCard
+          index={3}
+          icon={MapIcon}
+          tone="blue"
+          label={t("admin.nav.district")}
+          value={districtCount}
+          loading={isLoading && allCityRows.length === 0}
+        />
+      </StatGrid>
 
-      <DataTable
+      <ExpandableDataTable<CityWithRelations>
         header={
           <FilterBar
             searchValue={globalFilterValue}
@@ -281,7 +368,7 @@ export default function CityList() {
         }
         filterPanel={combineFilters(companyProject, statusFilter)}
         loadExportRows={async () => getFilteredExportRows()}
-        value={cities}
+        value={allCityRows}
         dataKey="unique_id"
         paginator
         rows={10}
@@ -303,13 +390,25 @@ export default function CityList() {
           "project_name",
         ]}
         className="p-datatable-sm"
+        detailFields={detailFields}
+        documentsSlot={exportSlot}
+        toolbarExtras={<ColumnVisibilityMenu state={columnState} compact />}
+        onRefresh={() => loadCities()}
       >
         <Column
           header={t("common.s_no")}
           body={indexTemplate}
-          style={{ width: "80px" }}
+          style={{ width: "4.5rem" }}
         />
-        {locationColumn<CityWithRelations>({
+        {showCol("name") && (
+          <Column
+            field="name"
+            header={t("admin.nav.city")}
+            body={(r: CityWithRelations) => <span className="font-semibold">{cap(r.name)}</span>}
+            sortable
+          />
+        )}
+        {locationInRow && locationColumn<CityWithRelations>({
           header: t("common.location"),
           levels: [
             showCol("country_name") && {
@@ -326,21 +425,37 @@ export default function CityList() {
             },
           ],
         })}
-        {showCol("name") && (
+        {showCol("is_active") && (
           <Column
-            field="name"
-            header={t("admin.nav.city")}
-            body={(r) => cap(r.name)}
-            sortable
-            filter
-            showFilterMatchModes={false}
+            header={t("common.status")}
+            body={statusTemplate}
+            style={{ width: "7.5rem" }}
           />
         )}
-        {showCol("is_active") && (
-          <Column header={t("common.status")} body={statusTemplate} />
-        )}
-        <Column header={t("common.actions")} body={actionTemplate} />
-      </DataTable>
+        <Column
+          header={t("common.actions")}
+          body={actionTemplate}
+          style={{ width: "6.5rem", textAlign: "center" }}
+        />
+      </ExpandableDataTable>
+
+      {formDrawer.key > 0 && (
+        <Suspense fallback={null}>
+          <CityForm
+            key={formDrawer.key}
+            variant="drawer"
+            open={formDrawer.open}
+            recordId={formDrawer.id}
+            initialCompanyId={formDrawer.companyId}
+            initialProjectId={formDrawer.projectId}
+            onCancel={closeFormDrawer}
+            onSaved={() => {
+              closeFormDrawer();
+              void loadCities();
+            }}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

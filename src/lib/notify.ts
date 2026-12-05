@@ -1,4 +1,8 @@
+import type { CSSProperties } from "react";
+
 import { toast } from "@/components/ui/sonner";
+
+const DEFAULT_TOAST_DURATION = 4000;
 
 export type NotificationIcon = "success" | "error" | "warning" | "info" | "question";
 
@@ -88,9 +92,18 @@ function showToast(options: NotifyOptions) {
   const title = toText(options.title);
   const description = getDescription(options);
   const message = title || description || "Notification";
+  // Errors stay a little longer so they can be read; the CSS progress bar
+  // (index.css, [data-sonner-toast]::after) runs for the same duration.
+  const duration =
+    typeof options.timer === "number" && options.timer > 0
+      ? options.timer
+      : options.icon === "error"
+        ? 6000
+        : DEFAULT_TOAST_DURATION;
   const toastOptions = {
     description: title ? description || undefined : undefined,
-    duration: options.timer,
+    duration,
+    style: { "--iwms-toast-duration": `${duration}ms` } as CSSProperties,
   };
 
   switch (options.icon) {

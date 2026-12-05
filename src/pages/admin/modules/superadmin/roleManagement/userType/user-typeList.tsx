@@ -1,21 +1,24 @@
-import { createCrudRoutePaths } from "@/utils/routePaths";
-import { useEffect, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import Swal from "@/lib/notify";
 import { confirmDeleteWithReason, withDeleteReason } from "@/utils/deleteReason";
 
-import { DataTable } from "@/components/common/SafeDataTable";
+import {
+  AddButton,
+  ExportSlot,
+  PageHeader,
+  StatCard,
+  StatGrid, ExpandableDataTable
+} from "@/components/common/kit";
+import { CheckCircle2, CircleSlash, UserCog } from "lucide-react";
 import { Column } from "primereact/column";
-import { Button } from "primereact/button";
 import type { DataTablePageEvent, DataTableSortEvent, SortOrder } from "primereact/datatable";
 import { useTranslation } from "react-i18next";
 
-import "primereact/resources/themes/lara-light-cyan/theme.css";
+import "primereact/resources/themes/lara-light-indigo/theme.css";
 import "primereact/resources/primereact.min.css";
 import "primeicons/primeicons.css";
 
 import { ActionMenu } from "@/components/ui/ActionMenu";
-import { getEncryptedRoute } from "@/utils/routeCache";
 import { Switch } from "@/components/ui/switch";
 
 import type { UserType } from "../../screenManagement/shared/admin.types";
@@ -24,11 +27,12 @@ import { userTypeApi } from "@/helpers/admin";
 import { FilterBar } from "@/components/common/FilterBar";
 import { useFilterBarFilters } from "@/hooks/useFilterBarFilters";
 import { combineFilters } from "@/components/filters/useOptionFilter";
-import { exportRecordsToExcel, getAdminScreenExcelFilename } from "@/utils/exportExcel";
 import { Can } from "@/contexts/ScreenPermissionContext";
 import { useScreenAccess } from "@/contexts/screenPermission";
 
-const USER_TYPE_SEARCH_FIELDS = ["name"];
+// Add/Edit open in a slide-over; loaded on first open only.
+const UserTypeForm = lazy(() => import("./user-typeForm"));
+
 const SORTABLE_FIELDS = new Set(["name"]);
 
 const toRecordList = (value: unknown): UserType[] => {
@@ -60,14 +64,18 @@ export default function UserTypePage() {
     statusFilter,
   } = useFilterBarFilters();
 
-  const navigate = useNavigate();
   const { canEdit } = useScreenAccess();
-  const { encAdmins, encUserType } = getEncryptedRoute();
-
-  const { newPath: ENC_NEW_PATH, editPath: ENC_EDIT_PATH } = createCrudRoutePaths(
-    encAdmins,
-    encUserType,
-  );
+  // Add/Edit drawer: `key` bumps on every open so the form starts fresh; the
+  // form stays mounted after closing so its slide-out can play.
+  const [formDrawer, setFormDrawer] = useState<{ open: boolean; id: string | null; key: number }>({
+    open: false,
+    id: null,
+    key: 0,
+  });
+  const openFormDrawer = (id: string | null) =>
+    setFormDrawer((current) => ({ open: true, id, key: current.key + 1 }));
+  const closeFormDrawer = () => setFormDrawer((current) => ({ ...current, open: false }));
+  const [exportSlot, setExportSlot] = useState<HTMLDivElement | null>(null);
 
   const ordering = sortField && SORTABLE_FIELDS.has(sortField)
     ? `${sortOrder === -1 ? "-" : ""}${sortField}`
@@ -107,6 +115,9 @@ export default function UserTypePage() {
       if (requestId === requestIdRef.current) setIsLoading(false);
     }
   };
+
+  const reloadCurrentPage = () =>
+    loadRows(first / rowsPerPage + 1, rowsPerPage, searchTerm, statusValue, ordering);
 
   useEffect(() => {
     void loadRows(first / rowsPerPage + 1, rowsPerPage, searchTerm, statusValue, ordering);
@@ -160,7 +171,7 @@ export default function UserTypePage() {
   const actionTemplate = (row: UserType) => (
     <div className="flex justify-center">
       <ActionMenu
-        onEdit={() => navigate(ENC_EDIT_PATH(row.unique_id))}
+        onEdit={() => openFormDrawer(row.unique_id)}
         onDelete={() => void handleDelete(row.unique_id)}
       />
     </div>
@@ -178,6 +189,12 @@ export default function UserTypePage() {
           item.unique_id === row.unique_id ? { ...item, is_active: checked } : item
         )
       );
+      Swal.fire({
+        icon: "success",
+        title: t("common.updated_success"),
+        timer: 1500,
+        showConfirmButton: false,
+      });
     } catch {
       Swal.fire(t("common.error"), t("common.update_status_failed"), "error");
     } finally {
@@ -222,78 +239,125 @@ export default function UserTypePage() {
     />
   );
 
+  const activeOnPage = userTypes.filter((row) => row.is_active).length;
+
   return (
-    <div className="px-3 py-3 w-full ">
-        {/* Header */}
-        <div className="flex min-w-0 flex-wrap items-start justify-between gap-3 mb-4">
-          <div className="min-w-0 flex-1">
-            <h1 className="text-2xl font-semibold text-gray-800 mb-1">
-              {t("admin.nav.user_type")}
-            </h1>
-            <p className="text-sm text-gray-500">
-              {t("common.manage_item_records", {
-                item: t("admin.nav.user_type"),
-              })}
-            </p>
-          </div>
+    <div className="p-3 sm:p-4">
+      <PageHeader
+        title={t("admin.nav.user_type")}
+        subtitle={t("common.manage_item_records", { item: t("admin.nav.user_type") })}
+        actions={
+          <>
+            <ExportSlot slotRef={setExportSlot} />
+            <Can action="add">
+              <AddButton
+                label={t("common.add_item", { item: t("admin.nav.user_type") })}
+                onClick={() => openFormDrawer(null)}
+              />
+            </Can>
+          </>
+        }
+      />
 
-          <Can action="add">
-            <Button
-              label={t("common.add_item", { item: t("admin.nav.user_type") })}
-              icon="pi pi-plus"
-              className="p-button-success"
-              onClick={() => navigate(ENC_NEW_PATH)}
-            />
-          </Can>
-        </div>
-
-        <DataTable
-          filterPanel={combineFilters(statusFilter)}
-          onServerExport={onServerExport}
-          value={userTypes}
-          dataKey="unique_id"
-          lazy
-          paginator
-          first={first}
-          rows={rowsPerPage}
-          totalRecords={totalRecords}
-          onPage={onPage}
-          sortField={sortField}
-          sortOrder={sortOrder}
-          onSort={onSort}
+      <StatGrid className="xl:grid-cols-3">
+        <StatCard
+          index={0}
+          icon={UserCog}
+          tone="primary"
+          label={`${t("common.ui_kit.total")} · ${t("admin.nav.user_type")}`}
+          value={totalRecords}
+          loading={isLoading && totalRecords === 0}
+          trend={t("common.ui_kit.across_all_pages")}
+        />
+        <StatCard
+          index={1}
+          icon={CheckCircle2}
+          tone="secondary"
+          label={t("common.ui_kit.active")}
+          value={activeOnPage}
           loading={isLoading}
-          rowsPerPageOptions={[5, 10, 25, 50]}
-          header={header}
-          emptyMessage={t("common.no_items_found", {
-            item: t("admin.nav.user_type"),
-          })}
-          stripedRows
-          showGridlines
-          className="p-datatable-sm"
-        >
-          <Column
-            header={t("common.s_no")}
-            body={indexTemplate}
-            style={{ width: "80px" }}
-          />
-          <Column
-            field="name"
-            header={t("admin.nav.user_type")}
-            sortable={SORTABLE_FIELDS.has("name")}
-            style={{ minWidth: "200px" }}
-          />
-          <Column
-            header={t("common.status")}
-            body={statusTemplate}
-            style={{ width: "150px" }}
-          />
-          <Column
-            header={t("common.actions")}
-            body={actionTemplate}
-            style={{ width: "150px" }}
-          />
-        </DataTable>
+          trend={t("common.ui_kit.on_this_page")}
+        />
+        <StatCard
+          index={2}
+          icon={CircleSlash}
+          tone="amber"
+          label={t("common.ui_kit.inactive")}
+          value={userTypes.length - activeOnPage}
+          loading={isLoading}
+          trend={t("common.ui_kit.on_this_page")}
+          trendTone={userTypes.length - activeOnPage > 0 ? "amber" : "neutral"}
+        />
+      </StatGrid>
 
+      {/* Name + status only, so there's nothing for an expand panel: plain
+          table with the modern toolbar. */}
+      <ExpandableDataTable<UserType>
+        fitWidth
+        paginatorTemplate="CurrentPageReport RowsPerPageDropdown FirstPageLink PrevPageLink PageLinks NextPageLink LastPageLink"
+        filterPanel={combineFilters(statusFilter)}
+        onServerExport={onServerExport}
+        value={userTypes}
+        dataKey="unique_id"
+        lazy
+        paginator
+        first={first}
+        rows={rowsPerPage}
+        totalRecords={totalRecords}
+        onPage={onPage}
+        sortField={sortField}
+        sortOrder={sortOrder}
+        onSort={onSort}
+        loading={isLoading}
+        rowsPerPageOptions={[5, 10, 25, 50]}
+        header={header}
+        emptyMessage={t("common.no_items_found", {
+          item: t("admin.nav.user_type"),
+        })}
+        stripedRows
+        showGridlines
+        className="p-datatable-sm"
+        documentsSlot={exportSlot}
+        onRefresh={() => reloadCurrentPage()}
+      >
+        <Column
+          header={t("common.s_no")}
+          body={indexTemplate}
+          style={{ width: "4.5rem" }}
+        />
+        <Column
+          field="name"
+          header={t("admin.nav.user_type")}
+          sortable={SORTABLE_FIELDS.has("name")}
+          body={(row: UserType) => <span className="font-semibold">{row.name}</span>}
+        />
+        <Column
+          header={t("common.status")}
+          body={statusTemplate}
+          style={{ width: "7.5rem" }}
+        />
+        <Column
+          header={t("common.actions")}
+          body={actionTemplate}
+          style={{ width: "6.5rem", textAlign: "center" }}
+        />
+      </ExpandableDataTable>
+
+      {formDrawer.key > 0 && (
+        <Suspense fallback={null}>
+          <UserTypeForm
+            key={formDrawer.key}
+            variant="drawer"
+            open={formDrawer.open}
+            recordId={formDrawer.id}
+            onCancel={closeFormDrawer}
+            onSaved={() => {
+              closeFormDrawer();
+              void reloadCurrentPage();
+            }}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

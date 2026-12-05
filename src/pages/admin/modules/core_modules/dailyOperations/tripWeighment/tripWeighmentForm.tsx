@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
-import { useLocation, useNavigate, useParams } from "react-router-dom";
 import Swal from "@/lib/notify";
 import { useTranslation } from "react-i18next";
-import ComponentCard from "@/components/common/ComponentCard";
 import { EvidenceImagePreview } from "@/components/common/EvidenceImagePreview";
-import Label from "@/components/form/Label";
+import { FormDrawer, FormSection, PageHeader, ValidatedField, useDrawerForm, type DrawerFormProps } from "@/components/common/kit";
 import Select from "@/components/form/Select";
 import { Input } from "@/components/ui/input";
+import { Button } from "@/components/ui/button";
+import { ArrowLeft, Check } from "lucide-react";
 import { api } from "@/api";
 import { dailyTripAssignmentApi, tripWeighmentApi } from "@/helpers/admin";
 import { useCompanyProjectSelection } from "@/hooks/useCompanyProjectSelection";
@@ -158,22 +158,21 @@ const OCR_FILLED_CLASS = "border-teal-400 bg-teal-50 dark:bg-teal-950";
 
 function InfoRow({ label, value }: { label: string; value: string }) {
   return (
-    <div>
-      <Label>{label}</Label>
-      <div className="mt-1 px-3 py-2 bg-gray-50 border border-gray-200 rounded-lg text-sm text-gray-700 min-h-[38px] dark:bg-gray-900 dark:border-gray-700 dark:text-gray-200">
+    <ValidatedField label={label}>
+      <div className="px-3 py-2 bg-gray-50 border border-gray-200 rounded-lg text-sm text-gray-700 min-h-[38px] dark:bg-gray-900 dark:border-gray-700 dark:text-gray-200">
         {value || <span className="text-gray-400 italic">—</span>}
       </div>
-    </div>
+    </ValidatedField>
   );
 }
 
-export default function TripWeighmentForm() {
+export default function TripWeighmentForm(props: DrawerFormProps = {}) {
   const { t } = useTranslation();
-  const navigate = useNavigate();
-  const location = useLocation();
-  const routeState = location.state as { companyUniqueId?: string; projectId?: string } | null;
-  const { id } = useParams<{ id?: string }>();
-  const isEdit = Boolean(id);
+  const { encScheduleOperations, encTripWeighment } = getEncryptedRoute();
+  const { listPath: LIST_PATH } = createCrudRoutePaths(encScheduleOperations, encTripWeighment);
+  // Page (routed) or right-hand sheet (from the list): same form either way.
+  const drawerForm = useDrawerForm(props, LIST_PATH);
+  const { routeState, id, isEdit } = drawerForm;
 
   const { companyUniqueId, projectId, projects, companies, isSuperAdmin, setProjectId, onCompanyChange } =
     useCompanyProjectSelection({
@@ -181,9 +180,6 @@ export default function TripWeighmentForm() {
       initialCompanyId: routeState?.companyUniqueId,
       initialProjectId: routeState?.projectId,
     });
-
-  const { encScheduleOperations, encTripWeighment } = getEncryptedRoute();
-  const { listPath: LIST_PATH } = createCrudRoutePaths(encScheduleOperations, encTripWeighment);
 
   const [tripDate, setTripDate] = useState(todayIso());
   const [tripId, setTripId] = useState("");
@@ -196,6 +192,10 @@ export default function TripWeighmentForm() {
 
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
+  // Inline markers for the checks in handleSubmit (the same messages also
+  // show as a toast); submitAttempts re-shakes an unchanged error.
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [submitAttempts, setSubmitAttempts] = useState(0);
 
   /* ── edit: the weighment being edited ── */
   const [record, setRecord] = useState<TripWeighmentRecord | null>(null);
@@ -321,6 +321,12 @@ export default function TripWeighmentForm() {
 
   const setField = <K extends keyof FormState>(key: K, val: FormState[K]) => {
     setForm((prev) => ({ ...prev, [key]: val }));
+    setFieldErrors((prev) => {
+      if (!prev[key]) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
     setOcrFilled((prev) => {
       if (!prev.has(key)) return prev;
       const next = new Set(prev);
@@ -433,6 +439,12 @@ export default function TripWeighmentForm() {
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     const fail = (msg: string) => Swal.fire(t("common.error"), msg, "error");
+    const failOn = (key: string, msg: string) => {
+      setFieldErrors({ [key]: msg });
+      setSubmitAttempts((count) => count + 1);
+      return fail(msg);
+    };
+    setFieldErrors({});
 
     if (detailsOnly && record) {
       setSaving(true);
@@ -445,7 +457,7 @@ export default function TripWeighmentForm() {
         if (slipImage) payload.append("slip_image", slipImage);
         await tripWeighmentApi.uploadUpdate(record.unique_id, payload, { params: scopeParams });
         await Swal.fire({ title: t("common.success"), text: "Weighment details updated.", icon: "success", timer: 1500, showConfirmButton: false });
-        navigate(LIST_PATH, { state: { companyUniqueId, projectId } });
+        drawerForm.finish({ companyUniqueId, projectId });
       } catch (err) {
         fail(extractError(err));
       } finally {
@@ -454,13 +466,14 @@ export default function TripWeighmentForm() {
       return;
     }
 
-    if (!isEdit && (!companyUniqueId || !projectId)) return fail("Please select a company and project.");
-    if (!tripId || !state) return fail("Select the trip that was weighed.");
-    if (state.has_plant_weighment) return fail("This trip is already weighed at the plant.");
-    if (netFromTicket && gross! <= tare!) return fail("Gross weight must be more than the tare weight.");
-    if (net === null || !(net > 0)) return fail("Enter gross and tare weight, or the net weight.");
+    if (!isEdit && (!companyUniqueId || !projectId)) return failOn("project", "Please select a company and project.");
+    if (!tripId || !state) return failOn("trip", "Select the trip that was weighed.");
+    if (state.has_plant_weighment) return failOn("trip", "This trip is already weighed at the plant.");
+    if (netFromTicket && gross! <= tare!) return failOn("gross_weight_kg", "Gross weight must be more than the tare weight.");
+    if (net === null || !(net > 0)) return failOn("net_weight_kg", "Enter gross and tare weight, or the net weight.");
     if (allocated === null || allocated <= 0)
-      return fail(
+      return failOn(
+        "net_weight_kg",
         `Net weight must be more than ${[
           previousNet ? `the previous weighment's ${kg(previousNet)}` : "",
           existingWeight ? `${kg(existingWeight)} of bins that already have a weight` : "",
@@ -469,7 +482,7 @@ export default function TripWeighmentForm() {
           .join(" + ")}.` +
           (previousNet ? " If the vehicle was unloaded since then, untick 'Vehicle still carries the previous load'." : ""),
       );
-    if (coveredBins.length === 0) return fail("Select at least one collected bin for this weighment.");
+    if (coveredBins.length === 0) return failOn("bins", "Select at least one collected bin for this weighment.");
 
     setSaving(true);
     try {
@@ -500,7 +513,7 @@ export default function TripWeighmentForm() {
         timer: 1800,
         showConfirmButton: false,
       });
-      navigate(LIST_PATH, { state: { companyUniqueId, projectId } });
+      drawerForm.finish({ companyUniqueId, projectId });
     } catch (err) {
       fail(extractError(err));
     } finally {
@@ -519,39 +532,61 @@ export default function TripWeighmentForm() {
         ? "Filled from the vehicle master."
         : "Filled from this vehicle's last weighment (not set in the vehicle master).";
 
-  return (
-    <div className="p-3">
-      <form onSubmit={handleSubmit} className="space-y-6">
-        <div className="flex min-w-0 flex-wrap items-start justify-between gap-3">
-          <div className="min-w-0 flex-1">
-            <h1 className="text-xl font-bold text-gray-800 dark:text-gray-100">
-              {isEdit ? `Edit Weighment ${record?.unique_id ?? ""}` : "Weighbridge Weighment Entry"}
-            </h1>
-            <p className="text-sm text-gray-500 mt-0.5">
-              {isEdit
-                ? "Saving re-splits the weight over the bins with the new values."
-                : "Enter the weighbridge reading for a trip. The weight is split equally over the secondary bins it covers."}
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => navigate(LIST_PATH)}
-            className="text-sm text-gray-500 hover:text-gray-700 border border-gray-200 rounded-lg px-4 py-2"
-          >
-            ← Back to List
-          </button>
-        </div>
+  const err = (key: string) => fieldErrors[key] || undefined;
+  const submitDisabled = saving || (detailsOnly ? !record : !state || blocked || pending.length === 0);
+  const backToList = () => drawerForm.cancel();
 
-        <ComponentCard title="Trip">
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+  const title = isEdit
+    ? `${t("admin.trip_weighment.edit_title", "Edit Weighment")} ${record?.unique_id ?? ""}`
+    : t("admin.trip_weighment.entry_title", "Weighbridge Weighment Entry");
+  const subtitle = isEdit
+    ? t("admin.trip_weighment.edit_subtitle", "Saving re-splits the weight over the bins with the new values.")
+    : t(
+        "admin.trip_weighment.entry_subtitle",
+        "Enter the weighbridge reading for a trip. The weight is split equally over the secondary bins it covers.",
+      );
+
+  const formBody = (
+      <form onSubmit={handleSubmit} noValidate className="space-y-3 sm:space-y-4">
+        {!drawerForm.isDrawer && (
+          <PageHeader
+          className="sm:mb-4"
+          title={
+            isEdit
+              ? `${t("admin.trip_weighment.edit_title", "Edit Weighment")} ${record?.unique_id ?? ""}`
+              : t("admin.trip_weighment.entry_title", "Weighbridge Weighment Entry")
+          }
+          subtitle={
+            isEdit
+              ? t("admin.trip_weighment.edit_subtitle", "Saving re-splits the weight over the bins with the new values.")
+              : t(
+                  "admin.trip_weighment.entry_subtitle",
+                  "Enter the weighbridge reading for a trip. The weight is split equally over the secondary bins it covers.",
+                )
+          }
+          actions={
+            <Button type="button" variant="outline" onClick={backToList} className="rounded-lg">
+              <ArrowLeft className="h-4 w-4" aria-hidden />
+              {t("admin.trip_weighment.back_to_list", "Back to List")}
+            </Button>
+          }
+        />
+
+        )}
+
+        <FormSection
+          index={1}
+          title={t("admin.trip_weighment.section_trip", "Trip")}
+          description={t("admin.trip_weighment.section_trip_desc", "The project, date and trip that was weighed.")}
+          columns={2}
+          hasError={Boolean(fieldErrors.project || fieldErrors.trip)}
+        >
             {isSuperAdmin && (
-              <div>
-                <Label>Company <span className="text-red-500">*</span></Label>
+              <ValidatedField label="Company" required>
                 <Select options={companies} value={companyUniqueId || ""} onChange={(v) => onCompanyChange(v)} placeholder="Select company" disabled={isEdit} />
-              </div>
+              </ValidatedField>
             )}
-            <div>
-              <Label>Project <span className="text-red-500">*</span></Label>
+            <ValidatedField label="Project" required error={err("project")} shakeSignal={submitAttempts}>
               <Select
                 options={projects}
                 value={projectId || ""}
@@ -559,13 +594,11 @@ export default function TripWeighmentForm() {
                 placeholder="Select project"
                 disabled={isEdit || (!companyUniqueId && !isSuperAdmin) || projects.length === 0}
               />
-            </div>
-            <div>
-              <Label>Trip Date <span className="text-red-500">*</span></Label>
+            </ValidatedField>
+            <ValidatedField label="Trip Date" required>
               <Input type="date" value={tripDate} max={todayIso()} onChange={(e) => setTripDate(e.target.value)} disabled={isEdit} />
-            </div>
-            <div>
-              <Label>Trip <span className="text-red-500">*</span></Label>
+            </ValidatedField>
+            <ValidatedField label="Trip" required error={err("trip")} shakeSignal={submitAttempts}>
               <Select
                 options={tripOptions}
                 value={tripId}
@@ -575,7 +608,7 @@ export default function TripWeighmentForm() {
                 }
                 disabled={isEdit || loadingTrips || !companyUniqueId || !projectId}
               />
-            </div>
+            </ValidatedField>
             {state && (
               <>
                 <InfoRow label="Vehicle" value={state.vehicle_no ?? ""} />
@@ -595,27 +628,33 @@ export default function TripWeighmentForm() {
                 />
               </>
             )}
-          </div>
           {detailsOnly && (
-            <p className="mt-4 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-sm text-blue-800">
+            <p className="sm:col-span-full rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-sm text-blue-800 dark:border-blue-500/30 dark:bg-blue-500/10 dark:text-blue-200">
               This is not the trip's latest weighment — later weighments subtracted its weight, so only the weighbridge
               name, ticket no., remarks and slip photo can be changed here. To change the weight, edit or delete the later
               weighments first.
             </p>
           )}
           {blocked && (
-            <p className="mt-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
+            <p className="sm:col-span-full rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
               This trip is already weighed at the plant. Delete that weighment from the list first if it needs correcting.
             </p>
           )}
-        </ComponentCard>
+        </FormSection>
 
         {state && !blocked && (
-          <ComponentCard title="Weighbridge Reading">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div className="md:col-span-2">
-                <Label>Weighbridge Slip Photo</Label>
-                <div className="mt-1 grid grid-cols-1 gap-3 md:grid-cols-[1fr_auto]">
+          <FormSection
+            index={2}
+            title={t("admin.trip_weighment.section_reading", "Weighbridge Reading")}
+            description={t(
+              "admin.trip_weighment.section_reading_desc",
+              "Slip photo, where it was weighed, and the gross/tare or net weight.",
+            )}
+            columns={2}
+            hasError={Boolean(fieldErrors.gross_weight_kg || fieldErrors.net_weight_kg)}
+          >
+              <ValidatedField label="Weighbridge Slip Photo" full>
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-[1fr_auto]">
                   <div>
                     <Input
                       type="file"
@@ -678,11 +717,10 @@ export default function TripWeighmentForm() {
                     <EvidenceImagePreview url={slipPreviewUrl ?? record?.slip_image_url ?? null} label="Weighbridge slip" />
                   </div>
                 </div>
-              </div>
+              </ValidatedField>
 
-              <div className="md:col-span-2">
-                <Label>Where was it weighed? <span className="text-red-500">*</span></Label>
-                <div role="radiogroup" className="mt-1 grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <ValidatedField label="Where was it weighed?" required full>
+                <div role="radiogroup" className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   {(Object.keys(WEIGHMENT_TYPE_LABELS) as WeighmentType[]).map((type) => (
                     <button
                       key={type}
@@ -706,36 +744,35 @@ export default function TripWeighmentForm() {
                     </button>
                   ))}
                 </div>
-              </div>
+              </ValidatedField>
 
-              <div>
-                <Label>Weighbridge Name</Label>
+              <ValidatedField label="Weighbridge Name">
                 <Input
                   value={form.weighbridge_name}
                   onChange={(e) => setField("weighbridge_name", e.target.value)}
                   className={ocrClass("weighbridge_name")}
                   placeholder={isPlant ? "e.g. Plant weighbridge" : "e.g. Sri Murugan Weighbridge"}
                 />
-              </div>
-              <div>
-                <Label>Ticket No.</Label>
+              </ValidatedField>
+              <ValidatedField label="Ticket No.">
                 <Input className={ocrClass("ticket_no")} value={form.ticket_no} onChange={(e) => setField("ticket_no", e.target.value)} placeholder="From the weighbridge slip" />
-              </div>
-              <div>
-                <Label>Weighed At <span className="text-red-500">*</span></Label>
+              </ValidatedField>
+              <ValidatedField label="Weighed At" required>
                 <Input className={ocrClass("weighed_at")} type="datetime-local" value={form.weighed_at} onChange={(e) => setField("weighed_at", e.target.value)} disabled={detailsOnly} />
-              </div>
-              <div>
-                <Label>Gross Weight (kg)</Label>
+              </ValidatedField>
+              <ValidatedField label="Gross Weight (kg)" error={err("gross_weight_kg")} shakeSignal={submitAttempts}>
                 <Input className={ocrClass("gross_weight_kg")} type="number" min="0" step="0.01" value={form.gross_weight_kg} onChange={(e) => setField("gross_weight_kg", e.target.value)} placeholder="Vehicle + waste" disabled={detailsOnly} />
-              </div>
-              <div>
-                <Label>Tare Weight (kg)</Label>
+              </ValidatedField>
+              <ValidatedField label="Tare Weight (kg)" hint={!isEdit ? tareHint : undefined}>
                 <Input className={ocrClass("tare_weight_kg")} type="number" min="0" step="0.01" value={form.tare_weight_kg} onChange={(e) => setField("tare_weight_kg", e.target.value)} placeholder="Empty vehicle" disabled={detailsOnly} />
-                {!isEdit && <p className="text-xs text-gray-400 mt-1">{tareHint}</p>}
-              </div>
-              <div>
-                <Label>Net Weight (kg) <span className="text-red-500">*</span></Label>
+              </ValidatedField>
+              <ValidatedField
+                label="Net Weight (kg)"
+                required
+                error={err("net_weight_kg")}
+                shakeSignal={submitAttempts}
+                hint={netFromTicket ? "Worked out as gross − tare." : "Enter it directly if the slip shows only the net weight."}
+              >
                 <Input
                   type="number"
                   min="0"
@@ -746,12 +783,10 @@ export default function TripWeighmentForm() {
                   className={!netFromTicket ? ocrClass("net_weight_kg") : undefined}
                   placeholder="Or enter gross and tare"
                 />
-                <p className="text-xs text-gray-400 mt-1">
-                  {netFromTicket ? "Worked out as gross − tare." : "Enter it directly if the slip shows only the net weight."}
-                </p>
-              </div>
+              </ValidatedField>
               {hasPrevious && (
-                <div className="flex items-start gap-2 pt-6">
+                <ValidatedField>
+                <div className="flex items-start gap-2 sm:pt-6">
                   <input
                     id="is_cumulative"
                     type="checkbox"
@@ -767,22 +802,27 @@ export default function TripWeighmentForm() {
                     </span>
                   </label>
                 </div>
+                </ValidatedField>
               )}
-              <div className="md:col-span-2">
-                <Label>Remarks</Label>
+              <ValidatedField label="Remarks" full>
                 <textarea
                   rows={2}
                   value={form.remarks}
                   onChange={(e) => setField("remarks", e.target.value)}
                   className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-green-400 resize-none dark:bg-gray-900 dark:border-gray-700"
                 />
-              </div>
-            </div>
-          </ComponentCard>
+              </ValidatedField>
+          </FormSection>
         )}
 
         {detailsOnly && record && (
-          <ComponentCard title="Secondary Bins in this Weighment">
+          <FormSection
+            index={3}
+            title={t("admin.trip_weighment.section_bins", "Secondary Bins in this Weighment")}
+            description={t("admin.trip_weighment.section_bins_saved_desc", "How the saved weight was split over the bins.")}
+            columns={1}
+          >
+            <ValidatedField>
             <p className="mb-3 text-sm text-gray-700 dark:text-gray-300">
               <strong>{kg(record.allocated_weight_kg)}</strong> split over <strong>{record.bin_count}</strong> bin(s)
               {Number(record.per_bin_weight_kg) > 0 && <> — {kg(record.per_bin_weight_kg)} each</>}
@@ -810,11 +850,22 @@ export default function TripWeighmentForm() {
                 ))}
               </tbody>
             </table>
-          </ComponentCard>
+            </ValidatedField>
+          </FormSection>
         )}
 
         {state && !blocked && !detailsOnly && (
-          <ComponentCard title="Secondary Bins in this Weighment">
+          <FormSection
+            index={3}
+            title={t("admin.trip_weighment.section_bins", "Secondary Bins in this Weighment")}
+            description={t(
+              "admin.trip_weighment.section_bins_desc",
+              "Tick the collected bins this reading covers; the weight is split equally over them.",
+            )}
+            columns={1}
+            hasError={Boolean(fieldErrors.bins)}
+          >
+            <ValidatedField error={err("bins")} shakeSignal={submitAttempts}>
             {pending.length === 0 ? (
               <p className="text-sm text-gray-500">
                 {loadingState ? "Loading…" : "No collected secondary bins are waiting for weight on this trip."}
@@ -908,26 +959,42 @@ export default function TripWeighmentForm() {
                 </div>
               </>
             )}
-          </ComponentCard>
+            </ValidatedField>
+          </FormSection>
         )}
 
-        <div className="flex justify-end gap-3 pb-8">
-          <button
-            type="button"
-            onClick={() => navigate(LIST_PATH)}
-            className="px-5 py-2 rounded-lg border border-gray-200 text-sm text-gray-600 hover:bg-gray-50 font-medium"
-          >
-            Cancel
-          </button>
-          <button
-            type="submit"
-            disabled={saving || (detailsOnly ? !record : !state || blocked || pending.length === 0)}
-            className="flex items-center gap-2 px-6 py-2 rounded-lg bg-green-600 hover:bg-green-700 disabled:opacity-50 text-white text-sm font-semibold transition-colors"
-          >
+        {/* Sticky on phones so Save is always reachable */}
+        <div className="sticky bottom-0 z-10 -mx-3 flex flex-col-reverse gap-2 border-t border-gray-100 bg-white/95 px-3 py-3 backdrop-blur sm:static sm:mx-0 sm:flex-row sm:justify-end sm:border-0 sm:bg-transparent sm:px-0 sm:pb-8 dark:border-white/10 dark:bg-gray-950/95 sm:dark:bg-transparent [&>*]:w-full sm:[&>*]:w-auto">
+          <Button type="button" variant="outline" onClick={backToList} className="rounded-lg">
+            {t("common.cancel")}
+          </Button>
+          <Button type="submit" disabled={submitDisabled} className="rounded-lg">
+            {saving ? (
+              <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white" aria-hidden />
+            ) : (
+              <Check className="h-4 w-4" aria-hidden />
+            )}
             {saving ? "Saving…" : isEdit ? "Save Changes" : "Save Weighment"}
-          </button>
+          </Button>
         </div>
       </form>
-    </div>
   );
+
+  if (drawerForm.isDrawer) {
+    return (
+      <FormDrawer
+        open={drawerForm.open}
+        onOpenChange={(next) => {
+          if (!next) drawerForm.cancel();
+        }}
+        title={title}
+        description={subtitle}
+        width="full"
+      >
+        {formBody}
+      </FormDrawer>
+    );
+  }
+
+  return <div className="p-3 sm:p-4">{formBody}</div>;
 }

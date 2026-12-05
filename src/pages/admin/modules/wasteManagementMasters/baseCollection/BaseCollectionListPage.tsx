@@ -10,9 +10,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useLocation } from "react-router-dom";
 import { adminApi } from "@/helpers/admin/registry";
 
-import { DataTable } from "@/components/common/SafeDataTable";
 import { Column } from "primereact/column";
-import { Button } from "primereact/button";
 import { useTranslation } from "react-i18next";
 import { FilterBar } from "@/components/common/FilterBar";
 import { locationColumn } from "@/components/common/LocationColumn";
@@ -21,12 +19,16 @@ import { useCompanyProjectFilter } from "@/components/filters/useCompanyProjectF
 import { combineFilters } from "@/components/filters/useOptionFilter";
 import { useFilterBarFilters } from "@/hooks/useFilterBarFilters";
 import {
-  exportRecordsToExcel,
-  getAdminScreenExcelFilename,
-} from "@/utils/exportExcel";
-import Swal from "@/lib/notify";
+  ExpandableDataTable,
+  ExportSlot,
+  PageHeader,
+  StatCard,
+  StatGrid,
+  type DetailField,
+} from "@/components/common/kit";
+import { ArrowLeft, CalendarCheck, Eye, ListChecks, MapPin, Scale } from "lucide-react";
 
-import "primereact/resources/themes/lara-light-cyan/theme.css";
+import "primereact/resources/themes/lara-light-indigo/theme.css";
 import "primereact/resources/primereact.min.css";
 import "primeicons/primeicons.css";
 
@@ -340,26 +342,20 @@ export default function BaseCollectionListPage({ scope }: Props) {
   const filterPanel = combineFilters(companyProject);
 
   const viewActionTemplate = (onClick: () => void) => (
-    <div className="flex gap-3 justify-center">
-      <Button
-        icon="pi pi-eye"
-        className="p-button-sm p-button-text p-button-info"
-        tooltip="View"
-        tooltipOptions={{ position: "top" }}
+    <div className="flex justify-center">
+      <button
+        type="button"
+        title="View records"
+        aria-label="View records"
         onClick={onClick}
-      />
+        className="grid h-8 w-8 place-items-center rounded-lg border border-border bg-card text-gray-600 transition-colors hover:border-green-300 hover:bg-green-50 hover:text-green-700 dark:text-gray-300"
+      >
+        <Eye className="h-4 w-4" aria-hidden />
+      </button>
     </div>
   );
 
-  const backButton = (
-    <div className="flex justify-end mt-3">
-      <Button
-        label="Back"
-        className="bg-gray-500 hover:bg-gray-600 text-white px-6 py-2.5 rounded-md font-medium transition duration-200"
-        onClick={goBack}
-      />
-    </div>
-  );
+  const [exportSlot, setExportSlot] = useState<HTMLDivElement | null>(null);
 
   const summaryTitle = `${scopeLabel} Base Collection`;
   const recordsTitle = selectedLocation
@@ -374,44 +370,76 @@ export default function BaseCollectionListPage({ scope }: Props) {
           selectedLocation?.total_weight.toFixed(2) ?? "0.00"
         }`;
 
+  const summaryDetailFields: DetailField<SummaryRow>[] = [
+    { key: "company", label: "Company", value: (row) => row.company_names.join(", ") },
+    { key: "project", label: "Project", value: (row) => row.project_names.join(", ") },
+    {
+      key: "dates",
+      label: "Collection dates",
+      full: true,
+      value: (row) =>
+        row.collection_dates.length ? [...row.collection_dates].sort().reverse().join(", ") : "",
+    },
+  ];
+
+  const recordDetailFields: DetailField<CollectionRecord>[] = [
+    { key: "bin", label: "Bin", value: (row) => normalizeText(row.bin_name) },
+    { key: "cp", label: "Collection Point", value: (row) => normalizeText(row.collection_point_name) },
+    { key: "company", label: "Company", value: (row) => normalizeText(row.company_name) },
+    { key: "project", label: "Project", value: (row) => normalizeText(row.project_name) },
+    { key: "lat", label: "Latitude", value: (row) => normalizeText(row.latitude) },
+    { key: "long", label: "Longitude", value: (row) => normalizeText(row.longitude) },
+  ];
+
   return (
-    <div className="p-3">
-      <div className="flex justify-between items-start mb-6">
-        <div>
-          <h1 className="text-2xl font-semibold text-gray-800 mb-1">{title}</h1>
-          <p className="text-sm text-gray-500">{subtitle}</p>
-        </div>
-      </div>
+    <div className="p-3 sm:p-4">
+      <PageHeader
+        title={title}
+        subtitle={subtitle}
+        actions={
+          <>
+            <ExportSlot slotRef={setExportSlot} />
+            {viewLevel === "records" && (
+              <button
+                type="button"
+                onClick={goBack}
+                className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border border-border bg-card px-3.5 text-[13px] font-semibold text-gray-700 transition-colors hover:bg-gray-50 dark:text-gray-200 dark:hover:bg-white/5"
+              >
+                <ArrowLeft className="h-4 w-4" aria-hidden />
+                Back
+              </button>
+            )}
+          </>
+        }
+      />
 
       {viewLevel === "records" && selectedLocation && (
-        <div className="flex items-center gap-1 text-sm text-gray-500 mb-4">
-          <span className="hover:underline cursor-pointer" onClick={goBack}>
+        <div className="mb-4 flex items-center gap-1 text-[13px] text-gray-500">
+          <button type="button" className="hover:text-green-700 hover:underline" onClick={goBack}>
             {scopeLabel} Base Collection
-          </span>
+          </button>
           <i className="pi pi-chevron-right text-xs" />
-          <span className="font-semibold text-gray-800">
+          <span className="font-semibold text-gray-800 dark:text-gray-100">
             {selectedLocation.name}
           </span>
         </div>
       )}
 
-      <div className="mb-4 flex gap-3 text-sm">
-        <span className="bg-slate-100 px-4 py-2 rounded-full">
-          Daily: {dailyWeight}
-        </span>
-        <span className="bg-slate-100 px-4 py-2 rounded-full">
-          Overall: {overallWeight}
-        </span>
-        <span className="bg-slate-100 px-4 py-2 rounded-full">
-          Records: {totalRecords}
-        </span>
-      </div>
+      <StatGrid>
+        <StatCard index={0} icon={CalendarCheck} tone="blue" label="Today's weight" value={Number(dailyWeight)} decimals={2} loading={loading && summaryRows.length === 0} trend="Collected today" />
+        <StatCard index={1} icon={Scale} tone="primary" label="Overall weight" value={Number(overallWeight)} decimals={2} loading={loading && summaryRows.length === 0} trend="All loaded records" />
+        <StatCard index={2} icon={ListChecks} tone="secondary" label="Records" value={totalRecords} loading={loading && summaryRows.length === 0} trend="Collection entries" />
+        <StatCard index={3} icon={MapPin} tone="amber" label={scope === "panchayat" ? "PLBs" : "Wards"} value={summaryRows.length} loading={loading && summaryRows.length === 0} trend="With collections" />
+      </StatGrid>
 
       {viewLevel === "summary" && (
-        <DataTable
+        <ExpandableDataTable<SummaryRow>
           header={filterBar}
           filterPanel={filterPanel}
           loadExportRows={async () => getFilteredExportRows()}
+          documentsSlot={exportSlot}
+          onRefresh={fetchRows}
+          detailFields={summaryDetailFields}
           value={summaryRows}
           dataKey="id"
           paginator
@@ -433,194 +461,102 @@ export default function BaseCollectionListPage({ scope }: Props) {
           emptyMessage={`No ${scopeLabel.toLowerCase()} collection records found.`}
           stripedRows
           showGridlines
-          fitWidth
           className="p-datatable-sm"
         >
-          <Column
-            header="S.No"
-            body={indexTemplate}
-            style={{ width: "5%" }}
-          />
-
-          <Column
-            field="company_names"
-            header="Company / Project"
-            sortable
-            style={{ width: "22%" }}
-            body={(row: SummaryRow) => (
-              <StackCell
-                primary={row.company_names.join(", ")}
-                lines={[
-                  { label: "Project", value: row.project_names.join(", ") },
-                ]}
-              />
-            )}
-          />
-          <Column
-            field="collection_dates"
-            header="Date"
-            sortable
-            style={{ width: "22%" }}
-            body={(row: SummaryRow) =>
-              row.collection_dates.length
-                ? [...row.collection_dates].sort().reverse().join(", ")
-                : "-"
-            }
-          />
-
+          <Column header="S.No" body={indexTemplate} style={{ width: "4.5rem" }} />
           {locationColumn<SummaryRow>({
             header: "Location",
-            style: { width: "20%" },
             levels: [
               isWard && { label: "Zone", value: (row) => cap(row.zone_name) },
               { label: scopeShortLabel, value: (row) => row.name },
             ],
           })}
-          <Column
-            field="count"
-            header="Records"
-            sortable
-            style={{ width: "10%" }}
-          />
+          <Column field="count" header="Records" sortable style={{ width: "14%" }} />
           <Column
             field="total_weight"
             header="Total Weight"
             sortable
-            body={(row: SummaryRow) => row.total_weight.toFixed(2)}
-            style={{ width: "13%" }}
+            body={(row: SummaryRow) => <span className="font-semibold">{row.total_weight.toFixed(2)}</span>}
+            style={{ width: "16%" }}
           />
           <Column
             header="Actions"
-            style={{ textAlign: "center", width: "8%" }}
-            body={(row: SummaryRow) =>
-              viewActionTemplate(() => drillToRecords(row))
-            }
+            style={{ textAlign: "center", width: "6.5rem" }}
+            body={(row: SummaryRow) => viewActionTemplate(() => drillToRecords(row))}
           />
-        </DataTable>
+        </ExpandableDataTable>
       )}
 
       {viewLevel === "records" && (
-        <div>
-          <DataTable
-            header={filterBar}
-            filterPanel={filterPanel}
-            value={selectedRecords}
-            dataKey="unique_id"
-            paginator
-            rows={10}
-            rowsPerPageOptions={[5, 10, 25, 50]}
-            loading={loading}
-            filters={filters}
-            globalFilterFields={[
-              locationField,
-              "zone_name",
-              "wastetype_name",
-              "bin_name",
-              "collection_point_name",
-              "collection_date",
-              "trip_id",
-              "company_name",
-              "project_name",
-            ]}
-            emptyMessage={`No records found for this ${scopeLabel.toLowerCase()}.`}
-            stripedRows
-            showGridlines
-            fitWidth
-            className="p-datatable-sm"
-          >
-            <Column
-              header="S.No"
-              body={indexTemplate}
-              style={{ width: "5%" }}
-            />
-            {locationColumn<CollectionRecord>({
-              header: "Location",
-              style: { width: "14%" },
-              levels: [
-                isWard && { label: "Zone", value: (row) => cap(row.zone_name) },
-                {
-                  label: scopeShortLabel,
-                  value: (row) => normalizeText(row[locationField]),
-                },
-              ],
-            })}
-            <Column
-              field="collection_date"
-              header="Date"
-              sortable
-              style={{ width: "14%" }}
-              body={(row: CollectionRecord) => (
-                <StackCell
-                  primary={normalizeText(row.collection_date)}
-                  lines={[{ label: "Trip", value: normalizeText(row.trip_id) }]}
-                />
-              )}
-            />
-            <Column
-              field="wastetype_name"
-              header="Waste Type"
-              sortable
-              style={{ width: "12%" }}
-              body={(row: CollectionRecord) =>
-                normalizeText(row.wastetype_name)
-              }
-            />
-            <Column
-              field={weightField}
-              header="Weight"
-              sortable
-              style={{ width: "9%" }}
-              body={(row: CollectionRecord) =>
-                getRecordWeight(row, scope).toFixed(2)
-              }
-            />
-            <Column
-              field="bin_name"
-              header="Bin / Collection Point"
-              sortable
-              style={{ width: "18%" }}
-              body={(row: CollectionRecord) => (
-                <StackCell
-                  lines={[
-                    { label: "Bin", value: normalizeText(row.bin_name) },
-                    {
-                      label: "Collection Point",
-                      value: normalizeText(row.collection_point_name),
-                    },
-                  ]}
-                />
-              )}
-            />
-            <Column
-              field="company_name"
-              header="Company / Project"
-              sortable
-              style={{ width: "16%" }}
-              body={(row: CollectionRecord) => (
-                <StackCell
-                  primary={normalizeText(row.company_name)}
-                  lines={[
-                    { label: "Project", value: normalizeText(row.project_name) },
-                  ]}
-                />
-              )}
-            />
-            <Column
-              field="latitude"
-              header="Coordinates"
-              style={{ width: "12%" }}
-              body={(row: CollectionRecord) => (
-                <StackCell
-                  lines={[
-                    { label: "Lat", value: normalizeText(row.latitude) },
-                    { label: "Long", value: normalizeText(row.longitude) },
-                  ]}
-                />
-              )}
-            />
-          </DataTable>
-          {backButton}
-        </div>
+        <ExpandableDataTable<CollectionRecord>
+          header={filterBar}
+          filterPanel={filterPanel}
+          documentsSlot={exportSlot}
+          onRefresh={fetchRows}
+          detailFields={recordDetailFields}
+          value={selectedRecords}
+          dataKey="unique_id"
+          paginator
+          rows={10}
+          rowsPerPageOptions={[5, 10, 25, 50]}
+          loading={loading}
+          filters={filters}
+          globalFilterFields={[
+            locationField,
+            "zone_name",
+            "wastetype_name",
+            "bin_name",
+            "collection_point_name",
+            "collection_date",
+            "trip_id",
+            "company_name",
+            "project_name",
+          ]}
+          emptyMessage={`No records found for this ${scopeLabel.toLowerCase()}.`}
+          stripedRows
+          showGridlines
+          className="p-datatable-sm"
+        >
+          <Column header="S.No" body={indexTemplate} style={{ width: "4.5rem" }} />
+          {locationColumn<CollectionRecord>({
+            header: "Location",
+            levels: [
+              isWard && { label: "Zone", value: (row) => cap(row.zone_name) },
+              {
+                label: scopeShortLabel,
+                value: (row) => normalizeText(row[locationField]),
+              },
+            ],
+          })}
+          <Column
+            field="collection_date"
+            header="Date"
+            sortable
+            style={{ width: "18%" }}
+            body={(row: CollectionRecord) => (
+              <StackCell
+                primary={normalizeText(row.collection_date)}
+                lines={[{ label: "Trip", value: normalizeText(row.trip_id) }]}
+              />
+            )}
+          />
+          <Column
+            field="wastetype_name"
+            header="Waste Type"
+            sortable
+            style={{ width: "16%" }}
+            body={(row: CollectionRecord) => normalizeText(row.wastetype_name)}
+          />
+          <Column
+            field={weightField}
+            header="Weight"
+            sortable
+            style={{ width: "12%" }}
+            body={(row: CollectionRecord) => (
+              <span className="font-semibold">{getRecordWeight(row, scope).toFixed(2)}</span>
+            )}
+          />
+        </ExpandableDataTable>
       )}
     </div>
   );

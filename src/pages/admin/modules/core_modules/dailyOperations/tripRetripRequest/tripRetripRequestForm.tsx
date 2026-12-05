@@ -1,13 +1,15 @@
 import type { RetripPendingSnapshot } from "./types";
 import { RETRIP_OTHER_REASON_MIN_LENGTH, RETRIP_REASON_OPTIONS } from "./types";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import Swal from "@/lib/notify";
 import { useTranslation } from "react-i18next";
+import { Check } from "lucide-react";
 import ComponentCard from "@/components/common/ComponentCard";
-import Label from "@/components/form/Label";
 import Select from "@/components/form/Select";
+import { Button } from "@/components/ui/button";
+import { FormDrawer, FormSection, ValidatedField } from "@/components/common/kit";
 import { retripRequestApi, dailyTripAssignmentApi } from "@/helpers/admin";
 import { useCompanyProjectSelection } from "@/hooks/useCompanyProjectSelection";
 import { getEncryptedRoute } from "@/utils/routeCache";
@@ -15,7 +17,6 @@ import { createCrudRoutePaths } from "@/utils/routePaths";
 import { normalizeList } from "@/utils/forms";
 import { tripRetripRequestSchema } from "@/schemas/core_modules/dailyOperations/tripRetripRequest.schema";
 import { parseWithSchema, type FieldErrors } from "@/schemas/shared/parseFormErrors";
-import { FieldError } from "@/components/form/FieldError";
 
 /**
  * Admin/supervisor counterpart of the driver app's "End Trip" with stops
@@ -64,23 +65,51 @@ interface FormState {
 
 const EMPTY_FORM: FormState = { assignment_id: "", reason_code: "", reason: "" };
 
-/* Info row for auto-filled read-only fields */
-function InfoRow({ label, value }: { label: string; value: string }) {
+/* Read-only box for auto-filled trip context */
+function InfoValue({ value }: { value: string }) {
   return (
-    <div>
-      <Label>{label}</Label>
-      <div className="mt-1 px-3 py-2 bg-gray-50 border border-gray-200 rounded-lg text-sm text-gray-700 min-h-[38px]">
-        {value || <span className="text-gray-400 italic">—</span>}
-      </div>
+    <div className="min-h-[38px] rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 text-sm text-gray-700 dark:border-white/10 dark:bg-white/[0.03] dark:text-gray-300">
+      {value || <span className="italic text-gray-400">—</span>}
     </div>
   );
 }
 
-export default function TripRetripRequestForm() {
+export type TripRetripRequestFormProps = {
+  /** "page" (default) = the routed /new screen; "drawer" = the slide-over
+   *  opened from the Re-Trip list. Requests are create-only (no edit). */
+  variant?: "page" | "drawer";
+  /** Drawer only: whether the panel is open (stays mounted so the close
+   *  animation can play). */
+  open?: boolean;
+  /** Drawer only: company/project the list is currently filtered to. */
+  initialCompanyId?: string | null;
+  initialProjectId?: string | null;
+  /** Drawer only: close without saving. */
+  onCancel?: () => void;
+  /** Drawer only: called after a successful create. */
+  onSaved?: () => void;
+};
+
+export default function TripRetripRequestForm({
+  variant = "page",
+  open = true,
+  initialCompanyId,
+  initialProjectId,
+  onCancel,
+  onSaved,
+}: TripRetripRequestFormProps = {}) {
+  const isDrawer = variant === "drawer";
   const { t } = useTranslation();
   const navigate = useNavigate();
   const location = useLocation();
-  const routeState = location.state as { companyUniqueId?: string; projectId?: string } | null;
+  const pageRouteState = location.state as { companyUniqueId?: string; projectId?: string } | null;
+  const routeState = useMemo(
+    () =>
+      isDrawer
+        ? { companyUniqueId: initialCompanyId ?? undefined, projectId: initialProjectId ?? undefined }
+        : pageRouteState,
+    [isDrawer, initialCompanyId, initialProjectId, pageRouteState],
+  );
 
   const {
     companyUniqueId,
@@ -103,6 +132,7 @@ export default function TripRetripRequestForm() {
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
+  const [submitAttempts, setSubmitAttempts] = useState(0);
 
   /* ── dropdown data ── */
   const [assignmentOptions, setAssignmentOptions] = useState<SelectOption[]>([]);
@@ -210,6 +240,7 @@ export default function TripRetripRequestForm() {
     const validation = parseWithSchema(tripRetripRequestSchema, form);
     if (!validation.success) {
       setFieldErrors(validation.errors);
+      setSubmitAttempts((count) => count + 1);
       Swal.fire(
         t("common.error"),
         Object.values(validation.errors)[0] ?? "Please complete all required fields.",
@@ -249,7 +280,8 @@ export default function TripRetripRequestForm() {
         timer: 1800,
         showConfirmButton: false,
       });
-      navigate(LIST_PATH, { state: { companyUniqueId, projectId } });
+      if (onSaved) onSaved();
+      else navigate(LIST_PATH, { state: { companyUniqueId, projectId } });
     } catch (err: unknown) {
       Swal.fire(t("common.error"), extractError(err), "error");
     } finally {
@@ -260,185 +292,240 @@ export default function TripRetripRequestForm() {
   /* ════════════════════════════════════════════════════════════
      RENDER
   ════════════════════════════════════════════════════════════ */
-  return (
-    <div className="p-3">
-    <form onSubmit={handleSubmit} className="space-y-6">
+  const closeForm = () => {
+    if (onCancel) onCancel();
+    else navigate(LIST_PATH);
+  };
 
-      {/* ── Header ── */}
-      <div className="flex min-w-0 flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0 flex-1">
-          <h1 className="text-xl font-bold text-gray-800">Raise Re-Trip Request</h1>
-          <p className="text-sm text-gray-500 mt-0.5">
-            Ask to end a running trip with stops still remaining. The trip stays In Progress until a supervisor approves or rejects it.
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={() => navigate(LIST_PATH)}
-          className="text-sm text-gray-500 hover:text-gray-700 border border-gray-200 rounded-lg px-4 py-2"
-        >
-          ← Back to List
-        </button>
-      </div>
-
-      {/* ── Company / Project ── */}
-      <ComponentCard title="Scope">
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {isSuperAdmin && (
-            <div>
-              <Label>Company <span className="text-red-500">*</span></Label>
-              <Select
-                options={companies}
-                value={companyUniqueId || ""}
-                onChange={(val) => onCompanyChange(val)}
-                placeholder="Select company"
-              />
-            </div>
-          )}
-          <div>
-            <Label>Project <span className="text-red-500">*</span></Label>
+  const sections = (
+    <div className="space-y-3 sm:space-y-4">
+      {/* ── 1. Company / Project ── */}
+      <FormSection
+        index={1}
+        title={t("admin.trip_retrip_request.section_scope", "Scope")}
+        description={t(
+          "admin.trip_retrip_request.section_scope_desc",
+          "Company and project of the running trip.",
+        )}
+        columns={2}
+      >
+        {isSuperAdmin && (
+          <ValidatedField label={t("common.company", "Company")} required>
             <Select
-              options={projects}
-              value={projectId || ""}
-              onChange={(val) => setProjectId(val)}
-              placeholder="Select project"
-              disabled={(!companyUniqueId && !isSuperAdmin) || projects.length === 0}
+              options={companies}
+              value={companyUniqueId || ""}
+              onChange={(val) => onCompanyChange(val)}
+              placeholder="Select company"
             />
-          </div>
-        </div>
-      </ComponentCard>
+          </ValidatedField>
+        )}
+        <ValidatedField label={t("common.project", "Project")} required>
+          <Select
+            options={projects}
+            value={projectId || ""}
+            onChange={(val) => setProjectId(val)}
+            placeholder="Select project"
+            disabled={(!companyUniqueId && !isSuperAdmin) || projects.length === 0}
+          />
+        </ValidatedField>
+      </FormSection>
 
-      {/* ── Request Details ── */}
-      <ComponentCard title="Re-Trip Details">
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {/* Trip Assignment */}
-          <div className="md:col-span-2">
-            <Label>Trip Assignment <span className="text-red-500">*</span></Label>
-            <Select
-              options={assignmentOptions}
-              value={form.assignment_id}
-              onChange={(val) => setField("assignment_id", val)}
-              placeholder={
-                fetchingDropdowns
-                  ? "Loading trips…"
-                  : assignmentOptions.length === 0 && companyUniqueId && projectId
-                    ? "No open trips today"
-                    : "Select trip assignment"
-              }
-              disabled={fetchingDropdowns || !companyUniqueId || !projectId}
-            />
-            <FieldError message={fieldErrors.assignment_id} />
-            {selectedTripDate && (
-              <p className="text-xs text-gray-400 mt-1">
+      {/* ── 2. Trip ── */}
+      <FormSection
+        index={2}
+        title={t("admin.trip_retrip_request.section_trip", "Trip")}
+        description={t(
+          "admin.trip_retrip_request.section_trip_desc",
+          "Pick today's open trip; vehicle, crew and pending stops fill in automatically.",
+        )}
+        columns={2}
+        hasError={Boolean(fieldErrors.assignment_id)}
+      >
+        <ValidatedField
+          label={t("admin.trip_retrip_request.trip_assignment", "Trip Assignment")}
+          required
+          full
+          error={fieldErrors.assignment_id || undefined}
+          shakeSignal={submitAttempts}
+          hint={
+            selectedTripDate ? (
+              <>
                 Trip date: <strong>{selectedTripDate}</strong>
                 {selectedTripStatus && <> · Status: <strong>{selectedTripStatus}</strong></>}
-              </p>
+              </>
+            ) : undefined
+          }
+        >
+          <Select
+            options={assignmentOptions}
+            value={form.assignment_id}
+            onChange={(val) => setField("assignment_id", val)}
+            placeholder={
+              fetchingDropdowns
+                ? "Loading trips…"
+                : assignmentOptions.length === 0 && companyUniqueId && projectId
+                  ? "No open trips today"
+                  : "Select trip assignment"
+            }
+            disabled={fetchingDropdowns || !companyUniqueId || !projectId}
+          />
+        </ValidatedField>
+
+        {/* Auto-filled trip context */}
+        <ValidatedField label={t("admin.trip_retrip_request.vehicle_auto", "Vehicle (auto-filled)")}>
+          <InfoValue value={autoVehicleNo} />
+        </ValidatedField>
+        <ValidatedField label={t("admin.trip_retrip_request.driver_auto", "Driver (auto-filled)")}>
+          <InfoValue value={autoDriver} />
+        </ValidatedField>
+        <ValidatedField label={t("admin.trip_retrip_request.operator_auto", "Operator (auto-filled)")}>
+          <InfoValue value={autoOperator} />
+        </ValidatedField>
+
+        {/* Pending stops preview */}
+        {form.assignment_id && (
+          <ValidatedField
+            label={`${t("admin.trip_retrip_request.pending_stops", "Pending stops")} (${loadingPending ? "…" : pendingTotal})`}
+            full
+            hint={t(
+              "admin.trip_retrip_request.pending_stops_hint",
+              "The supervisor picks which of these carry over when approving.",
             )}
-          </div>
-
-          {/* Auto-filled trip context */}
-          <InfoRow label="Vehicle (auto-filled)" value={autoVehicleNo} />
-          <InfoRow label="Driver (auto-filled)" value={autoDriver} />
-          <InfoRow label="Operator (auto-filled)" value={autoOperator} />
-
-          {/* Pending stops preview */}
-          {form.assignment_id && (
-            <div className="md:col-span-2">
-              <Label>Pending stops ({loadingPending ? "…" : pendingTotal})</Label>
-              <div className="mt-1 max-h-56 overflow-y-auto rounded-lg border border-gray-200 divide-y">
-                {loadingPending && (
-                  <div className="p-3 text-xs text-gray-400">Loading pending stops…</div>
-                )}
-                {!loadingPending && noPendingStops && (
-                  <div className="p-3 text-xs text-gray-500">
-                    Every stop on this trip is done — no Re-Trip is needed.
-                  </div>
-                )}
-                {pendingBins.map((stop) => (
-                  <div key={stop.unique_id} className="flex items-center gap-2.5 px-3 py-2 text-sm">
-                    <span className="flex-1 text-gray-800">{stop.name ?? stop.unique_id}</span>
-                    <span className="rounded-full bg-gray-100 px-2 py-0.5 text-[11px] font-medium text-gray-500">
-                      Bin
-                    </span>
-                    <span className="text-xs text-gray-400">{stop.status}</span>
-                  </div>
-                ))}
-                {pendingHouseholds.map((stop) => (
-                  <div key={stop.unique_id} className="flex items-center gap-2.5 px-3 py-2 text-sm">
-                    <span className="flex-1 text-gray-800">{stop.name ?? stop.unique_id}</span>
-                    <span className="rounded-full bg-blue-50 px-2 py-0.5 text-[11px] font-medium text-blue-700">
-                      Household
-                    </span>
-                    <span className="text-xs text-gray-400">{stop.status}</span>
-                  </div>
-                ))}
-              </div>
-              <p className="text-xs text-gray-400 mt-1">
-                The supervisor picks which of these carry over when approving.
-              </p>
-            </div>
-          )}
-
-          {/* Reason */}
-          <div>
-            <Label>Reason <span className="text-red-500">*</span></Label>
-            <Select
-              options={RETRIP_REASON_OPTIONS}
-              value={form.reason_code}
-              onChange={(val) => setField("reason_code", val)}
-              placeholder="Select reason"
-            />
-            <FieldError message={fieldErrors.reason_code} />
-          </div>
-          <div className="md:col-span-2">
-            <Label>
-              {form.reason_code === "OTHER" ? (
-                <>Describe the reason <span className="text-red-500">*</span></>
-              ) : (
-                "Details (optional)"
+          >
+            <div className="max-h-56 divide-y overflow-y-auto rounded-lg border border-gray-200 dark:divide-white/10 dark:border-white/10">
+              {loadingPending && (
+                <div className="p-3 text-xs text-gray-400">Loading pending stops…</div>
               )}
-            </Label>
-            <textarea
-              rows={3}
-              value={form.reason}
-              onChange={(e) => setField("reason", e.target.value)}
-              placeholder={
-                form.reason_code === "OTHER"
-                  ? `Why can't the remaining stops be finished on this trip? (at least ${RETRIP_OTHER_REASON_MIN_LENGTH} characters)`
-                  : "Anything the supervisor should know"
-              }
-              className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-green-500 resize-none"
-            />
-            <FieldError message={fieldErrors.reason} />
-          </div>
-        </div>
-      </ComponentCard>
+              {!loadingPending && noPendingStops && (
+                <div className="p-3 text-xs text-gray-500">
+                  Every stop on this trip is done — no Re-Trip is needed.
+                </div>
+              )}
+              {pendingBins.map((stop) => (
+                <div key={stop.unique_id} className="flex items-center gap-2.5 px-3 py-2 text-sm">
+                  <span className="flex-1 text-gray-800 dark:text-gray-200">{stop.name ?? stop.unique_id}</span>
+                  <span className="rounded-full bg-gray-100 px-2 py-0.5 text-[11px] font-medium text-gray-500 dark:bg-white/10 dark:text-gray-300">
+                    Bin
+                  </span>
+                  <span className="text-xs text-gray-400">{stop.status}</span>
+                </div>
+              ))}
+              {pendingHouseholds.map((stop) => (
+                <div key={stop.unique_id} className="flex items-center gap-2.5 px-3 py-2 text-sm">
+                  <span className="flex-1 text-gray-800 dark:text-gray-200">{stop.name ?? stop.unique_id}</span>
+                  <span className="rounded-full bg-blue-50 px-2 py-0.5 text-[11px] font-medium text-blue-700 dark:bg-blue-500/15 dark:text-blue-300">
+                    Household
+                  </span>
+                  <span className="text-xs text-gray-400">{stop.status}</span>
+                </div>
+              ))}
+            </div>
+          </ValidatedField>
+        )}
+      </FormSection>
 
-      {/* ── Submit ── */}
-      <div className="flex justify-end gap-3 pb-8">
-        <button
-          type="button"
-          onClick={() => navigate(LIST_PATH)}
-          className="px-5 py-2 rounded-lg border border-gray-200 text-sm text-gray-600 hover:bg-gray-50 font-medium"
+      {/* ── 3. Reason ── */}
+      <FormSection
+        index={3}
+        title={t("admin.trip_retrip_request.section_reason", "Reason")}
+        description={t(
+          "admin.trip_retrip_request.section_reason_desc",
+          "Why the remaining stops can't be finished on this trip.",
+        )}
+        columns={2}
+        hasError={Boolean(fieldErrors.reason_code || fieldErrors.reason)}
+      >
+        <ValidatedField
+          label={t("admin.trip_retrip_request.reason", "Reason")}
+          required
+          error={fieldErrors.reason_code || undefined}
+          shakeSignal={submitAttempts}
         >
-          Cancel
-        </button>
-        <button
-          type="submit"
-          disabled={saving || loadingPending || noPendingStops}
-          className="flex items-center gap-2 px-6 py-2 rounded-lg bg-green-600 hover:bg-green-700 disabled:opacity-50 text-white text-sm font-semibold transition-colors"
+          <Select
+            options={RETRIP_REASON_OPTIONS}
+            value={form.reason_code}
+            onChange={(val) => setField("reason_code", val)}
+            placeholder="Select reason"
+          />
+        </ValidatedField>
+        <ValidatedField
+          label={
+            form.reason_code === "OTHER"
+              ? t("admin.trip_retrip_request.describe_reason", "Describe the reason")
+              : t("admin.trip_retrip_request.details_optional", "Details (optional)")
+          }
+          required={form.reason_code === "OTHER"}
+          full
+          error={fieldErrors.reason || undefined}
+          shakeSignal={submitAttempts}
         >
-          {saving ? (
-            <>
-              <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/30 border-t-white" />
-              Saving…
-            </>
-          ) : (
-            "Raise Request"
-          )}
-        </button>
-      </div>
-    </form>
+          <textarea
+            rows={3}
+            value={form.reason}
+            onChange={(e) => setField("reason", e.target.value)}
+            placeholder={
+              form.reason_code === "OTHER"
+                ? `Why can't the remaining stops be finished on this trip? (at least ${RETRIP_OTHER_REASON_MIN_LENGTH} characters)`
+                : "Anything the supervisor should know"
+            }
+            className="w-full resize-none rounded-lg border border-gray-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring dark:border-white/10 dark:bg-transparent"
+          />
+        </ValidatedField>
+      </FormSection>
+    </div>
+  );
+
+  const actions = (
+    <>
+      <Button type="button" variant="outline" onClick={closeForm} className="rounded-lg">
+        {t("common.cancel")}
+      </Button>
+      <Button type="submit" disabled={saving || loadingPending || noPendingStops} className="rounded-lg">
+        {saving ? (
+          <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white" aria-hidden />
+        ) : (
+          <Check className="h-4 w-4" aria-hidden />
+        )}
+        {saving ? t("common.saving") : t("admin.trip_retrip_request.raise_request", "Raise Request")}
+      </Button>
+    </>
+  );
+
+  const title = t("admin.trip_retrip_request.raise", "Raise Re-Trip Request");
+  const description = t(
+    "admin.trip_retrip_request.form_desc",
+    "Ask to end a running trip with stops still remaining. The trip stays In Progress until a supervisor approves or rejects it.",
+  );
+
+  if (isDrawer) {
+    return (
+      <FormDrawer
+        open={open}
+        onOpenChange={(next) => {
+          if (!next) closeForm();
+        }}
+        title={title}
+        description={description}
+        width="lg"
+        onSubmit={handleSubmit}
+        footer={actions}
+      >
+        {sections}
+      </FormDrawer>
+    );
+  }
+
+  return (
+    <div className="p-3 sm:p-4">
+      <ComponentCard title={title} desc={description}>
+        <form onSubmit={handleSubmit} noValidate>
+          {sections}
+          {/* Sticky on phones so Save is always reachable */}
+          <div className="sticky bottom-0 z-10 -mx-4 mt-5 flex flex-col-reverse gap-2 border-t border-gray-100 bg-white/95 px-4 py-3 backdrop-blur sm:static sm:mx-0 sm:flex-row sm:justify-end sm:border-0 sm:bg-transparent sm:px-0 sm:py-0 dark:border-white/10 dark:bg-transparent [&>*]:w-full sm:[&>*]:w-auto">
+            {actions}
+          </div>
+        </form>
+      </ComponentCard>
     </div>
   );
 }

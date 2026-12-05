@@ -1,12 +1,21 @@
 import type { DistrictApiRow } from "./types";
-import { createCrudRoutePaths } from "@/utils/routePaths";
-import { useEffect, useRef, useState } from "react";
-import { useNavigate, useLocation } from "react-router-dom";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { useLocation } from "react-router-dom";
 import Swal from "@/lib/notify";
 import { confirmDeleteWithReason, withDeleteReason } from "@/utils/deleteReason";
-import { DataTable } from "@/components/common/SafeDataTable";
+import {
+  AddButton,
+  ColumnVisibilityMenu,
+  ExpandableDataTable,
+  ExportSlot,
+  PageHeader,
+  StatCard,
+  StatGrid,
+  useColumnVisibility,
+  type DetailField,
+} from "@/components/common/kit";
+import { CheckCircle2, CircleSlash, Flag, Map as MapIcon } from "lucide-react";
 import { Column } from "primereact/column";
-import { Button } from "primereact/button";
 import type {
   DataTablePageEvent,
   DataTableSortEvent,
@@ -14,7 +23,6 @@ import type {
 } from "primereact/datatable";
 import { useTranslation } from "react-i18next";
 import { ActionMenu } from "@/components/ui/ActionMenu";
-import { getEncryptedRoute } from "@/utils/routeCache";
 import { Switch } from "@/components/ui/switch";
 import { districtApi } from "@/helpers/admin";
 import { useCompanyProjectFilter } from "@/components/filters/useCompanyProjectFilter";
@@ -29,6 +37,9 @@ import {
   getAdminScreenExcelFilename,
 } from "@/utils/exportExcel";
 import type { DistrictListRecord } from "./types";
+
+// Add/Edit open in a slide-over; loaded on first open only.
+const DistrictForm = lazy(() => import("./DistrictForm"));
 
 /**
  * Maps each DataTable column to the backend field names that control its visibility.
@@ -73,6 +84,29 @@ export default function DistrictListPage() {
   const [sortField, setSortField] = useState<string | undefined>(undefined);
   const [sortOrder, setSortOrder] = useState<SortOrder>(undefined);
   const requestIdRef = useRef(0);
+  // Add/Edit drawer. `key` bumps on every open so the form starts fresh, and
+  // the form stays mounted after closing so its slide-out can play.
+  const [formDrawer, setFormDrawer] = useState<{
+    open: boolean;
+    id: string | null;
+    companyId: string | null;
+    projectId: string | null;
+    key: number;
+  }>({ open: false, id: null, companyId: null, projectId: null, key: 0 });
+  const openFormDrawer = (
+    id: string | null,
+    companyId: string | null | undefined,
+    selectedProjectId: string | null | undefined,
+  ) =>
+    setFormDrawer((current) => ({
+      open: true,
+      id,
+      companyId: companyId ?? null,
+      projectId: selectedProjectId ?? null,
+      key: current.key + 1,
+    }));
+  const closeFormDrawer = () =>
+    setFormDrawer((current) => ({ ...current, open: false }));
   const location = useLocation();
   const restoredState = location.state as {
     companyUniqueId?: string;
@@ -84,11 +118,6 @@ export default function DistrictListPage() {
   });
   const { companyId: companyUniqueId, projectId } = companyProject;
   const { companies, isSuperAdmin } = companyProject.selection;
-
-  const navigate = useNavigate();
-  const { encMasters, encDistricts } = getEncryptedRoute();
-  const { newPath: ENC_NEW_PATH, editPath: ENC_EDIT_PATH } =
-    createCrudRoutePaths(encMasters, encDistricts);
 
   const mapRow = (d: DistrictApiRow): DistrictListRecord => ({
     unique_id: String(d.unique_id ?? ""),
@@ -237,8 +266,19 @@ export default function DistrictListPage() {
             : item,
         ),
       );
+      Swal.fire({
+        icon: "success",
+        title: t("common.updated_success"),
+        timer: 1500,
+        showConfirmButton: false,
+      });
     } catch (e) {
       console.error("Toggle update failed:", e);
+      Swal.fire({
+        icon: "error",
+        title: t("common.error"),
+        text: t("common.update_status_failed"),
+      });
     } finally {
       setPendingStatusId(null);
       setIsUpdating(false);
@@ -283,13 +323,11 @@ export default function DistrictListPage() {
     <div className="flex justify-center">
       <ActionMenu
         onEdit={() =>
-          navigate(ENC_EDIT_PATH(row.unique_id), {
-            state: {
-              district: row,
-              companyUniqueId: row.company_id ?? row.company_unique_id,
-              projectId: row.project_id ?? row.project_unique_id,
-            },
-          })
+          openFormDrawer(
+            row.unique_id,
+            row.company_id ?? row.company_unique_id,
+            row.project_id ?? row.project_unique_id,
+          )
         }
         onDelete={() => void handleDelete(row.unique_id)}
       />
@@ -301,44 +339,98 @@ export default function DistrictListPage() {
     { rowIndex }: { rowIndex: number },
   ) => rowIndex + 1;
 
-  return (
-    <div className="min-h-full bg-gray-50/60 p-3 sm:p-5">
-      <div className="mb-4 flex min-w-0 flex-wrap items-start justify-between gap-3 rounded-xl border border-gray-200 bg-white p-5 shadow-sm">
-        <div className="min-w-0 flex-1">
-          <div className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.16em] text-indigo-600">
-            <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-indigo-50">
-              <i className="pi pi-map-marker" />
-            </span>
-            Location masters
-          </div>
-          <h1 className="text-2xl font-semibold text-gray-900 mb-1">
-            {t("admin.nav.district")}
-          </h1>
-          <p className="text-sm text-gray-500">
-            {t("common.manage_item_records", { item: t("admin.nav.district") })}
-          </p>
-        </div>
-        <div className="flex items-center gap-3">
-          <Can action="add">
-            <Button
-              label={t("common.add_item", { item: t("admin.nav.district") })}
-              icon="pi pi-plus"
-              className="p-button-success"
-              onClick={() =>
-                navigate(ENC_NEW_PATH, {
-                  state: {
-                    companyUniqueId,
-                    projectId,
-                  },
-                })
-              }
-            />
-          </Can>
-        </div>
-      </div>
+  const reloadCurrentPage = () =>
+    loadRows(first / rowsPerPage + 1, rowsPerPage, searchTerm, ordering);
 
-      <div className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
-      <DataTable
+  // ===========================
+  //   Toolbar: optional columns + Export slot in the page header
+  // ===========================
+  const columnState = useColumnVisibility(
+    "districts",
+    useMemo(
+      () => [
+        { key: "name", label: t("admin.nav.district"), locked: true },
+        { key: "location", label: t("common.location") },
+        { key: "is_active", label: t("common.status"), locked: true },
+      ],
+      [t],
+    ),
+  );
+  const [exportSlot, setExportSlot] = useState<HTMLDivElement | null>(null);
+
+  // ===========================
+  //   Detail panel (fields not in the main row)
+  // ===========================
+  const locationInRow = columnState.isVisible("location");
+  const detailFields: DetailField<DistrictListRecord>[] = [
+    { key: "country", label: t("admin.nav.country"), group: t("common.location"), value: (row) => cap(row.countryName), hidden: !showCol("countryName") || locationInRow },
+    { key: "state", label: t("admin.nav.state"), group: t("common.location"), value: (row) => cap(row.stateName), hidden: !showCol("stateName") || locationInRow },
+    { key: "company", label: t("common.company"), group: t("common.ui_kit.details"), value: (row) => row.company_name },
+    { key: "project", label: t("common.project"), group: t("common.ui_kit.details"), value: (row) => row.project_name },
+  ];
+
+  const activeOnPage = districts.filter((row) => row.is_active).length;
+  const statesOnPage = new Set(districts.map((row) => row.stateName).filter(Boolean)).size;
+
+  return (
+    <div className="p-3 sm:p-4">
+      <PageHeader
+        title={t("admin.nav.district")}
+        subtitle={t("common.manage_item_records", { item: t("admin.nav.district") })}
+        actions={
+          <>
+            <ExportSlot slotRef={setExportSlot} />
+            <Can action="add">
+              <AddButton
+                label={t("common.add_item", { item: t("admin.nav.district") })}
+                onClick={() => openFormDrawer(null, companyUniqueId, projectId)}
+              />
+            </Can>
+          </>
+        }
+      />
+
+      <StatGrid>
+        <StatCard
+          index={0}
+          icon={MapIcon}
+          tone="primary"
+          label={`${t("common.ui_kit.total")} · ${t("admin.nav.district")}`}
+          value={totalRecords}
+          loading={isLoading && totalRecords === 0}
+          trend={t("common.ui_kit.across_all_pages")}
+        />
+        <StatCard
+          index={1}
+          icon={CheckCircle2}
+          tone="secondary"
+          label={t("common.ui_kit.active")}
+          value={activeOnPage}
+          loading={isLoading}
+          trend={t("common.ui_kit.on_this_page")}
+        />
+        <StatCard
+          index={2}
+          icon={CircleSlash}
+          tone="amber"
+          label={t("common.ui_kit.inactive")}
+          value={districts.length - activeOnPage}
+          loading={isLoading}
+          trend={t("common.ui_kit.on_this_page")}
+          trendTone={districts.length - activeOnPage > 0 ? "amber" : "neutral"}
+        />
+        <StatCard
+          index={3}
+          icon={Flag}
+          tone="blue"
+          label={t("admin.nav.state")}
+          value={statesOnPage}
+          loading={isLoading}
+          trend={t("common.ui_kit.on_this_page")}
+        />
+      </StatGrid>
+
+      <ExpandableDataTable<DistrictListRecord>
         onServerExport={onServerExport}
         header={
           <FilterBar
@@ -369,13 +461,25 @@ export default function DistrictListPage() {
           item: t("admin.nav.district"),
         })}
         className="p-datatable-sm"
+        detailFields={detailFields}
+        documentsSlot={exportSlot}
+        toolbarExtras={<ColumnVisibilityMenu state={columnState} compact />}
+        onRefresh={reloadCurrentPage}
       >
         <Column
           header={t("common.s_no")}
           body={indexTemplate}
-          style={{ width: "80px" }}
+          style={{ width: "4.5rem" }}
         />
-        {locationColumn<DistrictListRecord>({
+        {showCol("name") && (
+          <Column
+            field="name"
+            header={t("admin.nav.district")}
+            body={(row: DistrictListRecord) => <span className="font-semibold">{cap(row.name)}</span>}
+            sortable
+          />
+        )}
+        {locationInRow && locationColumn<DistrictListRecord>({
           header: t("common.location"),
           levels: [
             showCol("countryName") && {
@@ -388,29 +492,39 @@ export default function DistrictListPage() {
             },
           ],
         })}
-        {showCol("name") && (
-          <Column
-            field="name"
-            header={t("admin.nav.district")}
-            body={(row) => cap(row.name)}
-            sortable
-          />
-        )}
         {showCol("is_active") && (
           <Column
             field="is_active"
             header={t("common.status")}
             body={statusTemplate}
             sortable
+            style={{ width: "7.5rem" }}
           />
         )}
         <Column
           header={t("common.actions")}
           body={actionTemplate}
-          style={{ width: "100px", textAlign: "center" }}
+          style={{ width: "6.5rem", textAlign: "center" }}
         />
-      </DataTable>
-      </div>
+      </ExpandableDataTable>
+
+      {formDrawer.key > 0 && (
+        <Suspense fallback={null}>
+          <DistrictForm
+            key={formDrawer.key}
+            variant="drawer"
+            open={formDrawer.open}
+            recordId={formDrawer.id}
+            initialCompanyId={formDrawer.companyId}
+            initialProjectId={formDrawer.projectId}
+            onCancel={closeFormDrawer}
+            onSaved={() => {
+              closeFormDrawer();
+              void reloadCurrentPage();
+            }}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }
