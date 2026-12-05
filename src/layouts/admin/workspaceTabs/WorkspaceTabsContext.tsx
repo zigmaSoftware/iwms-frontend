@@ -9,7 +9,7 @@ import {
 import { useLocation, useNavigate, type Location } from "react-router-dom";
 
 import { startRouteProgress } from "@/components/common/routeProgressStore";
-import { workspaceTabKey } from "./adminPageRoutes";
+import { isModuleHome, workspaceTabKey } from "./workspaceTabKey";
 import {
   tabHref,
   WorkspaceTabsContext,
@@ -49,7 +49,7 @@ function followLocation(
   if (
     existing &&
     key !== state.activeKey &&
-    location.pathname === key &&
+    isModuleHome(location.pathname) &&
     !location.search &&
     location.state == null &&
     tabHref(existing.location) !== tabHref(location)

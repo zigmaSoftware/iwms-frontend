@@ -2,6 +2,7 @@
 const SUB_GROUPS: Record<string, string> = {
   "admin.nav.daily_trip_plan": "Planning",
   "admin.nav.trip_retrip_request": "Planning",
+  "Extra Collection Requests": "Planning",
   "admin.nav.daily_trip_tracking": "Tracking",
   "admin.nav.static_route_map": "Tracking",
   "admin.nav.daily_trip_log": "Tracking",

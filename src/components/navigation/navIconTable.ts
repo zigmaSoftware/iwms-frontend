@@ -119,6 +119,7 @@ export const ICON_TABLE: Record<string, IconDef> = {
   "Weighbridge Weighment": [Weight, "🏋️"],
   "Vehicle Breakdown": [Wrench, "🔧"],
   "admin.nav.trip_retrip_request": [Repeat, "🔁"],
+  "Extra Collection Requests": [Magnet, "🧲"],
   "Trip Delays": [Timer, "⏱️"],
   "First Collection Delay": [AlarmClock, "⏰"],
   // ── Waste Reports ─────────────────────────────────────────────────────
@@ -150,6 +151,6 @@ export const SPARE: IconDef[] = [
   [Flame, "🔥"], [Cloud, "☁️"], [Mountain, "⛰️"], [Anchor, "⚓"], [Atom, "⚛️"], [Bike, "🚲"],
   [Bolt, "🔩"], [Brain, "🧠"], [Briefcase, "👜"], [Cable, "🔌"], [Camera, "📷"], [Cpu, "🔬"],
   [Diamond, "🔶"], [Feather, "🪶"], [Gift, "🎁"], [Heart, "❤️"], [Key, "🗝️"], [Lamp, "🪔"],
-  [Magnet, "🧲"], [Palette, "🎨"], [Plug, "🔋"], [Sailboat, "⛵"], [Shapes, "🔺"], [Snowflake, "❄️"],
+  [Palette, "🎨"], [Plug, "🔋"], [Sailboat, "⛵"], [Shapes, "🔺"], [Snowflake, "❄️"],
   [Tent, "⛺"], [Ticket, "🎟️"], [Umbrella, "☂️"],
 ];

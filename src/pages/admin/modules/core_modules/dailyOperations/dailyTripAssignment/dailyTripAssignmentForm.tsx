@@ -263,6 +263,8 @@ export default function DailyTripAssignmentForm(props: DrawerFormProps = {}) {
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [recordData, setRecordData] = useState<DailyTripAssignmentRecord | null>(null);
   const [collectionPoints, setCollectionPoints] = useState<DailyTripCollectionPointInline[]>([]);
+  // Wards the trip had when it was loaded — see visibleCollectionPoints.
+  const [loadedWardIds, setLoadedWardIds] = useState<string[]>([]);
   const [householdCollectionPoints, setHouseholdCollectionPoints] = useState<DailyTripHouseholdCollectionInline[]>([]);
   // Track which bins have been assigned per collection point to prevent duplicates
   const [assignedBinsPerCollectionPoint, setAssignedBinsPerCollectionPoint] = useState<Record<string, string[]>>({});
@@ -530,6 +532,8 @@ export default function DailyTripAssignmentForm(props: DrawerFormProps = {}) {
     setHasBinStops(recHasBin || (!recHasBin && !recHasHousehold));
     setHasHouseholdStops(recHasHousehold);
 
+    const recordWardIds = getWardIdsFromRecord(rec).length ? getWardIdsFromRecord(rec) : getWardIdsFromRecord(plan);
+    setLoadedWardIds(recordWardIds);
     setFormData({
       trip_plan_id: tripPlanId,
       staff_template_id: selectedStaffTemplateId,
@@ -540,7 +544,7 @@ export default function DailyTripAssignmentForm(props: DrawerFormProps = {}) {
       ),
       zone_id: getZoneIdFromRecord(rec) || getZoneIdFromRecord(plan),
       panchayat_id: rec.panchayat?.unique_id ?? String(rec.panchayat_id ?? ""),
-      ward_ids: getWardIdsFromRecord(rec).length ? getWardIdsFromRecord(rec) : getWardIdsFromRecord(plan),
+      ward_ids: recordWardIds,
       waste_type_ids: selectedWasteTypeIds,
       household_waste_type_ids: selectedWasteTypeIds,
       trip_date: rec.trip_date ?? "",
@@ -777,15 +781,18 @@ export default function DailyTripAssignmentForm(props: DrawerFormProps = {}) {
     );
   }, [wasteTypes, formData.waste_type_ids, recordData, hasHouseholdStops]);
 
-  // In edit mode, show only collection points matching the selected wards.
-  // The full list is always sent on save — this is display-only filtering.
+  // In edit mode, hide the stops of a ward the user has just removed from the
+  // selection. Stops whose ward was never one of the trip's wards stay visible:
+  // they were added from another trip (extra collection) and are real work on
+  // this trip. The full list is always sent on save — display-only filtering.
   const visibleCollectionPoints = useMemo(() => {
     if (!isEdit || formData.ward_ids.length === 0) return collectionPoints;
     return collectionPoints.filter((pt) => {
       const ptWard = toEntityId((pt as any).ward_id);
-      return !ptWard || formData.ward_ids.includes(ptWard);
+      if (!ptWard || formData.ward_ids.includes(ptWard)) return true;
+      return !loadedWardIds.includes(ptWard);
     });
-  }, [collectionPoints, formData.ward_ids, isEdit]);
+  }, [collectionPoints, formData.ward_ids, isEdit, loadedWardIds]);
 
   // ---- Preview (new trip) helpers -------------------------------------
   // Customers one household/bulk plan stop will expand to — mirrors the

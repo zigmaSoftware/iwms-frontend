@@ -124,6 +124,7 @@ export function buildNavRouteMap(): RouteEntry[] {
     encSchedulerConfig,
     encVehicleBreakdown,
     encTripRetripRequest,
+    encExtraCollectionRequest,
     encTripDelayReport,
     encTripWeighment,
     encTripFirstCollectionDelay,
@@ -521,6 +522,11 @@ export function buildNavRouteMap(): RouteEntry[] {
     {
       path: `/${encScheduleOperations}/${encTripRetripRequest}`,
       nameKey: "admin.nav.trip_retrip_request",
+      parentNameKey: "admin.nav.schedule_operations",
+    },
+    {
+      path: `/${encScheduleOperations}/${encExtraCollectionRequest}`,
+      nameKey: "Extra Collection Requests",
       parentNameKey: "admin.nav.schedule_operations",
     },
     {

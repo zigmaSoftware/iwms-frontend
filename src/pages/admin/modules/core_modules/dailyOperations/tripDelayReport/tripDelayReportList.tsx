@@ -2,6 +2,8 @@ import type { TripDelayReportRecord, TripDelayStatus } from "./types";
 import { DELAY_STATUS_LABELS } from "./types";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation } from "react-router-dom";
+import { useFocusRecord } from "@/hooks/useFocusRecord";
+import { FocusRecordBanner } from "@/components/common/FocusRecordBanner";
 import Swal from "@/lib/notify";
 import { useTranslation } from "react-i18next";
 
@@ -194,6 +196,8 @@ export default function TripDelayReportList() {
 
   const resetPage = () => setFirst(0);
   const location = useLocation();
+  // Opened from a notification: show just that delay report.
+  const { focusId, clearFocus } = useFocusRecord();
   const restoredState = location.state as {
     companyUniqueId?: string;
     projectId?: string;
@@ -235,9 +239,13 @@ export default function TripDelayReportList() {
       const params: Record<string, string> = {};
       if (companyUniqueId) params.company_id = companyUniqueId;
       if (projectId) params.project_id = projectId;
-      if (searchTerm.trim()) params.search = searchTerm.trim();
+      if (focusId) {
+        params.unique_id = focusId;
+      } else {
+        if (searchTerm.trim()) params.search = searchTerm.trim();
+        if (statusFilter) params.status = statusFilter;
+      }
       if (ordering) params.ordering = ordering;
-      if (statusFilter) params.status = statusFilter;
 
       const response = await tripDelayReportApi.readAllwithPaginated(page, limit, { params });
       if (requestId !== requestIdRef.current) return;
@@ -271,7 +279,7 @@ export default function TripDelayReportList() {
     }
     void loadRows(first / rowsPerPage + 1, rowsPerPage);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [companyUniqueId, projectId, companies.length, isSuperAdmin, first, rowsPerPage, searchTerm, ordering, statusFilter, t]);
+  }, [companyUniqueId, projectId, companies.length, isSuperAdmin, first, rowsPerPage, searchTerm, ordering, statusFilter, focusId, t]);
 
   useEffect(() => {
     const timeout = setTimeout(() => {
@@ -473,6 +481,8 @@ export default function TripDelayReportList() {
           </>
         }
       />
+
+      <FocusRecordBanner recordId={focusId} onClear={clearFocus} />
 
       <StatGrid>
         <StatCard

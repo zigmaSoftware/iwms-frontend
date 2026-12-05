@@ -141,6 +141,8 @@ const TripWeighmentList = lazy(() => import("@/pages/admin/modules/core_modules/
 const TripWeighmentForm = lazy(() => import("@/pages/admin/modules/core_modules/dailyOperations/tripWeighment/tripWeighmentForm"));
 const TripRetripRequestList = lazy(() => import("@/pages/admin/modules/core_modules/dailyOperations/tripRetripRequest/tripRetripRequestList"));
 const TripRetripRequestForm = lazy(() => import("@/pages/admin/modules/core_modules/dailyOperations/tripRetripRequest/tripRetripRequestForm"));
+const ExtraCollectionRequestList = lazy(() => import("@/pages/admin/modules/core_modules/dailyOperations/extraCollectionRequest/extraCollectionRequestList"));
+const ExtraCollectionRequestForm = lazy(() => import("@/pages/admin/modules/core_modules/dailyOperations/extraCollectionRequest/extraCollectionRequestForm"));
 const VehicleBreakdownForm = lazy(() => import("@/pages/admin/modules/core_modules/dailyOperations/vehicleBreakdown/vehicleBreakdownForm"));
 const DailyWasteComparisonList = lazy(() => import("@/pages/admin/modules/reports/wasteReports/dailyWasteComparison/dailyWasteComparisonList"));
 const CommonAuditList = lazy(() => import("@/pages/admin/modules/superadmin/audits/commonAudit/commonAuditList"));
@@ -321,6 +323,8 @@ export const ROUTES: RouteMap = {
     },
     // Raised from the driver app or, on the crew's behalf, from the web form.
     "retrip-requests": { list: TripRetripRequestList, form: TripRetripRequestForm },
+    // A crew with spare room asks for nearby stops (driver app or this web form).
+    "extra-collection-requests": { list: ExtraCollectionRequestList, form: ExtraCollectionRequestForm },
     // Filed from the driver app or, by an admin/supervisor, from the web form.
     "trip-delay-reports": { list: TripDelayReportList, form: TripDelayReportForm },
     // Weighbridge reading split equally over a trip's collected secondary bins.
@@ -468,4 +472,29 @@ export const MODULE_ALIASES: Record<string, string[]> = {
   "daily-trip-household-collections": ["daily-trip-household-collection"],
   "bin-collection-events": ["bin-collection-event"],
   "daily-trip-logs": ["daily-trip-log"],
+};
+
+/** The route a decrypted master/module pair opens, trying legacy aliases. */
+export const resolveRouteConfig = (
+  master: string,
+  moduleName: string,
+): RouteConfig | undefined => {
+  const masterCandidates = [master, ...(MASTER_ALIASES[master] ?? [])];
+  const moduleCandidates = [moduleName, ...(MODULE_ALIASES[moduleName] ?? [])];
+
+  for (const masterCandidate of masterCandidates) {
+    const routeGroup = ROUTES[masterCandidate];
+    if (!routeGroup) {
+      continue;
+    }
+
+    for (const moduleCandidate of moduleCandidates) {
+      const routeConfig = routeGroup[moduleCandidate];
+      if (routeConfig) {
+        return routeConfig;
+      }
+    }
+  }
+
+  return undefined;
 };

@@ -4,6 +4,7 @@ import { X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { cn } from "@/lib/utils";
+import { isInOverlayPanel } from "@/lib/overlayScrollFix";
 
 const WIDTHS = {
   md: "sm:max-w-[540px]",
@@ -51,6 +52,17 @@ export function FormDrawer({
         <DialogPrimitive.Overlay className="fixed inset-0 z-[76] bg-slate-950/35 backdrop-blur-[2px] data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=open]:duration-300" />
         <DialogPrimitive.Content
           data-form-drawer=""
+          // PrimeReact pickers open their panels on <body>, outside the sheet:
+          // a click / focus there must not count as "outside" and close it.
+          onPointerDownOutside={(event) => {
+            if (isInOverlayPanel(event.target)) event.preventDefault();
+          }}
+          onInteractOutside={(event) => {
+            if (isInOverlayPanel(event.target)) event.preventDefault();
+          }}
+          onFocusOutside={(event) => {
+            if (isInOverlayPanel(event.target)) event.preventDefault();
+          }}
           className={cn(
             "fixed inset-y-0 right-0 z-[77] flex h-full w-full flex-col bg-background shadow-[0_24px_48px_-12px_rgba(15,23,42,0.3)] outline-none sm:border-l sm:border-border",
             "data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:slide-out-to-right data-[state=open]:slide-in-from-right data-[state=open]:duration-400 data-[state=closed]:duration-300",

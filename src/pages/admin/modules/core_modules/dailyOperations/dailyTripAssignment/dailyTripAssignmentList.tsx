@@ -12,6 +12,8 @@ import { useFormDrawerState } from "@/hooks/useFormDrawerState";
 // Add/Edit open in the right-hand sheet; loaded on first open only.
 const DailyTripAssignmentForm = lazy(() => import("./dailyTripAssignmentForm"));
 import { useLocation } from "react-router-dom";
+import { useFocusRecord } from "@/hooks/useFocusRecord";
+import { FocusRecordBanner } from "@/components/common/FocusRecordBanner";
 import Swal from "@/lib/notify";
 import { confirmDeleteWithReason, withDeleteReason } from "@/utils/deleteReason";
 import { useTranslation } from "react-i18next";
@@ -390,6 +392,8 @@ export default function DailyTripAssignmentList() {
   };
   const { canAdd, canEdit } = useScreenAccess();
   const location = useLocation();
+  // Opened from a notification: show just that assignment.
+  const { focusId, clearFocus } = useFocusRecord();
   const restoredState = location.state as {
     companyUniqueId?: string;
     projectId?: string;
@@ -584,8 +588,12 @@ export default function DailyTripAssignmentList() {
         const params: Record<string, string> = {};
         if (companyUniqueId) params.company_id = companyUniqueId;
         if (projectId) params.project_id = projectId;
-        if (schedulerDate) params.date = schedulerDate;
-        if (search) params.search = search;
+        if (focusId) {
+          params.unique_id = focusId;
+        } else {
+          if (schedulerDate) params.date = schedulerDate;
+          if (search) params.search = search;
+        }
         if (orderingParam) params.ordering = orderingParam;
         const response = await dailyTripAssignmentApi.readAllwithPaginated(
           page,
@@ -611,7 +619,7 @@ export default function DailyTripAssignmentList() {
         if (requestId === requestIdRef.current) setIsLoading(false);
       }
     },
-    [companyUniqueId, projectId, schedulerDate, isSuperAdmin, t],
+    [companyUniqueId, projectId, schedulerDate, isSuperAdmin, focusId, t],
   );
 
   const loadSchedulerStatus = useCallback(() => {
@@ -656,6 +664,7 @@ export default function DailyTripAssignmentList() {
     projectId,
     schedulerDate,
     isSuperAdmin,
+    focusId,
   ]);
 
   useEffect(() => loadSchedulerStatus(), [loadSchedulerStatus]);
@@ -768,6 +777,7 @@ export default function DailyTripAssignmentList() {
     if (!companyUniqueId && !isSuperAdmin) return [];
     return rawAssignments
       .filter((row) => {
+        if (focusId) return true;
         if (schedulerDate && row.trip_date !== schedulerDate) return false;
         if (
           collectionTypeFilter &&
@@ -1914,6 +1924,8 @@ export default function DailyTripAssignmentList() {
           </>
         }
       />
+
+      <FocusRecordBanner recordId={focusId} onClear={clearFocus} />
 
       <StatGrid>
         <StatCard

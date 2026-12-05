@@ -7,6 +7,8 @@ import type {
 import { breakdownReasonLabel, stopStatusLabel } from "./types";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation } from "react-router-dom";
+import { useFocusRecord } from "@/hooks/useFocusRecord";
+import { FocusRecordBanner } from "@/components/common/FocusRecordBanner";
 import Swal from "@/lib/notify";
 import i18n from "i18next";
 import { confirmDeleteWithReason, withDeleteReason } from "@/utils/deleteReason";
@@ -1051,6 +1053,8 @@ export default function VehicleBreakdownList() {
   const { t } = useTranslation();
   const { canAdd, canEdit } = useScreenAccess();
   const location = useLocation();
+  // Opened from a notification: show just that breakdown.
+  const { focusId, clearFocus } = useFocusRecord();
   const restoredState = location.state as {
     companyUniqueId?: string;
     projectId?: string;
@@ -1117,7 +1121,8 @@ export default function VehicleBreakdownList() {
       if (projectId) params.project_id = projectId;
       // Backend has NO DRF SearchFilter — it manually ORs across 6 fields
       // via `?search=` (see get_queryset() in vehicle_breakdown_viewset.py).
-      if (searchTerm.trim()) params.search = searchTerm.trim();
+      if (focusId) params.unique_id = focusId;
+      else if (searchTerm.trim()) params.search = searchTerm.trim();
       if (ordering) params.ordering = ordering;
 
       const response = await vehicleBreakdownApi.readAllwithPaginated(
@@ -1166,6 +1171,7 @@ export default function VehicleBreakdownList() {
     rowsPerPage,
     searchTerm,
     ordering,
+    focusId,
     t,
   ]);
 
@@ -1579,6 +1585,8 @@ export default function VehicleBreakdownList() {
           </>
         }
       />
+
+      <FocusRecordBanner recordId={focusId} onClear={clearFocus} />
 
       <StatGrid>
         <StatCard

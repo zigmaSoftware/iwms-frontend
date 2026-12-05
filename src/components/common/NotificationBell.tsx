@@ -4,7 +4,10 @@ import {
   AlertTriangle,
   Bell,
   BellOff,
+  Check,
+  CheckCheck,
   CheckCircle2,
+  ArrowUpRight,
   Info,
   RefreshCw,
   Truck,
@@ -13,19 +16,21 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { useNavigate } from "react-router-dom";
 
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useNotifications, type AppNotification } from "@/hooks/useNotifications";
 import { cn } from "@/lib/utils";
+import { notificationTarget } from "./notificationTargets";
 
 type Look = { icon: LucideIcon; chip: string };
 
 const LOOKS: { match: RegExp; look: Look }[] = [
-  { match: /REJECTED|EXPIRED|NOT_SCHEDULED|NO_COLLECTION/, look: { icon: XCircle, chip: "bg-red-50 text-red-600 dark:bg-red-500/15 dark:text-red-400" } },
+  { match: /REJECTED|EXPIRED|NOT_SCHEDULED|NO_COLLECTION|NOT_ASSIGNED/, look: { icon: XCircle, chip: "bg-red-50 text-red-600 dark:bg-red-500/15 dark:text-red-400" } },
   { match: /BREAKDOWN|DELAY|ESCALAT|REMINDER/, look: { icon: AlertTriangle, chip: "bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300" } },
-  { match: /APPROVED|AVAILABLE/, look: { icon: CheckCircle2, chip: "bg-green-50 text-green-700 dark:bg-green-500/15 dark:text-green-300" } },
+  { match: /APPROVED|AVAILABLE|EXTRA_COLLECTION_ASSIGNED/, look: { icon: CheckCircle2, chip: "bg-green-50 text-green-700 dark:bg-green-500/15 dark:text-green-300" } },
   { match: /TEAM/, look: { icon: Users, chip: "bg-indigo-50 text-indigo-600 dark:bg-indigo-500/15 dark:text-indigo-300" } },
-  { match: /VEHICLE|RETRIP/, look: { icon: Truck, chip: "bg-blue-50 text-blue-600 dark:bg-blue-500/15 dark:text-blue-300" } },
+  { match: /VEHICLE|RETRIP|EXTRA_COLLECTION|STOP_REASSIGNED/, look: { icon: Truck, chip: "bg-blue-50 text-blue-600 dark:bg-blue-500/15 dark:text-blue-300" } },
 ];
 const DEFAULT_LOOK: Look = { icon: Info, chip: "bg-gray-100 text-gray-500 dark:bg-white/10 dark:text-gray-300" };
 const lookFor = (type: string) => LOOKS.find((entry) => entry.match.test(type))?.look ?? DEFAULT_LOOK;
@@ -56,6 +61,15 @@ export function NotificationBell({ className }: { className?: string }) {
   const [open, setOpen] = useState(false);
   const { items, unread, loading, unavailable, load, markRead, markAllRead } = useNotifications();
   const relative = useRelativeTime();
+  const navigate = useNavigate();
+
+  // Click: mark read, then open the related page (when the user may view it).
+  const openItem = (item: AppNotification, path?: string) => {
+    if (!item.is_read) void markRead(item.unique_id);
+    if (!path) return;
+    setOpen(false);
+    navigate(path);
+  };
 
   const groups = useMemo(() => {
     const today = startOfDay(new Date());
@@ -128,19 +142,20 @@ export function NotificationBell({ className }: { className?: string }) {
               type="button"
               onClick={() => void load()}
               aria-label="refresh"
-              className="grid h-7 w-7 place-items-center rounded-md text-gray-400 hover:bg-gray-100 hover:text-gray-700 dark:hover:bg-white/5"
+              className="grid h-7 w-7 cursor-pointer place-items-center rounded-md text-gray-400 hover:bg-gray-100 hover:text-gray-700 dark:hover:bg-white/5"
             >
               <RefreshCw className={cn("h-3.5 w-3.5", loading && "animate-spin")} aria-hidden />
             </button>
-            {unread > 0 ? (
-              <button
-                type="button"
-                onClick={() => void markAllRead()}
-                className="rounded-md px-2 py-1 text-[11.5px] font-bold text-green-700 hover:bg-green-50 dark:text-green-300 dark:hover:bg-green-500/10"
-              >
-                {t("common.ui_kit.mark_all_read")}
-              </button>
-            ) : null}
+            {/* Always shown; greyed out once everything is read. */}
+            <button
+              type="button"
+              onClick={() => void markAllRead()}
+              disabled={unread === 0}
+              className="inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-[11.5px] font-bold text-green-700 hover:bg-green-50 disabled:cursor-not-allowed disabled:text-gray-400 disabled:hover:bg-transparent dark:text-green-300 dark:hover:bg-green-500/10 dark:disabled:text-gray-500"
+            >
+              <CheckCheck className="h-3.5 w-3.5" aria-hidden />
+              {t("common.ui_kit.mark_all_read")}
+            </button>
           </div>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
@@ -163,17 +178,15 @@ export function NotificationBell({ className }: { className?: string }) {
                 {group.items.map((item, index) => {
                   const look = lookFor(item.notification_type);
                   const Icon = look.icon;
+                  const target = notificationTarget(item.notification_type, item.data);
+                  const pageName = target ? t(target.nameKey) : "";
                   return (
-                    <motion.button
-                      type="button"
+                    <motion.div
                       key={item.unique_id}
                       initial={{ opacity: 0, y: 4 }}
                       animate={{ opacity: 1, y: 0 }}
                       transition={{ delay: index * 0.03 }}
-                      onClick={() => {
-                        if (!item.is_read) void markRead(item.unique_id);
-                      }}
-                      className="relative flex w-full gap-2.5 rounded-xl px-2.5 py-2.5 text-left transition-colors hover:bg-gray-100 dark:hover:bg-white/5"
+                      className="relative flex w-full gap-2.5 rounded-xl px-2.5 py-2.5 transition-colors hover:bg-gray-100 dark:hover:bg-white/5"
                     >
                       {!item.is_read ? (
                         <span className="iwms-blink absolute left-0.5 top-[22px] h-1.5 w-1.5 rounded-full bg-indigo-500" aria-hidden />
@@ -181,21 +194,50 @@ export function NotificationBell({ className }: { className?: string }) {
                       <span className={cn("grid h-8 w-8 shrink-0 place-items-center rounded-lg", look.chip)}>
                         <Icon className="h-4 w-4" aria-hidden />
                       </span>
-                      <span className="min-w-0 flex-1">
-                        <span
+                      <div className="min-w-0 flex-1">
+                        <p
                           className={cn(
-                            "block text-[12.5px] leading-snug",
+                            "text-[12.5px] leading-snug",
+                            target && "pr-7",
                             item.is_read ? "font-medium text-gray-600 dark:text-gray-400" : "font-semibold text-gray-900 dark:text-gray-50",
                           )}
                         >
                           {item.title}
-                        </span>
+                        </p>
                         {item.message ? (
-                          <span className="mt-0.5 line-clamp-2 block text-[11.5px] text-gray-500">{item.message}</span>
+                          <p className="mt-0.5 line-clamp-2 text-[11.5px] text-gray-500">{item.message}</p>
                         ) : null}
-                        <span className="mt-1 block text-[10.5px] text-gray-400">{relative(item.created_at)}</span>
-                      </span>
-                    </motion.button>
+                        <div className="mt-1 flex items-center justify-between gap-2 text-[10.5px]">
+                          <span className="text-gray-400">{relative(item.created_at)}</span>
+                          {item.is_read ? (
+                            <span className="inline-flex items-center gap-1 font-semibold text-green-700 dark:text-green-300">
+                              <CheckCheck className="h-3.5 w-3.5" aria-hidden />
+                              {t("common.ui_kit.read")}
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => void markRead(item.unique_id)}
+                              className="inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 font-semibold text-indigo-600 hover:bg-indigo-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:text-indigo-300 dark:hover:bg-indigo-500/15"
+                            >
+                              <Check className="h-3.5 w-3.5" aria-hidden />
+                              {t("common.ui_kit.mark_read")}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                      {target ? (
+                        <button
+                          type="button"
+                          onClick={() => openItem(item, target.path)}
+                          title={`${t("common.ui_kit.open_page")} ${pageName}`}
+                          aria-label={`${t("common.ui_kit.open_page")} ${pageName}`}
+                          className="absolute right-2 top-2 grid h-7 w-7 cursor-pointer place-items-center rounded-md text-gray-400 transition-colors hover:bg-indigo-50 hover:text-indigo-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:hover:bg-indigo-500/15 dark:hover:text-indigo-300"
+                        >
+                          <ArrowUpRight className="h-4 w-4" aria-hidden />
+                        </button>
+                      ) : null}
+                    </motion.div>
                   );
                 })}
               </div>

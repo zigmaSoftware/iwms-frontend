@@ -13,36 +13,10 @@ import {
 } from "@/contexts/screenPermission";
 import { SIDEBAR_PAGES } from "@/layouts/admin/sidebarMenu";
 import {
-  MASTER_ALIASES,
-  MODULE_ALIASES,
-  ROUTES,
+  resolveRouteConfig,
   type ModuleComponent,
   type RouteConfig,
 } from "./adminRoutes";
-
-const resolveRouteConfig = (
-  master: string,
-  moduleName: string,
-): RouteConfig | undefined => {
-  const masterCandidates = [master, ...(MASTER_ALIASES[master] ?? [])];
-  const moduleCandidates = [moduleName, ...(MODULE_ALIASES[moduleName] ?? [])];
-
-  for (const masterCandidate of masterCandidates) {
-    const routeGroup = ROUTES[masterCandidate];
-    if (!routeGroup) {
-      continue;
-    }
-
-    for (const moduleCandidate of moduleCandidates) {
-      const routeConfig = routeGroup[moduleCandidate];
-      if (routeConfig) {
-        return routeConfig;
-      }
-    }
-  }
-
-  return undefined;
-};
 
 const resolveComponent = (
   config: RouteConfig | undefined,

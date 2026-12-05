@@ -171,6 +171,7 @@ export const PERMISSION_CATALOG = {
       "vehicle-breakdowns": { label: "Vehicle Breakdown", group: null },
       "trip-delay-reports": { label: "Trip Delays", group: null },
       "retrip-requests": { label: "Re-Trip Requests", group: null },
+      "extra-collection-requests": { label: "Extra Collection Requests", group: null },
       "staff-notifications": { label: "Staff Notifications (mobile app)", group: null },
     },
   },

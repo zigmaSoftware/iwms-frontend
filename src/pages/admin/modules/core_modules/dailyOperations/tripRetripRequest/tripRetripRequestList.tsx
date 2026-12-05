@@ -4,6 +4,8 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import Swal from "@/lib/notify";
 import { useTranslation } from "react-i18next";
 import { useLocation } from "react-router-dom";
+import { useFocusRecord } from "@/hooks/useFocusRecord";
+import { FocusRecordBanner } from "@/components/common/FocusRecordBanner";
 
 import { Column } from "primereact/column";
 import { Button } from "primereact/button";
@@ -439,6 +441,8 @@ export default function TripRetripRequestList() {
 
   const resetPage = () => setFirst(0);
   const location = useLocation();
+  // Opened from a notification: show just that re-trip request.
+  const { focusId, clearFocus } = useFocusRecord();
   const restoredState = location.state as {
     companyUniqueId?: string;
     projectId?: string;
@@ -480,9 +484,13 @@ export default function TripRetripRequestList() {
       const params: Record<string, string> = {};
       if (companyUniqueId) params.company_id = companyUniqueId;
       if (projectId) params.project_id = projectId;
-      if (searchTerm.trim()) params.search = searchTerm.trim();
+      if (focusId) {
+        params.unique_id = focusId;
+      } else {
+        if (searchTerm.trim()) params.search = searchTerm.trim();
+        if (statusFilter) params.status = statusFilter;
+      }
       if (ordering) params.ordering = ordering;
-      if (statusFilter) params.status = statusFilter;
 
       const response = await retripRequestApi.readAllwithPaginated(
         page,
@@ -531,6 +539,7 @@ export default function TripRetripRequestList() {
     searchTerm,
     ordering,
     statusFilter,
+    focusId,
     t,
   ]);
 
@@ -849,6 +858,8 @@ export default function TripRetripRequestList() {
           </>
         }
       />
+
+      <FocusRecordBanner recordId={focusId} onClear={clearFocus} />
 
       <StatGrid>
         <StatCard

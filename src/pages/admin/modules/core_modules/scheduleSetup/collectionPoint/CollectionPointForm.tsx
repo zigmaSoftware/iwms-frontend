@@ -212,22 +212,6 @@ export default function CollectionPointForm(props: DrawerFormProps = {}) {
   const [panchayats, setPanchayats] = useState<WithCityIdOption[]>([]);
   const [zoneOptions, setZoneOptions] = useState<ZoneOption[]>([]);
   const [wards, setWards] = useState<WardOption[]>([]);
-  // All CPs in this project (raw), used to compute usedWardIds per collection_type
-  const [allProjectCPs, setAllProjectCPs] = useState<Record<string, unknown>[]>([]);
-  // Ward IDs already assigned to OTHER collection points of the SAME collection_type
-  const usedWardIds = useMemo(() => {
-    const used = new Set<string>();
-    allProjectCPs.forEach((cp) => {
-      if (isEdit && id && normalizeIdValue(cp.unique_id) === id) return;
-      const cpType = (cp.collection_type as string | undefined) ?? "bin_collection";
-      if (cpType !== collectionType) return;
-      const cpWards = cp.wards as { unique_id: string }[] | undefined;
-      if (Array.isArray(cpWards)) {
-        cpWards.forEach((w) => { if (w?.unique_id) used.add(w.unique_id); });
-      }
-    });
-    return used;
-  }, [allProjectCPs, collectionType, isEdit, id]);
 
   const isPanchayatSelected = Boolean(panchayatId);
   const isZoneSelected = Boolean(zoneId);
@@ -296,9 +280,8 @@ export default function CollectionPointForm(props: DrawerFormProps = {}) {
       showPanchayat ? panchayatApi.readAll({ params }) : Promise.resolve([]),
       showZone ? zoneApi.readAll({ params }) : Promise.resolve([]),
       wardApi.readAll({ params }),
-      collectionPointApi.readAll({ params }),
     ])
-      .then(([distR, cityR, panR, zoneR, wardR, cpR]) => {
+      .then(([distR, cityR, panR, zoneR, wardR]) => {
         if (cancelled) return;
 
         const settled = (result: PromiseSettledResult<unknown>): unknown =>
@@ -309,9 +292,6 @@ export default function CollectionPointForm(props: DrawerFormProps = {}) {
         const panData = settled(panR);
         const zoneData = settled(zoneR);
         const wardData = settled(wardR);
-        const cpData = settled(cpR);
-
-        setAllProjectCPs(toRecordList(cpData));
 
         setDistricts(
           toRecordList(distData)
@@ -604,9 +584,8 @@ export default function CollectionPointForm(props: DrawerFormProps = {}) {
       .map((option) => ({
         value: option.value,
         label: option.label,
-        disabled: usedWardIds.has(option.value) && !wardIds.includes(option.value),
       }));
-  }, [cityId, districtId, panchayatId, stateId, wards, zoneId, usedWardIds, wardIds]);
+  }, [cityId, districtId, panchayatId, stateId, wards, zoneId]);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -975,19 +954,15 @@ export default function CollectionPointForm(props: DrawerFormProps = {}) {
                   ) : (
                     wardOptions.map((w) => {
                       const checked = wardIds.includes(w.value);
-                      const isDisabled = w.disabled === true;
                       return (
                         <label
                           key={w.value}
-                          className={`flex items-center gap-2 rounded px-2 py-1.5 text-sm ${isDisabled ? "cursor-not-allowed opacity-50" : "cursor-pointer hover:bg-accent"}`}
-                          title={isDisabled ? t("admin.collection_point.ward_already_assigned") : undefined}
+                          className="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-sm hover:bg-accent"
                         >
                           <input
                             type="checkbox"
                             checked={checked}
-                            disabled={isDisabled}
                             onChange={() => {
-                              if (isDisabled) return;
                               setWardIds((prev) =>
                                 checked ? prev.filter((id) => id !== w.value) : [...prev, w.value]
                               );
@@ -995,7 +970,6 @@ export default function CollectionPointForm(props: DrawerFormProps = {}) {
                             className="h-4 w-4 rounded border-gray-300"
                           />
                           {w.label}
-                          {isDisabled && <span className="ml-auto text-xs text-muted-foreground">({t("admin.collection_point.assigned")})</span>}
                         </label>
                       );
                     })

@@ -42,22 +42,3 @@ export const ADMIN_PAGE_ROUTES: RouteObject[] = [
   { path: "/:encMaster/:encModule/:id/edit", element: <AdminEncryptedRouter /> },
   { path: "/:encMaster/:encModule/:id/report", element: <DailyTripLogReportPage /> },
 ];
-
-/* Pages with a fixed path get a tab of their own. */
-const STATIC_PAGES = new Set<string>(
-  ADMIN_PAGE_PATHS.filter((path) => !path.includes(":")),
-);
-
-/**
- * Which workspace tab a pathname belongs to. A module's list, add and edit
- * screens share one tab (`/master/module`), so "New" or "Edit" replaces the
- * list inside that tab; opening another module opens another tab.
- */
-export function workspaceTabKey(pathname: string): string {
-  const path = pathname.replace(/\/+$/, "") || "/";
-  if (STATIC_PAGES.has(path)) return path;
-  const segments = path.split("/").filter(Boolean);
-  // The trip-log report is its own page, not a screen of the trip-log module.
-  if (segments.length === 4 && segments[3] === "report") return path;
-  return `/${segments.slice(0, 2).join("/")}`;
-}

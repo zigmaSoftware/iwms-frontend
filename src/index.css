@@ -1517,3 +1517,15 @@ html[data-reduce-motion="true"] *::after {
   background: var(--admin-surface);
   will-change: clip-path, opacity;
 }
+
+/* PrimeReact pickers append their panels to <body>; while a modal dialog /
+   FormDrawer is open Radix sets `pointer-events: none` on <body>, which the
+   panels inherit — options and checkboxes could not be clicked. */
+.p-dropdown-panel,
+.p-multiselect-panel,
+.p-autocomplete-panel,
+.p-datepicker:not(.p-datepicker-inline),
+.p-treeselect-panel,
+.p-cascadeselect-panel {
+  pointer-events: auto;
+}

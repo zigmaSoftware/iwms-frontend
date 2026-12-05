@@ -39,3 +39,27 @@ export function adminLandingPath(): string {
   if (hasPermission("dashboard", "admin-dashboard", "view")) return ADMIN_DASHBOARD_PATH;
   return firstPermittedAdminPath() ?? ADMIN_DASHBOARD_PATH;
 }
+
+/**
+ * Sidebar screen for a permission `module`/`screen` pair (e.g. the Daily Trip
+ * Assignment list for "schedule-operations"/"daily-trip-assignments"), with
+ * its route and menu label. Null when the screen isn't in the sidebar or the
+ * signed-in user may not view it.
+ */
+export function adminScreenFor(
+  module: string,
+  screen: string,
+): { path: string; nameKey: string } | null {
+  for (const section of SIDEBAR_SECTIONS) {
+    for (const item of section.items) {
+      const entries = item.subItems?.length ? item.subItems : item.path ? [item as typeof item & { path: string }] : [];
+      for (const entry of entries) {
+        if (entry.module !== module || !entry.screens?.includes(screen)) continue;
+        if (item.superadminOnly && !isStoredSuperAdmin()) return null;
+        if (!hasPermission(module, screen, "view")) return null;
+        return { path: entry.path, nameKey: entry.nameKey };
+      }
+    }
+  }
+  return null;
+}
