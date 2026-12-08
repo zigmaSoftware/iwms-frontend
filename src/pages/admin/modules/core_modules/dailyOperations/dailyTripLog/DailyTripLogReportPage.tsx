@@ -140,6 +140,9 @@ const WasteChips = ({ items }: { items?: WasteTypeBreakdownItem[] }) => {
 // Name each photo by its waste type ("Wet Waste"), or "Evidence" for a
 // Not Available / Collect Later photo; otherwise fall back to a number.
 const imageLabel = (image: TripLogCaptureImage, index: number, total: number, t: TFunction): string => {
+  // Secondary-bin stops: before / after photos of the bin.
+  if (image.image_type === "before") return t("admin.daily_trip_log.before");
+  if (image.image_type === "after") return t("admin.daily_trip_log.after");
   if (image.waste_type_name) return String(image.waste_type_name);
   if (image.image_type === "status_evidence") return t("admin.daily_trip_log.evidence");
   return total === 1 ? t("admin.daily_trip_log.view_image") : t("admin.daily_trip_log.image_number", { number: index + 1 });

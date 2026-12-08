@@ -14,6 +14,7 @@ import { formatKg } from "../dailyTripLog/tripLogSummary";
 import { FilterBar } from "@/components/common/FilterBar";
 import { locationColumn } from "@/components/common/LocationColumn";
 import { StackCell } from "@/components/common/TableCells";
+import { EvidenceImagePreview } from "@/components/common/EvidenceImagePreview";
 import { FilterSection } from "@/components/common/ListToolbar";
 import { useCompanyProjectFilter } from "@/components/filters/useCompanyProjectFilter";
 import { useDraftFilter } from "@/components/filters/useDraftFilter";
@@ -395,6 +396,7 @@ export default function BinCollectionEventList() {
         { key: "location", label: t("common.location") },
         { key: "_vehicle", label: t("common.vehicle") },
         { key: "status", label: t("common.status"), locked: true },
+        { key: "_photos", label: t(`${N}photos`) },
       ],
       [t],
     ),
@@ -402,6 +404,24 @@ export default function BinCollectionEventList() {
   const [exportSlot, setExportSlot] = useState<HTMLDivElement | null>(null);
 
   type Row = (typeof rows)[number];
+  // status_evidence_image is the bin's "before" photo; after_image the emptied bin.
+  const renderBeforeAfter = (row: Row) => {
+    const photos = [
+      { url: row.status_evidence_image_url, label: t("admin.daily_trip_log.before") },
+      { url: row.status === "Collected" ? row.after_image_url : null, label: t("admin.daily_trip_log.after") },
+    ].filter((photo) => Boolean(photo.url));
+    if (photos.length === 0) return <span className="text-xs text-gray-400">-</span>;
+    return (
+      <div className="flex flex-nowrap items-start gap-1.5">
+        {photos.map((photo) => (
+          <div key={photo.label} className="flex flex-col items-center gap-0.5">
+            <EvidenceImagePreview url={photo.url} label={`${photo.label} - ${row.unique_id ?? ""}`} />
+            <span className="text-[10px] leading-none text-gray-500">{photo.label}</span>
+          </div>
+        ))}
+      </div>
+    );
+  };
   const detailFields: DetailField<Row>[] = [
     { key: "bin", label: t(`${N}bin`), value: (row) => row._bin },
     { key: "plb", label: t("common.panchayat"), value: (row) => String(row._panchayat), hidden: columnState.isVisible("location") },
@@ -417,6 +437,12 @@ export default function BinCollectionEventList() {
         </div>
       ),
       hidden: columnState.isVisible("_vehicle"),
+    },
+    {
+      key: "photos",
+      label: t(`${N}photos`),
+      value: (row) => renderBeforeAfter(row),
+      hidden: columnState.isVisible("_photos"),
     },
   ];
 
@@ -532,6 +558,7 @@ export default function BinCollectionEventList() {
         <Column
           field="_trip_plan"
           header={t(`${N}trip_plan`)}
+          style={{ width: "17%", minWidth: "12rem" }}
           body={(row: Row) => (
             <StackCell
               primary={<span className="font-semibold">{row._trip_plan}</span>}
@@ -544,7 +571,7 @@ export default function BinCollectionEventList() {
         {columnState.isVisible("location") &&
           locationColumn<Row>({
             header: t("common.location"),
-            style: { width: "15%" },
+            style: { width: "13%" },
             levels: [
               { label: t("common.panchayat"), value: (row) => String(row._panchayat) },
               { label: t("common.zone"), value: (row) => String(row._zone) },
@@ -554,7 +581,7 @@ export default function BinCollectionEventList() {
         <Column
           field="_waste_type"
           header={t("common.waste_type")}
-          style={{ width: "12%" }}
+          style={{ width: "10%" }}
           body={(row: Row) => (
             <span
               className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold ${wasteTypeColorClass(row._waste_type)}`}
@@ -567,7 +594,7 @@ export default function BinCollectionEventList() {
           <Column
             field="_vehicle"
             header={t("common.vehicle")}
-            style={{ width: "15%" }}
+            style={{ width: "11%" }}
             body={(row: Row) => (
               <StackCell
                 primary={row._vehicle}
@@ -580,7 +607,7 @@ export default function BinCollectionEventList() {
           field="collection_date"
           header={t(`${N}collected_on`)}
           sortable
-          style={{ width: "13%" }}
+          style={{ width: "11%" }}
           body={(row: Row) => (
             <StackCell
               primary={formatDate(row.collection_date)}
@@ -603,9 +630,16 @@ export default function BinCollectionEventList() {
         <Column
           field="status"
           header={t("common.status")}
-          style={{ width: "12%" }}
+          style={{ width: "10%" }}
           body={(row: Row) => <CollectionStatus value={row.status} />}
         />
+        {columnState.isVisible("_photos") && (
+          <Column
+            header={t(`${N}photos`)}
+            style={{ width: "8.5rem", minWidth: "8.5rem" }}
+            body={(row: Row) => renderBeforeAfter(row)}
+          />
+        )}
         <Column
           header={t("common.actions")}
           style={{ width: "6rem" }}

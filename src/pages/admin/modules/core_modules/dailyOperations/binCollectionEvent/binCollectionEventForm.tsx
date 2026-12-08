@@ -114,26 +114,6 @@ const binTypeLabelOf = (source: any, fallback = ""): string =>
     fallback,
   );
 
-const MAX_COLLECTION_DISTANCE_METERS = 10;
-
-const distanceInMeters = (
-  fromLatitude: number,
-  fromLongitude: number,
-  toLatitude: number,
-  toLongitude: number,
-): number => {
-  const earthRadiusMeters = 6_371_000;
-  const toRadians = (degrees: number) => (degrees * Math.PI) / 180;
-  const latitudeDelta = toRadians(toLatitude - fromLatitude);
-  const longitudeDelta = toRadians(toLongitude - fromLongitude);
-  const haversine =
-    Math.sin(latitudeDelta / 2) ** 2 +
-    Math.cos(toRadians(fromLatitude)) *
-      Math.cos(toRadians(toLatitude)) *
-      Math.sin(longitudeDelta / 2) ** 2;
-  return 2 * earthRadiusMeters * Math.asin(Math.sqrt(haversine));
-};
-
 const isStopCollected = (stop: any): boolean =>
   Boolean(stop?.is_collected) ||
   String(stop?.status ?? stop?.collection_status ?? "").toLowerCase() === "collected";
@@ -237,6 +217,9 @@ export default function BinCollectionEventForm({
   const [submitAttempts, setSubmitAttempts] = useState(0);
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [imagePreviewUrl, setImagePreviewUrl] = useState<string | null>(null);
+  // status_evidence_image is the "before" photo; after_image is the emptied bin.
+  const [afterImageFile, setAfterImageFile] = useState<File | null>(null);
+  const [afterImagePreviewUrl, setAfterImagePreviewUrl] = useState<string | null>(null);
 
   useEffect(() => {
     if (!imageFile) {
@@ -247,6 +230,16 @@ export default function BinCollectionEventForm({
     setImagePreviewUrl(objectUrl);
     return () => URL.revokeObjectURL(objectUrl);
   }, [imageFile, record?.status_evidence_image_url]);
+
+  useEffect(() => {
+    if (!afterImageFile) {
+      setAfterImagePreviewUrl(record?.after_image_url ?? null);
+      return;
+    }
+    const objectUrl = URL.createObjectURL(afterImageFile);
+    setAfterImagePreviewUrl(objectUrl);
+    return () => URL.revokeObjectURL(objectUrl);
+  }, [afterImageFile, record?.after_image_url]);
 
   /* ── raw lookup data ── */
   const [allAssignments, setAllAssignments] = useState<any[]>([]);
@@ -559,33 +552,12 @@ export default function BinCollectionEventForm({
           validation.errors.collected_weight_kg ??
           validation.errors.driver_latitude ??
           validation.errors.driver_longitude ??
-          "Trip Assignment, Bin, and GPS coordinates are required.",
+          "Trip Assignment and Bin are required.",
         "warning",
       );
       return;
     }
 
-    const collectionPoint = selectedStop?.collection_point;
-    const collectionPointLatitude = Number(collectionPoint?.latitude);
-    const collectionPointLongitude = Number(collectionPoint?.longitude);
-    const capturedLatitude = Number(form.driver_latitude);
-    const capturedLongitude = Number(form.driver_longitude);
-    if (
-      Number.isFinite(collectionPointLatitude) &&
-      Number.isFinite(collectionPointLongitude) &&
-      distanceInMeters(
-        collectionPointLatitude,
-        collectionPointLongitude,
-        capturedLatitude,
-        capturedLongitude,
-      ) > MAX_COLLECTION_DISTANCE_METERS
-    ) {
-      const message = `Captured location must be within ${MAX_COLLECTION_DISTANCE_METERS} m of the collection point.`;
-      setFieldErrors({ driver_latitude: message });
-      setSubmitAttempts((count) => count + 1);
-      Swal.fire(t("common.warning"), message, "warning");
-      return;
-    }
     setFieldErrors({});
 
     if (form.status !== "Collected" && !imageFile && !record?.status_evidence_image_url) {
@@ -618,12 +590,15 @@ export default function BinCollectionEventForm({
       if (form.driver_longitude) payload.driver_longitude = form.driver_longitude;
       if (form.notes) payload.notes = form.notes;
 
-      if (imageFile) {
+      // The after photo only applies to a Collected bin; the API drops it otherwise.
+      const afterFile = form.status === "Collected" ? afterImageFile : null;
+      if (imageFile || afterFile) {
         const multipartPayload = new FormData();
         Object.entries(payload).forEach(([key, value]) => {
           if (value !== null && value !== undefined) multipartPayload.append(key, String(value));
         });
-        multipartPayload.append("status_evidence_image", imageFile);
+        if (imageFile) multipartPayload.append("status_evidence_image", imageFile);
+        if (afterFile) multipartPayload.append("after_image", afterFile);
         if (isEdit && id) {
           await binCollectionEventApi.uploadUpdate(id, multipartPayload);
         } else {
@@ -874,6 +849,30 @@ export default function BinCollectionEventForm({
             />
           </div>
         ) : null}
+
+        {form.status === "Collected" && (
+          <>
+            <ValidatedField
+              label={t("admin.bin_collection_event.after_image")}
+              hint={t("admin.bin_collection_event.after_image_hint")}
+              full
+            >
+              <Input
+                type="file"
+                accept="image/*"
+                onChange={(e) => setAfterImageFile(e.target.files?.[0] ?? null)}
+              />
+            </ValidatedField>
+            {afterImagePreviewUrl ? (
+              <div className="sm:col-span-full">
+                <EvidenceImagePreview
+                  url={afterImagePreviewUrl}
+                  label={t("admin.bin_collection_event.after_image")}
+                />
+              </div>
+            ) : null}
+          </>
+        )}
       </FormSection>
 
       <FormSection
@@ -885,7 +884,6 @@ export default function BinCollectionEventForm({
       >
         <ValidatedField
           label={t("admin.bin_collection_event.gps_latitude")}
-          required
           error={fieldErrors.driver_latitude || undefined}
           shakeSignal={submitAttempts}
         >
@@ -912,7 +910,6 @@ export default function BinCollectionEventForm({
         </ValidatedField>
         <ValidatedField
           label={t("admin.bin_collection_event.gps_longitude")}
-          required
           error={fieldErrors.driver_longitude || undefined}
           shakeSignal={submitAttempts}
         >

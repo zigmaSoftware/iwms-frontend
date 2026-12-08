@@ -553,21 +553,6 @@ export default function WasteCollectedForm({
       return;
     }
 
-    if (status === "Collected" && !isWithoutQrCustomer && (!latitude || !longitude)) {
-      setFieldErrors((previous) => ({
-        ...previous,
-        ...(latitude ? {} : { latitude: "Required when marking as Collected" }),
-        ...(longitude ? {} : { longitude: "Required when marking as Collected" }),
-      }));
-      setSubmitAttempts((count) => count + 1);
-      Swal.fire(
-        t("common.warning"),
-        "Capture the collection latitude and longitude before marking this collection as Collected.",
-        "warning",
-      );
-      return;
-    }
-
     const payload: Record<string, unknown> = {
       company_id_input: companyUniqueId,
       project_id_input: projectId,
@@ -762,7 +747,6 @@ export default function WasteCollectedForm({
           <>
             <ValidatedField
               label="Collection Latitude"
-              required={status === "Collected"}
               error={fieldErrors.latitude || undefined}
               shakeSignal={submitAttempts}
             >
@@ -779,7 +763,6 @@ export default function WasteCollectedForm({
             </ValidatedField>
             <ValidatedField
               label="Collection Longitude"
-              required={status === "Collected"}
               error={fieldErrors.longitude || undefined}
               shakeSignal={submitAttempts}
             >

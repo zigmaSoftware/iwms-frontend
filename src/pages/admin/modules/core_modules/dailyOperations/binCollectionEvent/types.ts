@@ -58,7 +58,10 @@ export type BinCERecord = {
   status_reason?: string | null;
   driver_latitude?: string | number | null;
   driver_longitude?: string | number | null;
+  // The "before" photo (also the evidence photo when not collected).
   status_evidence_image_url?: string | null;
+  // The "after" photo of the emptied bin (Collected only).
+  after_image_url?: string | null;
   notes?: string | null;
   collection_time?: string | null;
   created_at?: string;
