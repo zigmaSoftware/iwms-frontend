@@ -1,11 +1,27 @@
-import { useEffect, useRef, useState } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { useLocation } from "react-router-dom";
 import Swal from "@/lib/notify";
 import { useTranslation } from "react-i18next";
 
-import { DataTable } from "@/components/common/SafeDataTable";
+import {
+  AddButton,
+  ColumnVisibilityMenu,
+  ExpandableDataTable,
+  ExportSlot,
+  PageHeader,
+  StatCard,
+  StatGrid,
+  StatusBadge,
+  useColumnVisibility,
+  type DetailField,
+  type StatusBadgeTone,
+} from "@/components/common/kit";
+import { Factory, Scale, Trash2, Weight } from "lucide-react";
+import { useFormDrawerState } from "@/hooks/useFormDrawerState";
+
+// Add/Edit open in the right-hand sheet; loaded on first open only.
+const TripWeighmentForm = lazy(() => import("./tripWeighmentForm"));
 import { Column } from "primereact/column";
-import { Button } from "primereact/button";
 import { Dialog } from "primereact/dialog";
 import type { DataTablePageEvent, DataTableSortEvent, SortOrder } from "primereact/datatable";
 
@@ -16,9 +32,7 @@ import { FilterSection } from "@/components/common/ListToolbar";
 import { useCompanyProjectFilter } from "@/components/filters/useCompanyProjectFilter";
 import { useDraftFilter } from "@/components/filters/useDraftFilter";
 import { combineFilters } from "@/components/filters/useOptionFilter";
-import { getEncryptedRoute } from "@/utils/routeCache";
-import { createCrudRoutePaths } from "@/utils/routePaths";
-import { useScreenAccess } from "@/contexts/screenPermission";
+import { Can } from "@/contexts/ScreenPermissionContext";
 import { EvidenceImagePreview } from "@/components/common/EvidenceImagePreview";
 import { ActionMenu } from "@/components/ui/ActionMenu";
 import { EyeIcon } from "@/icons";
@@ -58,9 +72,9 @@ const toRecordList = (value: unknown): TripWeighmentRecord[] => {
 // Must match TripWeighmentViewSet.ordering_fields.
 const SORTABLE_FIELDS = new Set(["weighed_at", "trip_date", "net_weight_kg", "created_at"]);
 
-const TYPE_STYLES: Record<string, string> = {
-  INTERMEDIATE: "bg-blue-100 text-blue-800",
-  PLANT: "bg-green-100 text-green-800",
+const TYPE_TONES: Record<string, StatusBadgeTone> = {
+  INTERMEDIATE: "info",
+  PLANT: "success",
 };
 
 function AllocationDialog({ row, onClose }: { row: TripWeighmentRecord; onClose: () => void }) {
@@ -144,11 +158,9 @@ function AllocationDialog({ row, onClose }: { row: TripWeighmentRecord; onClose:
 
 export default function TripWeighmentList() {
   const { t } = useTranslation();
-  const navigate = useNavigate();
-  const { canAdd } = useScreenAccess();
+  // Add/Edit open in the right-hand sheet.
+  const { drawer, openDrawer, closeDrawer } = useFormDrawerState();
 
-  const { encScheduleOperations, encTripWeighment } = getEncryptedRoute();
-  const { newPath, editPath } = createCrudRoutePaths(encScheduleOperations, encTripWeighment);
 
   const [rows, setRows] = useState<TripWeighmentRecord[]>([]);
   const [loading, setLoading] = useState(false);
@@ -264,7 +276,7 @@ export default function TripWeighmentList() {
         actions={[
           { key: "view", label: "View bins", icon: <EyeIcon />, onClick: () => setViewing(row) },
         ]}
-        onEdit={() => navigate(editPath(row.unique_id), { state: { companyUniqueId, projectId } })}
+        onEdit={() => openDrawer(row.unique_id)}
         editLabel={row.is_latest ? "Edit" : "Edit slip details"}
         onDelete={() => handleDelete(row)}
         deleteDisabled={!row.is_latest}
@@ -284,25 +296,153 @@ export default function TripWeighmentList() {
     </FilterSection>
   );
 
-  return (
-    <div className="p-3">
-      <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-semibold text-gray-800">Weighbridge Weighments</h1>
-          <p className="text-sm text-gray-500">Weighbridge readings split equally over each trip's secondary bins</p>
-        </div>
-        {canAdd && (
-          <Button
-            label="New Weighment"
-            icon="pi pi-plus"
-            className="p-button-success p-button-sm"
-            onClick={() => navigate(newPath, { state: { companyUniqueId, projectId } })}
-          />
-        )}
-      </div>
+  // ===========================
+  //   Optional columns + Export slot in the page header
+  // ===========================
+  const columnState = useColumnVisibility(
+    "trip_weighments",
+    useMemo(
+      () => [
+        { key: "trip", label: t("admin.trip_weighment.trip", "Trip"), locked: true },
+        { key: "weighbridge", label: t("admin.trip_weighment.weighbridge", "Weighbridge") },
+        { key: "weighed_at", label: t("admin.trip_weighment.weighed_at", "Weighed At") },
+        { key: "net_weight", label: t("admin.trip_weighment.net_weight", "Net Weight"), locked: true },
+        { key: "split", label: t("admin.trip_weighment.split_over_bins", "Split over Bins"), defaultVisible: false },
+      ],
+      [t],
+    ),
+  );
+  const [exportSlot, setExportSlot] = useState<HTMLDivElement | null>(null);
 
-      <DataTable
-        value={(canLoad ? rows : []) as unknown as Record<string, unknown>[]}
+  const typeBadge = (r: TripWeighmentRecord) => (
+    <StatusBadge tone={TYPE_TONES[r.weighment_type] ?? "neutral"}>{r.weighment_type_display}</StatusBadge>
+  );
+  const weighedAtText = (r: TripWeighmentRecord) =>
+    new Date(r.weighed_at).toLocaleString([], { dateStyle: "short", timeStyle: "short" });
+
+  // ===========================
+  //   Detail panel (fields not in the main row)
+  // ===========================
+  const groupWeighbridge = t("admin.trip_weighment.weighbridge", "Weighbridge");
+  const groupWeights = t("admin.trip_weighment.weights", "Weights");
+  const groupSplit = t("admin.trip_weighment.split_over_bins", "Split over Bins");
+  const groupDetails = t("common.ui_kit.details");
+  const detailFields: DetailField<TripWeighmentRecord>[] = [
+    { key: "type", label: t("admin.trip_weighment.type", "Type"), group: groupWeighbridge, value: typeBadge, hidden: columnState.isVisible("weighbridge") },
+    { key: "weighbridge_name", label: t("admin.trip_weighment.weighbridge_name", "Weighbridge Name"), group: groupWeighbridge, value: (r) => r.weighbridge_name, hidden: columnState.isVisible("weighbridge") },
+    { key: "ticket_no", label: t("admin.trip_weighment.ticket_no", "Ticket No."), group: groupWeighbridge, value: (r) => r.ticket_no },
+    { key: "weighed_at", label: t("admin.trip_weighment.weighed_at", "Weighed At"), group: groupWeighbridge, value: weighedAtText, hidden: columnState.isVisible("weighed_at") },
+    {
+      key: "slip",
+      label: t("admin.trip_weighment.slip", "Slip"),
+      group: groupWeighbridge,
+      value: (r) =>
+        r.slip_image_url ? <EvidenceImagePreview url={r.slip_image_url} label={`Weighbridge slip ${r.unique_id}`} /> : null,
+    },
+    { key: "gross", label: t("admin.trip_weighment.gross", "Gross"), group: groupWeights, value: (r) => (r.gross_weight_kg ? kg(r.gross_weight_kg) : null) },
+    { key: "tare", label: t("admin.trip_weighment.tare", "Tare"), group: groupWeights, value: (r) => (r.tare_weight_kg ? kg(r.tare_weight_kg) : null) },
+    { key: "net", label: t("admin.trip_weighment.net", "Net"), group: groupWeights, value: (r) => kg(r.net_weight_kg) },
+    {
+      key: "previous_net",
+      label: t("admin.trip_weighment.less_previous", "Less previous"),
+      group: groupWeights,
+      value: (r) =>
+        Number(r.previous_net_weight_kg) > 0
+          ? `${kg(r.previous_net_weight_kg)}${r.is_cumulative ? "" : ` (${t("admin.trip_weighment.not_subtracted", "not subtracted")})`}`
+          : null,
+    },
+    {
+      key: "existing",
+      label: t("admin.trip_weighment.less_bins_already_weighed", "Less bins already weighed"),
+      group: groupWeights,
+      value: (r) => (Number(r.existing_weight_kg) > 0 ? kg(r.existing_weight_kg) : null),
+    },
+    { key: "allocated", label: t("admin.trip_weighment.allocated", "Allocated"), group: groupSplit, value: (r) => `${kg(r.allocated_weight_kg)} ÷ ${r.bin_count}`, hidden: columnState.isVisible("split") },
+    { key: "per_bin", label: t("admin.trip_weighment.per_bin", "Per bin"), group: groupSplit, value: (r) => kg(r.per_bin_weight_kg), hidden: columnState.isVisible("split") },
+    { key: "waste_types", label: t("admin.trip_weighment.waste_type", "Waste Type"), group: groupSplit, value: (r) => r.waste_types.join(", ") },
+    {
+      key: "latest",
+      label: t("admin.trip_weighment.position", "Position"),
+      group: groupDetails,
+      value: (r) =>
+        r.is_latest ? (
+          <StatusBadge tone="success">{t("admin.trip_weighment.latest", "Latest on trip")}</StatusBadge>
+        ) : (
+          <StatusBadge tone="neutral">{t("admin.trip_weighment.earlier", "Earlier weighment")}</StatusBadge>
+        ),
+    },
+    { key: "unique_id", label: "ID", group: groupDetails, value: (r) => r.unique_id },
+    { key: "remarks", label: t("admin.trip_weighment.remarks", "Remarks"), group: groupDetails, value: (r) => r.remarks, full: true },
+    { key: "company", label: t("common.company"), group: groupDetails, value: (r) => r.company_name },
+    { key: "project", label: t("common.project"), group: groupDetails, value: (r) => r.project_name },
+  ];
+
+  const visibleRows = canLoad ? rows : [];
+  const netOnPage = visibleRows.reduce((sum, r) => sum + (Number(r.net_weight_kg) || 0), 0);
+  const plantOnPage = visibleRows.filter((r) => r.weighment_type === "PLANT").length;
+  const binsOnPage = visibleRows.reduce((sum, r) => sum + (Number(r.bin_count) || 0), 0);
+
+  return (
+    <div className="p-3 sm:p-4">
+      <PageHeader
+        title={t("admin.trip_weighment.title", "Weighbridge Weighments")}
+        subtitle={t("admin.trip_weighment.subtitle", "Weighbridge readings split equally over each trip's secondary bins")}
+        actions={
+          <>
+            <ExportSlot slotRef={setExportSlot} />
+            <Can action="add">
+              <AddButton
+                label={t("admin.trip_weighment.new", "New Weighment")}
+                onClick={() => openDrawer(null)}
+              />
+            </Can>
+          </>
+        }
+      />
+
+      <StatGrid>
+        <StatCard
+          index={0}
+          icon={Scale}
+          tone="primary"
+          label={t("admin.trip_weighment.stat_total", "Total weighments")}
+          value={canLoad ? totalRecords : 0}
+          loading={loading && totalRecords === 0}
+          trend={t("common.ui_kit.across_all_pages")}
+        />
+        <StatCard
+          index={1}
+          icon={Weight}
+          tone="secondary"
+          label={t("admin.trip_weighment.stat_net", "Net weight")}
+          value={netOnPage}
+          decimals={netOnPage % 1 === 0 ? 0 : 2}
+          suffix=" kg"
+          loading={loading}
+          trend={t("common.ui_kit.on_this_page")}
+        />
+        <StatCard
+          index={2}
+          icon={Factory}
+          tone="blue"
+          label={t("admin.trip_weighment.stat_plant", "Plant weighments")}
+          value={plantOnPage}
+          loading={loading}
+          trend={t("common.ui_kit.on_this_page")}
+        />
+        <StatCard
+          index={3}
+          icon={Trash2}
+          tone="amber"
+          label={t("admin.trip_weighment.stat_bins", "Bins weighed")}
+          value={binsOnPage}
+          loading={loading}
+          trend={t("common.ui_kit.on_this_page")}
+        />
+      </StatGrid>
+
+      <ExpandableDataTable<TripWeighmentRecord>
+        value={visibleRows}
         dataKey="unique_id"
         lazy
         paginator
@@ -315,91 +455,94 @@ export default function TripWeighmentList() {
         onSort={onSort}
         rowsPerPageOptions={[10, 25, 50]}
         loading={loading}
-        header={<FilterBar searchValue={globalFilterValue} onSearchChange={setGlobalFilterValue} searchPlaceholder="Search trip, ticket, weighbridge…" />}
+        header={
+          <FilterBar
+            searchValue={globalFilterValue}
+            onSearchChange={setGlobalFilterValue}
+            searchPlaceholder={t("admin.trip_weighment.search_placeholder", "Search trip, ticket, weighbridge…")}
+          />
+        }
         filterPanel={combineFilters(companyProject, { ...datePart, field: dateField })}
         stripedRows
         showGridlines
-        fitWidth
         className="p-datatable-sm"
-        emptyMessage="No weighments entered."
+        emptyMessage={t("admin.trip_weighment.empty", "No weighments entered.")}
+        detailFields={detailFields}
+        documentsSlot={exportSlot}
+        toolbarExtras={<ColumnVisibilityMenu state={columnState} compact />}
+        onRefresh={() => setReloadKey((k) => k + 1)}
       >
-        <Column header={t("common.s_no")} body={(_: unknown, { rowIndex }: { rowIndex: number }) => rowIndex + 1} style={{ width: "4%" }} />
+        <Column header={t("common.s_no")} body={(_: unknown, { rowIndex }: { rowIndex: number }) => rowIndex + 1} style={{ width: "4.5rem" }} />
         <Column
           field="trip_date"
-          header="Trip"
+          header={t("admin.trip_weighment.trip", "Trip")}
           sortable
-          style={{ width: "20%" }}
           body={(r: TripWeighmentRecord) => (
             <StackCell
-              primary={r.trip_assignment_id}
+              primary={<span className="font-semibold">{r.trip_assignment_id}</span>}
               lines={[
                 { icon: "pi-calendar", value: r.trip_date },
                 { icon: "pi-truck", value: r.vehicle_no },
-                { label: "Waste", value: r.waste_types.join(", ") || null },
               ]}
             />
           )}
         />
-        <Column
-          header="Weighbridge"
-          style={{ width: "20%" }}
-          body={(r: TripWeighmentRecord) => (
-            <div>
-              <span className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold ${TYPE_STYLES[r.weighment_type] ?? "bg-gray-100 text-gray-600"}`}>
-                {r.weighment_type_display}
-              </span>
-              <StackCell
-                primary={r.weighbridge_name ?? ""}
-                lines={[{ label: "Ticket", value: r.ticket_no }, { label: "ID", value: r.unique_id }]}
-              />
-            </div>
-          )}
-        />
-        <Column
-          field="weighed_at"
-          header="Weighed At"
-          sortable
-          style={{ width: "12%" }}
-          body={(r: TripWeighmentRecord) => new Date(r.weighed_at).toLocaleString([], { dateStyle: "short", timeStyle: "short" })}
-        />
+        {columnState.isVisible("weighbridge") && (
+          <Column
+            header={t("admin.trip_weighment.weighbridge", "Weighbridge")}
+            body={(r: TripWeighmentRecord) => (
+              <div className="flex min-w-0 flex-col items-start gap-1">
+                {typeBadge(r)}
+                {r.weighbridge_name ? <span className="truncate text-[13px]">{r.weighbridge_name}</span> : null}
+              </div>
+            )}
+          />
+        )}
+        {columnState.isVisible("weighed_at") && (
+          <Column
+            field="weighed_at"
+            header={t("admin.trip_weighment.weighed_at", "Weighed At")}
+            sortable
+            body={weighedAtText}
+          />
+        )}
         <Column
           field="net_weight_kg"
-          header="Net Weight"
+          header={t("admin.trip_weighment.net_weight", "Net Weight")}
           sortable
-          style={{ width: "16%" }}
-          body={(r: TripWeighmentRecord) => (
-            <StackCell
-              primary={kg(r.net_weight_kg)}
-              lines={[
-                { label: "Gross", value: r.gross_weight_kg ? kg(r.gross_weight_kg) : null },
-                { label: "Tare", value: r.tare_weight_kg ? kg(r.tare_weight_kg) : null },
-              ]}
-            />
-          )}
+          body={(r: TripWeighmentRecord) => <span className="font-semibold">{kg(r.net_weight_kg)}</span>}
         />
-        <Column
-          header="Split over Bins"
-          style={{ width: "18%" }}
-          body={(r: TripWeighmentRecord) => (
-            <StackCell
-              primary={`${kg(r.allocated_weight_kg)} ÷ ${r.bin_count}`}
-              lines={[
-                { label: "Per bin", value: kg(r.per_bin_weight_kg) },
-                { label: "Less previous", value: Number(r.previous_net_weight_kg) > 0 ? kg(r.previous_net_weight_kg) : null },
-                { label: "Less bins already weighed", value: Number(r.existing_weight_kg) > 0 ? kg(r.existing_weight_kg) : null },
-              ]}
-            />
-          )}
-        />
-        <Column
-          header="Slip"
-          style={{ width: "7%" }}
-          body={(r: TripWeighmentRecord) => (
-            <EvidenceImagePreview url={r.slip_image_url} label={`Weighbridge slip ${r.unique_id}`} />
-          )}
-        />
-        <Column header={t("common.actions")} body={actionTemplate} style={{ width: "6%" }} />
-      </DataTable>
+        {columnState.isVisible("split") && (
+          <Column
+            header={t("admin.trip_weighment.split_over_bins", "Split over Bins")}
+            body={(r: TripWeighmentRecord) => (
+              <StackCell
+                primary={`${kg(r.allocated_weight_kg)} ÷ ${r.bin_count}`}
+                lines={[{ label: t("admin.trip_weighment.per_bin", "Per bin"), value: kg(r.per_bin_weight_kg) }]}
+              />
+            )}
+          />
+        )}
+        <Column header={t("common.actions")} body={actionTemplate} style={{ width: "6.5rem", textAlign: "center" }} />
+      </ExpandableDataTable>
+
+      {drawer.key > 0 && (
+        <Suspense fallback={null}>
+          <TripWeighmentForm
+            key={drawer.key}
+            variant="drawer"
+            open={drawer.open}
+            recordId={drawer.id}
+            initialCompanyId={companyUniqueId}
+            initialProjectId={projectId}
+            onCancel={closeDrawer}
+            onSaved={() => {
+              closeDrawer();
+              setReloadKey((k) => k + 1);
+            }}
+          />
+        </Suspense>
+      )}
 
       {viewing && <AllocationDialog row={viewing} onClose={() => setViewing(null)} />}
     </div>

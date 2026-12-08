@@ -5,16 +5,7 @@ import { useEffect, useState } from "react";
 
 import { useProjectSelector } from "@/contexts/ProjectSelectorContext";
 import { buildVehicleTrackingUrl } from "@/config/gpsApiConfig";
-import type { Tone } from "../dashboardUtils";
-import type { CollectionType, GpsFix, VehicleState } from "./types";
-
-export const STATE_TONE: Record<VehicleState, Tone> = {
-  on_trip: "info",
-  breakdown: "bad",
-  scheduled: "warn",
-  completed: "ok",
-  idle: "neutral",
-};
+import type { GpsFix, VehicleState } from "./types";
 
 export const STATE_COLOR: Record<VehicleState, string> = {
   on_trip: "#2f72c9",
@@ -22,30 +13,6 @@ export const STATE_COLOR: Record<VehicleState, string> = {
   scheduled: "#d99a06",
   completed: "#1f9d47",
   idle: "#9ca3af",
-};
-
-export const COLLECTION_TYPES: CollectionType[] = [
-  "bin_collection",
-  "household_collection",
-  "bulk_waste_collection",
-];
-
-export const STATUS_TONES: Record<string, Tone> = {
-  Completed: "ok",
-  "In Progress": "info",
-  Scheduled: "warn",
-  Cancelled: "bad",
-  Pending: "warn",
-  Approved: "ok",
-  APPROVED: "ok",
-  Rejected: "bad",
-  REJECTED: "bad",
-  Expired: "neutral",
-  PENDING: "warn",
-  REPORTED: "bad",
-  REPLACEMENT_ARRANGED: "ok",
-  ACKNOWLEDGED: "warn",
-  RESOLVED: "ok",
 };
 
 /** "45 min" / "1 h 05 min". */

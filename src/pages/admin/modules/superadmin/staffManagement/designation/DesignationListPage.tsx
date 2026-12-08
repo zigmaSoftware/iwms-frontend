@@ -1,11 +1,20 @@
-import { createCrudRoutePaths } from "@/utils/routePaths";
-import { useEffect, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import Swal from "@/lib/notify";
 import { confirmDeleteWithReason, withDeleteReason } from "@/utils/deleteReason";
-import { DataTable } from "@/components/common/SafeDataTable";
+import {
+  AddButton,
+  ColumnVisibilityMenu,
+  ExpandableDataTable,
+  ExportSlot,
+  PageHeader,
+  StatCard,
+  StatGrid,
+  useColumnVisibility,
+  type DetailField,
+} from "@/components/common/kit";
+import { Building, CheckCircle2, CircleSlash, IdCard } from "lucide-react";
 import { Column } from "primereact/column";
-import { Button } from "primereact/button";
 import type {
   DataTablePageEvent,
   DataTableSortEvent,
@@ -14,23 +23,14 @@ import type {
 import { Switch } from "@/components/ui/switch";
 import { ActionMenu } from "@/components/ui/ActionMenu";
 import { designationApi } from "@/helpers/admin";
-import { getEncryptedRoute } from "@/utils/routeCache";
 import { FilterBar } from "@/components/common/FilterBar";
 import { useFilterBarFilters } from "@/hooks/useFilterBarFilters";
 import { combineFilters } from "@/components/filters/useOptionFilter";
-import {
-  exportRecordsToExcel,
-  getAdminScreenExcelFilename,
-} from "@/utils/exportExcel";
 import { Can } from "@/contexts/ScreenPermissionContext";
 import { useScreenAccess } from "@/contexts/screenPermission";
 
-const { encStaffMasters, encDesignations } = getEncryptedRoute();
-const { newPath: NEW_PATH } = createCrudRoutePaths(
-  encStaffMasters,
-  encDesignations,
-);
-const { editPath } = createCrudRoutePaths(encStaffMasters, encDesignations);
+// Add/Edit open in a slide-over; loaded on first open only.
+const DesignationForm = lazy(() => import("./DesignationForm"));
 
 type DesignationRecord = {
   unique_id: string | number;
@@ -50,8 +50,19 @@ const unwrapRows = (response: unknown): DesignationRecord[] => {
 const SORTABLE_FIELDS = new Set(["designation_name"]);
 
 export default function DesignationListPage() {
-  const navigate = useNavigate();
+  const { t } = useTranslation();
   const { canEdit } = useScreenAccess();
+  // Add/Edit drawer: `key` bumps on every open so the form starts fresh; the
+  // form stays mounted after closing so its slide-out can play.
+  const [formDrawer, setFormDrawer] = useState<{ open: boolean; id: string | null; key: number }>({
+    open: false,
+    id: null,
+    key: 0,
+  });
+  const openFormDrawer = (id: string | null) =>
+    setFormDrawer((current) => ({ open: true, id, key: current.key + 1 }));
+  const closeFormDrawer = () => setFormDrawer((current) => ({ ...current, open: false }));
+  const [exportSlot, setExportSlot] = useState<HTMLDivElement | null>(null);
   const [records, setRecords] = useState<DesignationRecord[]>([]);
 
   const [totalRecords, setTotalRecords] = useState(0);
@@ -139,6 +150,9 @@ export default function DesignationListPage() {
     setSortOrder(event.sortOrder);
   };
 
+  const reloadCurrentPage = () =>
+    loadRows(first / rowsPerPage + 1, rowsPerPage, searchTerm, statusValue, ordering);
+
   const toggleStatus = async (row: DesignationRecord, value: boolean) => {
     await designationApi.update(row.unique_id, {
       designation_name: row.designation_name,
@@ -146,13 +160,13 @@ export default function DesignationListPage() {
       description: row.description ?? "",
       status: value ? "active" : "inactive",
     });
-    await loadRows(
-      first / rowsPerPage + 1,
-      rowsPerPage,
-      searchTerm,
-      statusValue,
-      ordering,
-    );
+    Swal.fire({
+      icon: "success",
+      title: t("common.updated_success"),
+      timer: 1500,
+      showConfirmButton: false,
+    });
+    await reloadCurrentPage();
   };
 
   const handleDelete = async (id: string | number) => {
@@ -193,39 +207,107 @@ export default function DesignationListPage() {
       sheetName,
     );
 
-  return (
-    <div className="min-h-full bg-gray-50/60 p-3 sm:p-5">
-      <div className="mb-4 flex min-w-0 flex-wrap items-start justify-between gap-3 rounded-xl border border-gray-200 bg-white p-5 shadow-sm">
-        <div className="min-w-0 flex-1">
-          <div className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.16em] text-blue-600">
-            <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-blue-50">
-              <i className="pi pi-id-card" />
-            </span>
-            Staff management
-          </div>
-          <h1 className="text-2xl font-semibold text-gray-900 mb-1">
-            Designation Master
-          </h1>
-          <p className="text-sm text-gray-500">Define roles and connect them to the right department.</p>
-        </div>
-        <Can action="add">
-          <Button
-            label="Add Designation"
-            icon="pi pi-plus"
-            className="p-button-success"
-            onClick={() => navigate(NEW_PATH)}
-          />
-        </Can>
-      </div>
+  // Optional columns (remembered per viewer); unticked ones move to the
+  // row's expand panel.
+  const columnState = useColumnVisibility(
+    "designations",
+    useMemo(
+      () => [
+        { key: "designation_name", label: "Designation Name", locked: true },
+        { key: "department_name", label: "Department" },
+        { key: "description", label: "Description", defaultVisible: false },
+        { key: "is_active", label: "Status", locked: true },
+      ],
+      [],
+    ),
+  );
 
-      <div className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
-      <DataTable
+  const detailFields: DetailField<DesignationRecord>[] = [
+    {
+      key: "department_name",
+      label: "Department",
+      value: (row) => row.department_name,
+      hidden: columnState.isVisible("department_name"),
+    },
+    {
+      key: "description",
+      label: "Description",
+      value: (row) => row.description,
+      full: true,
+      hidden: columnState.isVisible("description"),
+    },
+  ];
+  const hasDetails = detailFields.some((field) => !field.hidden);
+
+  const activeOnPage = records.filter((row) => row.is_active).length;
+  const departmentsOnPage = new Set(
+    records.map((row) => row.department_id ?? row.department_name).filter(Boolean),
+  ).size;
+
+  return (
+    <div className="p-3 sm:p-4">
+      <PageHeader
+        title={t("admin.nav.designation")}
+        subtitle="Define roles and connect them to the right department."
+        actions={
+          <>
+            <ExportSlot slotRef={setExportSlot} />
+            <Can action="add">
+              <AddButton label="Add Designation" onClick={() => openFormDrawer(null)} />
+            </Can>
+          </>
+        }
+      />
+
+      <StatGrid>
+        <StatCard
+          index={0}
+          icon={IdCard}
+          tone="primary"
+          label={`${t("common.ui_kit.total")} · ${t("admin.nav.designation")}`}
+          value={totalRecords}
+          loading={isLoading && totalRecords === 0}
+          trend={t("common.ui_kit.across_all_pages")}
+        />
+        <StatCard
+          index={1}
+          icon={CheckCircle2}
+          tone="secondary"
+          label={t("common.ui_kit.active")}
+          value={activeOnPage}
+          loading={isLoading}
+          trend={t("common.ui_kit.on_this_page")}
+        />
+        <StatCard
+          index={2}
+          icon={CircleSlash}
+          tone="amber"
+          label={t("common.ui_kit.inactive")}
+          value={records.length - activeOnPage}
+          loading={isLoading}
+          trend={t("common.ui_kit.on_this_page")}
+          trendTone={records.length - activeOnPage > 0 ? "amber" : "neutral"}
+        />
+        <StatCard
+          index={3}
+          icon={Building}
+          tone="blue"
+          label="Department"
+          value={departmentsOnPage}
+          loading={isLoading}
+          trend={t("common.ui_kit.on_this_page")}
+        />
+      </StatGrid>
+
+      <ExpandableDataTable<DesignationRecord>
         filterPanel={combineFilters(statusFilter)}
-        header={<div className="border-b border-gray-100 bg-gray-50/70 p-3"><FilterBar
-          searchValue={globalFilterValue}
-          onSearchChange={onGlobalFilterChange}
-          searchPlaceholder="Search designations"
-        /></div>}
+        header={
+          <FilterBar
+            searchValue={globalFilterValue}
+            onSearchChange={onGlobalFilterChange}
+            searchPlaceholder="Search designations"
+          />
+        }
         onServerExport={onServerExport}
         value={records}
         dataKey="unique_id"
@@ -238,21 +320,34 @@ export default function DesignationListPage() {
         sortField={sortField}
         sortOrder={sortOrder}
         onSort={onSort}
+        rowsPerPageOptions={[5, 10, 25, 50]}
         loading={isLoading}
         stripedRows
         showGridlines
         className="p-datatable-sm"
+        emptyMessage={t("common.no_items_found", { item: t("admin.nav.designation") })}
+        detailFields={detailFields}
+        canExpand={() => hasDetails}
+        documentsSlot={exportSlot}
+        toolbarExtras={<ColumnVisibilityMenu state={columnState} compact />}
+        onRefresh={() => reloadCurrentPage()}
       >
-        <Column header="S.No" body={(_, opts) => opts.rowIndex + 1} />
+        <Column header="S.No" body={(_, opts) => opts.rowIndex + 1} style={{ width: "4.5rem" }} />
         <Column
           field="designation_name"
           header="Designation Name"
           sortable={SORTABLE_FIELDS.has("designation_name")}
+          body={(row: DesignationRecord) => <span className="font-semibold">{row.designation_name}</span>}
         />
-        <Column field="department_name" header="Department" />
-        <Column field="description" header="Description" />
+        {columnState.isVisible("department_name") && (
+          <Column field="department_name" header="Department" />
+        )}
+        {columnState.isVisible("description") && (
+          <Column field="description" header="Description" />
+        )}
         <Column
           header="Status"
+          style={{ width: "7.5rem" }}
           body={(row) => (
             <Switch
               checked={Boolean(row.is_active)}
@@ -263,17 +358,33 @@ export default function DesignationListPage() {
         />
         <Column
           header="Action"
+          style={{ width: "6.5rem", textAlign: "center" }}
           body={(row) => (
             <div className="flex justify-center">
               <ActionMenu
-                onEdit={() => navigate(editPath(row.unique_id))}
+                onEdit={() => openFormDrawer(String(row.unique_id))}
                 onDelete={() => void handleDelete(row.unique_id)}
               />
             </div>
           )}
         />
-      </DataTable>
-      </div>
+      </ExpandableDataTable>
+
+      {formDrawer.key > 0 && (
+        <Suspense fallback={null}>
+          <DesignationForm
+            key={formDrawer.key}
+            variant="drawer"
+            open={formDrawer.open}
+            recordId={formDrawer.id}
+            onCancel={closeFormDrawer}
+            onSaved={() => {
+              closeFormDrawer();
+              void reloadCurrentPage();
+            }}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

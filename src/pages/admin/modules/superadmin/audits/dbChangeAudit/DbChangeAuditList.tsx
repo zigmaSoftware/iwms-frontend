@@ -7,7 +7,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Swal from "@/lib/notify";
 import { useTranslation } from "react-i18next";
 
-import { DataTable } from "@/components/common/SafeDataTable";
+import {
+  ExpandableDataTable,
+  ExportSlot,
+  PageHeader,
+  StatusBadge,
+  type DetailField,
+  type StatusBadgeTone,
+} from "@/components/common/kit";
 import { Button } from "primereact/button";
 import { Column } from "primereact/column";
 import type { DataTablePageEvent } from "primereact/datatable";
@@ -20,7 +27,7 @@ import { useDateRangeFilter } from "@/components/filters/useDateRangeFilter";
 import { useDraftFilter } from "@/components/filters/useDraftFilter";
 import { combineFilters, useOptionFilter } from "@/components/filters/useOptionFilter";
 import DbChangeAuditDetail from "./DbChangeAuditDetail";
-import { formatDateTime, OPERATION_COLORS } from "./format";
+import { formatDateTime } from "./format";
 
 const toRecordList = (value: unknown): DbChangeAuditRecord[] => {
   if (Array.isArray(value)) return value as DbChangeAuditRecord[];
@@ -38,6 +45,12 @@ const OPERATION_OPTIONS = [
   { label: "Updated", value: "UPDATE" },
   { label: "Deleted", value: "DELETE" },
 ];
+
+const OPERATION_TONES: Record<string, StatusBadgeTone> = {
+  INSERT: "success",
+  UPDATE: "info",
+  DELETE: "danger",
+};
 
 export default function DbChangeAuditList() {
   const { t } = useTranslation();
@@ -224,119 +237,121 @@ export default function DbChangeAuditList() {
     </>
   );
 
-  return (
-    <div className="p-3">
-      <div className="mb-4 flex min-w-0 flex-wrap items-start justify-between gap-3 rounded-xl border border-gray-200 bg-white p-5 shadow-sm">
-        <div className="min-w-0 flex-1">
-          <div className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.16em] text-red-600">
-            <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-red-50">
-              <i className="pi pi-database" />
-            </span>
-            Outside the app
-          </div>
-          <h1 className="text-2xl font-semibold text-gray-800">DB Change Audit</h1>
-          <p className="text-sm text-gray-500">
-            Records created, updated or deleted directly in the database (SQL client, scripts) instead of
-            through the application. Changes made in the app are in Common Audit. Open a row to see the
-            data before and after.
-          </p>
-        </div>
-      </div>
+  const [exportSlot, setExportSlot] = useState<HTMLDivElement | null>(null);
+  const reload = () => loadRows(first / rowsPerPage + 1, rowsPerPage, queryParams);
+  const detailGroup = t("common.ui_kit.details");
 
-      <div className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
-        <DataTable
-          header={
-            <FilterBar
-              searchValue={globalFilterValue}
-              onSearchChange={setGlobalFilterValue}
-              searchPlaceholder="Search table, record id, DB user…"
-            />
-          }
-          filterPanel={combineFilters({ ...scope, field: scopeField }, operation, changedOn)}
-          loadExportRows={loadAllExportRows}
-          value={records}
-          dataKey="id"
-          lazy
-          paginator
-          first={first}
-          rows={rowsPerPage}
-          rowsPerPageOptions={[5, 10, 25, 50]}
-          totalRecords={totalRecords}
-          onPage={onPage}
-          loading={loading}
-          stripedRows
-          showGridlines
-          fitWidth
-          className="p-datatable-sm"
-          emptyMessage="No direct database changes found"
-        >
-          <Column header={t("common.s_no")} body={(_, { rowIndex }) => rowIndex + 1} style={{ width: "4%" }} />
-          <Column
-            header="Changed at"
-            body={(r: DbChangeAuditRecord) => <span className="text-xs">{formatDateTime(r.changed_at)}</span>}
-            style={{ width: "14%" }}
+  const detailFields: DetailField<DbChangeAuditRecord>[] = [
+    { key: "record", label: "Record Id", group: detailGroup, value: (r) => r.object_id },
+    { key: "db_user", label: "DB user (client host)", group: detailGroup, value: (r) => r.db_user },
+    { key: "db_account", label: "DB account", group: detailGroup, value: (r) => r.db_account },
+    { key: "connection", label: "Connection id", group: detailGroup, value: (r) => (r.connection_id == null ? "" : String(r.connection_id)) },
+    { key: "company", label: "Company", group: detailGroup, value: (r) => r.company_name || r.company_id },
+    { key: "project", label: "Project", group: detailGroup, value: (r) => r.project_name || r.project_id },
+    {
+      key: "changed_columns",
+      label: "Changed columns",
+      group: detailGroup,
+      full: true,
+      value: (r) =>
+        r.changed_columns?.length ? (
+          <div className="flex flex-wrap gap-1">
+            {r.changed_columns.map((column) => (
+              <code key={column} className="rounded bg-amber-50 px-1.5 py-0.5 text-xs font-medium text-amber-800 dark:bg-amber-500/15 dark:text-amber-300">
+                {column}
+              </code>
+            ))}
+          </div>
+        ) : null,
+    },
+  ];
+
+  return (
+    <div className="p-3 sm:p-4">
+      <PageHeader
+        title="DB Change Audit"
+        subtitle="Records created, updated or deleted directly in the database (SQL client, scripts) instead of through the application. Changes made in the app are in Common Audit. Use Before / after to compare the data."
+        actions={<ExportSlot slotRef={setExportSlot} />}
+      />
+
+      <ExpandableDataTable<DbChangeAuditRecord>
+        header={
+          <FilterBar
+            searchValue={globalFilterValue}
+            onSearchChange={setGlobalFilterValue}
+            searchPlaceholder="Search table, record id, DB user…"
           />
-          <Column
-            header="Table / record"
-            body={(r: DbChangeAuditRecord) => (
-              <div className="leading-tight">
-                <div className="font-medium">{r.table_name}</div>
-                <div className="text-xs text-gray-500">{r.object_id || "-"}</div>
+        }
+        filterPanel={combineFilters({ ...scope, field: scopeField }, operation, changedOn)}
+        loadExportRows={loadAllExportRows}
+        value={records}
+        dataKey="id"
+        lazy
+        paginator
+        first={first}
+        rows={rowsPerPage}
+        rowsPerPageOptions={[5, 10, 25, 50]}
+        totalRecords={totalRecords}
+        onPage={onPage}
+        loading={loading}
+        stripedRows
+        showGridlines
+        className="p-datatable-sm"
+        emptyMessage="No direct database changes found"
+        detailFields={detailFields}
+        documentsSlot={exportSlot}
+        onRefresh={reload}
+      >
+        <Column header={t("common.s_no")} body={(_, { rowIndex }) => rowIndex + 1} style={{ width: "4.5rem" }} />
+        <Column
+          header="Table / record"
+          body={(r: DbChangeAuditRecord) => (
+            <div className="min-w-0 leading-tight">
+              <div className="font-semibold">{r.table_name}</div>
+              <div className="truncate text-xs text-gray-500">{r.object_id || "-"}</div>
+            </div>
+          )}
+        />
+        <Column
+          header="Change"
+          style={{ width: "8rem" }}
+          body={(r: DbChangeAuditRecord) => (
+            <StatusBadge tone={OPERATION_TONES[r.operation] ?? "neutral"}>{r.operation_label}</StatusBadge>
+          )}
+        />
+        <Column
+          header="DB user"
+          body={(r: DbChangeAuditRecord) => (
+            <div className="min-w-0 leading-tight">
+              <div className="truncate text-xs">{r.db_user || "-"}</div>
+              <div className="truncate text-xs text-gray-500">
+                {[r.company_name, r.project_name].filter(Boolean).join(" · ")}
               </div>
-            )}
-            style={{ width: "22%" }}
-          />
-          <Column
-            header="Change"
-            body={(r: DbChangeAuditRecord) => (
-              <span className={`rounded px-2 py-0.5 text-xs font-medium ${OPERATION_COLORS[r.operation]}`}>
-                {r.operation_label}
-              </span>
-            )}
-            style={{ width: "8%" }}
-          />
-          <Column
-            header="Changed columns"
-            body={(r: DbChangeAuditRecord) => (
-              <span className="text-xs" title={(r.changed_columns ?? []).join(", ")}>
-                {r.changed_columns?.length ? r.changed_columns.join(", ") : "-"}
-              </span>
-            )}
-            style={{ width: "20%" }}
-          />
-          <Column
-            header="DB user"
-            body={(r: DbChangeAuditRecord) => <span className="text-xs">{r.db_user || "-"}</span>}
-            style={{ width: "13%" }}
-          />
-          <Column
-            header="Company / project"
-            body={(r: DbChangeAuditRecord) => (
-              <div className="leading-tight">
-                <div className="text-xs">{r.company_name || "-"}</div>
-                <div className="text-xs text-gray-500">{r.project_name || ""}</div>
-              </div>
-            )}
-            style={{ width: "13%" }}
-          />
-          <Column
-            header={t("common.actions")}
-            body={(row: DbChangeAuditRecord) => (
-              <div className="flex justify-center">
-                <Button
-                  icon="pi pi-eye"
-                  className="p-button-sm p-button-text p-button-info"
-                  tooltip="Before / after"
-                  tooltipOptions={{ position: "top" }}
-                  aria-label="Before / after"
-                  onClick={() => void openDetail(row)}
-                />
-              </div>
-            )}
-            style={{ width: "6%" }}
-          />
-        </DataTable>
-      </div>
+            </div>
+          )}
+        />
+        <Column
+          header="Changed at"
+          style={{ width: "11rem" }}
+          body={(r: DbChangeAuditRecord) => <span className="text-xs">{formatDateTime(r.changed_at)}</span>}
+        />
+        <Column
+          header={t("common.actions")}
+          style={{ width: "6.5rem", textAlign: "center" }}
+          body={(row: DbChangeAuditRecord) => (
+            <div className="flex justify-center">
+              <Button
+                icon="pi pi-eye"
+                className="p-button-sm p-button-text p-button-info"
+                tooltip="Before / after"
+                tooltipOptions={{ position: "top" }}
+                aria-label="Before / after"
+                onClick={() => void openDetail(row)}
+              />
+            </div>
+          )}
+        />
+      </ExpandableDataTable>
 
       <DbChangeAuditDetail record={selectedDetail} onClose={() => setSelectedDetail(null)} />
     </div>

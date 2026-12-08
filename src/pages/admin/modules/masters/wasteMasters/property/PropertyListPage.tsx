@@ -1,21 +1,29 @@
-import { createCrudRoutePaths } from "@/utils/routePaths";
-import { useEffect, useState, useRef } from "react";
-import { useNavigate, useLocation } from "react-router-dom";
+import { lazy, Suspense, useEffect, useMemo, useState, useRef } from "react";
+import { useLocation } from "react-router-dom";
 import Swal from "@/lib/notify";
 import { confirmDeleteWithReason, withDeleteReason } from "@/utils/deleteReason";
 
-import { DataTable } from "@/components/common/SafeDataTable";
+import {
+  AddButton,
+  ColumnVisibilityMenu,
+  ExpandableDataTable,
+  ExportSlot,
+  PageHeader,
+  StatCard,
+  StatGrid,
+  useColumnVisibility,
+  type DetailField,
+} from "@/components/common/kit";
+import { Building2, CheckCircle2, CircleSlash, Home } from "lucide-react";
 import { Column } from "primereact/column";
-import { Button } from "primereact/button";
 import { FilterMatchMode } from "primereact/api";
 import { useTranslation } from "react-i18next";
 
-import "primereact/resources/themes/lara-light-cyan/theme.css";
+import "primereact/resources/themes/lara-light-indigo/theme.css";
 import "primereact/resources/primereact.min.css";
 import "primeicons/primeicons.css";
 
 import { ActionMenu } from "@/components/ui/ActionMenu";
-import { getEncryptedRoute } from "@/utils/routeCache";
 import { Switch } from "@/components/ui/switch";
 import { useFieldVisibility } from "@/hooks/useFieldVisibility";
 import { adminApi } from "@/helpers/admin/registry";
@@ -55,6 +63,9 @@ const PROPERTY_COLUMN_FIELDS: Record<string, string[]> = {
   is_active: ["is_active"],
 };
 
+// Add/Edit open in a slide-over; loaded on first open only.
+const PropertyForm = lazy(() => import("./PropertyForm"));
+
 export default function PropertyList() {
   const { t } = useTranslation();
   const { canEdit } = useScreenAccess();
@@ -62,6 +73,16 @@ export default function PropertyList() {
   const [isLoading, setIsLoading] = useState(true);
   const [updatingStatusId, setUpdatingStatusId] = useState<string | null>(null);
   const requestIdRef = useRef(0);
+  // Add/Edit drawer: `key` bumps on every open so the form starts fresh; the
+  // form stays mounted after closing so its slide-out can play.
+  const [formDrawer, setFormDrawer] = useState<{ open: boolean; id: string | null; key: number }>({
+    open: false,
+    id: null,
+    key: 0,
+  });
+  const openFormDrawer = (id: string | null) =>
+    setFormDrawer((current) => ({ open: true, id, key: current.key + 1 }));
+  const closeFormDrawer = () => setFormDrawer((current) => ({ ...current, open: false }));
   const {
     filters,
     onFilter,
@@ -75,7 +96,6 @@ export default function PropertyList() {
     },
   });
 
-  const navigate = useNavigate();
   const location = useLocation();
   const restoredState = location.state as {
     companyUniqueId?: string;
@@ -87,11 +107,6 @@ export default function PropertyList() {
   });
   const { companyId: companyUniqueId, projectId } = companyProject;
   const { companies, isSuperAdmin } = companyProject.selection;
-
-  const { encMasters, encProperties } = getEncryptedRoute();
-
-  const { newPath: ENC_NEW_PATH, editPath: ENC_EDIT_PATH } =
-    createCrudRoutePaths(encMasters, encProperties);
 
   const { showColumn: showCol, filterPayload } = useFieldVisibility(
     "masters",
@@ -173,6 +188,12 @@ export default function PropertyList() {
               : property,
           ),
         );
+        Swal.fire({
+          icon: "success",
+          title: t("common.updated_success"),
+          timer: 1500,
+          showConfirmButton: false,
+        });
       } catch (err) {
         Swal.fire({
           icon: "error",
@@ -220,7 +241,7 @@ export default function PropertyList() {
   const actionTemplate = (row: PropertyRecord) => (
     <div className="flex justify-center">
       <ActionMenu
-        onEdit={() => navigate(ENC_EDIT_PATH(String(row.unique_id)))}
+        onEdit={() => openFormDrawer(String(row.unique_id))}
         onDelete={() => void handleDelete(String(row.unique_id))}
       />
     </div>
@@ -231,33 +252,98 @@ export default function PropertyList() {
     { rowIndex }: { rowIndex: number },
   ) => rowIndex + 1;
 
+  // Optional columns (Columns menu); hidden ones move into the expand panel.
+  const columnState = useColumnVisibility(
+    "properties",
+    useMemo(
+      () => [
+        { key: "property_name", label: t("admin.nav.property"), locked: true },
+        { key: "company_name", label: t("admin.nav.company"), defaultVisible: false },
+        { key: "project_name", label: t("admin.nav.project") },
+        { key: "is_active", label: t("common.status"), locked: true },
+      ],
+      [t],
+    ),
+  );
+  const [exportSlot, setExportSlot] = useState<HTMLDivElement | null>(null);
+
+  const detailFields: DetailField<PropertyRecord>[] = [
+    {
+      key: "company",
+      label: t("admin.nav.company"),
+      group: t("common.ui_kit.details"),
+      value: (row) => row.company_name ?? "",
+      hidden: columnState.isVisible("company_name"),
+    },
+    {
+      key: "project",
+      label: t("admin.nav.project"),
+      group: t("common.ui_kit.details"),
+      value: (row) => row.project_name ?? "",
+      hidden: columnState.isVisible("project_name"),
+    },
+  ];
+
+  const activeCount = filteredProperties.filter((row) => row.is_active).length;
+  const projectCount = new Set(
+    filteredProperties.map((row) => row.project_name).filter(Boolean),
+  ).size;
+
   return (
-    <div className="p-3">
-      <div className="flex min-w-0 flex-wrap items-start justify-between gap-3 mb-4">
-        <div className="min-w-0 flex-1">
-          <h1 className="text-2xl font-semibold text-gray-800 mb-1">
-            {t("admin.nav.property")}
-          </h1>
-          <p className="text-sm text-gray-500">
-            {t("common.manage_item_records", { item: t("admin.nav.property") })}
-          </p>
-        </div>
+    <div className="p-3 sm:p-4">
+      <PageHeader
+        title={t("admin.nav.property")}
+        subtitle={t("common.manage_item_records", { item: t("admin.nav.property") })}
+        actions={
+          <>
+            <ExportSlot slotRef={setExportSlot} />
+            <Can action="add">
+              <AddButton
+                label={t("common.add_item", { item: t("admin.nav.property") })}
+                onClick={() => openFormDrawer(null)}
+              />
+            </Can>
+          </>
+        }
+      />
 
-        <div className="flex items-center gap-3">
-          <Can action="add">
-            <Button
-              label={t("common.add_item", { item: t("admin.nav.property") })}
-              icon="pi pi-plus"
-              className="p-button-success"
-              onClick={() =>
-                navigate(ENC_NEW_PATH, { state: { companyUniqueId, projectId } })
-              }
-            />
-          </Can>
-        </div>
-      </div>
+      <StatGrid>
+        <StatCard
+          index={0}
+          icon={Home}
+          tone="primary"
+          label={`${t("common.ui_kit.total")} · ${t("admin.nav.property")}`}
+          value={filteredProperties.length}
+          loading={isLoading && filteredProperties.length === 0}
+        />
+        <StatCard
+          index={1}
+          icon={CheckCircle2}
+          tone="secondary"
+          label={t("common.ui_kit.active")}
+          value={activeCount}
+          loading={isLoading}
+        />
+        <StatCard
+          index={2}
+          icon={CircleSlash}
+          tone="amber"
+          label={t("common.ui_kit.inactive")}
+          value={filteredProperties.length - activeCount}
+          loading={isLoading}
+          trendTone={filteredProperties.length - activeCount > 0 ? "amber" : "neutral"}
+        />
+        <StatCard
+          index={3}
+          icon={Building2}
+          tone="blue"
+          label={t("admin.nav.project")}
+          value={projectCount}
+          loading={isLoading}
+        />
+      </StatGrid>
 
-      <DataTable
+      <ExpandableDataTable<PropertyRecord>
         header={
           <FilterBar
             searchValue={globalFilterValue}
@@ -265,7 +351,6 @@ export default function PropertyList() {
             searchPlaceholder={t("common.search_placeholder", {
               item: t("admin.nav.property"),
             })}
-            className="mb-4"
           />
         }
         filterPanel={combineFilters(companyProject, statusFilter)}
@@ -286,11 +371,15 @@ export default function PropertyList() {
         })}
         globalFilterFields={["property_name", "company_name", "project_name"]}
         className="p-datatable-sm"
+        detailFields={detailFields}
+        documentsSlot={exportSlot}
+        toolbarExtras={<ColumnVisibilityMenu state={columnState} compact />}
+        onRefresh={() => loadProperties()}
       >
         <Column
           header={t("common.s_no")}
           body={indexTemplate}
-          style={{ width: "80px" }}
+          style={{ width: "4.5rem" }}
         />
 
         {showCol("property_name") && (
@@ -298,9 +387,27 @@ export default function PropertyList() {
             field="property_name"
             header={t("common.item_name", { item: t("admin.nav.property") })}
             sortable
-            filter
-            showFilterMatchModes={false}
-            body={(row: PropertyRecord) => cap(row.property_name)}
+            body={(row: PropertyRecord) => (
+              <span className="font-semibold">{cap(row.property_name)}</span>
+            )}
+          />
+        )}
+
+        {columnState.isVisible("company_name") && (
+          <Column
+            field="company_name"
+            header={t("admin.nav.company")}
+            sortable
+            body={(row: PropertyRecord) => row.company_name ?? ""}
+          />
+        )}
+
+        {columnState.isVisible("project_name") && (
+          <Column
+            field="project_name"
+            header={t("admin.nav.project")}
+            sortable
+            body={(row: PropertyRecord) => row.project_name ?? ""}
           />
         )}
 
@@ -308,16 +415,34 @@ export default function PropertyList() {
           <Column
             header={t("common.status")}
             body={statusTemplate}
-            style={{ width: "140px" }}
+            style={{ width: "7.5rem" }}
           />
         )}
 
         <Column
           header={t("common.actions")}
           body={actionTemplate}
-          style={{ width: "150px", textAlign: "center" }}
+          style={{ width: "6.5rem", textAlign: "center" }}
         />
-      </DataTable>
+      </ExpandableDataTable>
+
+      {formDrawer.key > 0 && (
+        <Suspense fallback={null}>
+          <PropertyForm
+            key={formDrawer.key}
+            variant="drawer"
+            open={formDrawer.open}
+            recordId={formDrawer.id}
+            initialCompanyId={companyUniqueId}
+            initialProjectId={projectId}
+            onCancel={closeFormDrawer}
+            onSaved={() => {
+              closeFormDrawer();
+              void loadProperties();
+            }}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

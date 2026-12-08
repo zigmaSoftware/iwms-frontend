@@ -10,10 +10,46 @@
 
 export type LanguageCode = "en" | "ta" | "hi";
 
+type LocaleTree = { [key: string]: string | LocaleTree };
+
+/**
+ * Deep-merges `extra` into `base` without overwriting: a key already in
+ * `base` always wins, so the redesign files can never change an existing
+ * translation — they only fill in labels the main files don't have yet.
+ */
+function mergeMissing<T extends LocaleTree>(base: T, extra: LocaleTree): T {
+  const out: LocaleTree = { ...base };
+  for (const [key, value] of Object.entries(extra)) {
+    const current = out[key];
+    if (current === undefined) {
+      out[key] = value;
+    } else if (
+      typeof current === "object" &&
+      current !== null &&
+      typeof value === "object" &&
+      value !== null
+    ) {
+      out[key] = mergeMissing(current, value);
+    }
+  }
+  return out as T;
+}
+
+/** Main locale file + the UI-redesign labels (locales/redesign/*). */
+function withRedesign<T extends { translation: LocaleTree }>(
+  main: Promise<{ default: T }>,
+  redesign: Promise<{ default: { translation: LocaleTree } }>,
+): Promise<T> {
+  return Promise.all([main, redesign]).then(([m, r]) => ({
+    ...m.default,
+    translation: mergeMissing(m.default.translation, r.default.translation),
+  }));
+}
+
 export function loadLocale(lang: LanguageCode) {
-  if (lang === "ta") return import("./ta").then((m) => m.default);
-  if (lang === "hi") return import("./hi").then((m) => m.default);
-  return import("./en").then((m) => m.default);
+  if (lang === "ta") return withRedesign(import("./ta"), import("./redesign/ta"));
+  if (lang === "hi") return withRedesign(import("./hi"), import("./redesign/hi"));
+  return withRedesign(import("./en"), import("./redesign/en"));
 }
 
 // Tracks which languages have had their translation bundle merged into the

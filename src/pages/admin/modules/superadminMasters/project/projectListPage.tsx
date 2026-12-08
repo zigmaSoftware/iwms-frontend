@@ -1,17 +1,27 @@
 import type { Project } from "./types";
 import { getEncryptedRoute } from "@/utils/routeCache";
-import { appendRouteQuery, createCrudRoutePaths } from "@/utils/routePaths";
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { DataTable } from "@/components/common/SafeDataTable";
+import { createCrudRoutePaths } from "@/utils/routePaths";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import {
+  AddButton,
+  ColumnVisibilityMenu,
+  ExpandableDataTable,
+  ExportSlot,
+  PageHeader,
+  StatCard,
+  StatGrid,
+  useColumnVisibility,
+  type DetailField,
+} from "@/components/common/kit";
+import { Building2, CheckCircle2, CircleSlash, FolderKanban } from "lucide-react";
 import { Column } from "primereact/column";
-import { Button } from "primereact/button";
 import { FilterMatchMode } from "primereact/api";
 import { useLocation, useNavigate } from "react-router-dom";
 import Swal from "@/lib/notify";
 import { confirmDeleteWithReason, withDeleteReason } from "@/utils/deleteReason";
 import { useTranslation } from "react-i18next";
 
-import "primereact/resources/themes/lara-light-cyan/theme.css";
+import "primereact/resources/themes/lara-light-indigo/theme.css";
 import "primereact/resources/primereact.min.css";
 import "primeicons/primeicons.css";
 
@@ -21,10 +31,7 @@ import { ActionMenu } from "@/components/ui/ActionMenu";
 import { FilterBar } from "@/components/common/FilterBar";
 import { useFilterBarFilters } from "@/hooks/useFilterBarFilters";
 import { combineFilters } from "@/components/filters/useOptionFilter";
-import {
-  exportRecordsToExcel,
-  getAdminScreenExcelFilename,
-} from "@/utils/exportExcel";
+import { getLatestServerListMetadata } from "@/helpers/admin/serverListMode";
 import { Can } from "@/contexts/ScreenPermissionContext";
 import { useScreenAccess } from "@/contexts/screenPermission";
 
@@ -41,15 +48,10 @@ const normalizeIsActive = (value: unknown): boolean => {
 const { encSuperAdminMaster: encSuperAdminMasters, encProjectCreation } =
   getEncryptedRoute();
 
-const {
-  listPath: ENC_LIST_PATH,
-  newPath: PROJECT_NEW_PATH,
-  editPath: projectEditPath,
-} = createCrudRoutePaths(encSuperAdminMasters, encProjectCreation);
-const ENC_NEW_PATH = (companyUniqueId?: string | null) =>
-  appendRouteQuery(PROJECT_NEW_PATH, { company_unique_id: companyUniqueId });
-const ENC_EDIT_PATH = (id: string, companyUniqueId?: string | null) =>
-  appendRouteQuery(projectEditPath(id), { company_unique_id: companyUniqueId });
+const { listPath: ENC_LIST_PATH } = createCrudRoutePaths(encSuperAdminMasters, encProjectCreation);
+
+// Add/Edit open in a slide-over; loaded on first open only.
+const ProjectForm = lazy(() => import("./projectForm"));
 
 export default function ProjectListPage() {
   const { t } = useTranslation();
@@ -81,6 +83,22 @@ export default function ProjectListPage() {
     },
   });
 
+  // Add/Edit drawer: `key` bumps on every open so the form starts fresh; the
+  // form stays mounted after closing so its slide-out can play.
+  const [formDrawer, setFormDrawer] = useState<{ open: boolean; id: string | null; key: number }>({
+    open: false,
+    id: null,
+    key: 0,
+  });
+  const openFormDrawer = (id: string | null) =>
+    setFormDrawer((current) => ({ open: true, id, key: current.key + 1 }));
+  const closeFormDrawer = () => setFormDrawer((current) => ({ ...current, open: false }));
+  const [exportSlot, setExportSlot] = useState<HTMLDivElement | null>(null);
+  // Rows of the page the table is showing. On a server-paginated route the
+  // table fetches pages itself; transformServerRows reports each one here so
+  // the "on this page" stats follow it.
+  const [pageRows, setPageRows] = useState<Project[] | null>(null);
+
   const fetchProjects = useCallback(async () => {
     setLoading(true);
     try {
@@ -96,6 +114,7 @@ export default function ProjectListPage() {
           }))
         : [];
       setProjects(normalized);
+      setPageRows(null);
     } catch {
       Swal.fire(t("common.error"), t("common.fetch_failed"), "error");
     } finally {
@@ -146,7 +165,7 @@ export default function ProjectListPage() {
   const actionBodyTemplate = (row: Project) => (
     <div className="flex justify-center">
       <ActionMenu
-        onEdit={() => navigate(ENC_EDIT_PATH(row.unique_id, companyUniqueId))}
+        onEdit={() => openFormDrawer(row.unique_id)}
         onDelete={() => void handleDelete(row.unique_id)}
       />
     </div>
@@ -164,6 +183,12 @@ export default function ProjectListPage() {
               : project,
           ),
         );
+        Swal.fire({
+          icon: "success",
+          title: t("common.updated_success"),
+          timer: 1500,
+          showConfirmButton: false,
+        });
       } catch (error: unknown) {
         const axiosError = error as { response?: { data?: unknown } };
         const errorData = axiosError.response?.data;
@@ -193,31 +218,105 @@ export default function ProjectListPage() {
   const descriptionTemplate = (row: Project) =>
     row.description || t("common.not_available");
 
+  // Optional columns (remembered per viewer); unticked ones move to the
+  // row's expand panel.
+  const columnState = useColumnVisibility(
+    "projects",
+    useMemo(
+      () => [
+        { key: "name", label: t("common.item_name", { item: t("admin.nav.project") }), locked: true },
+        { key: "company_name", label: t("admin.project.company_name") },
+        { key: "description", label: t("common.description"), defaultVisible: false },
+        { key: "is_active", label: t("common.status"), locked: true },
+      ],
+      [t],
+    ),
+  );
+
+  const detailFields: DetailField<Project>[] = [
+    {
+      key: "company_name",
+      label: t("admin.project.company_name"),
+      value: (row) => row.company_name,
+      hidden: columnState.isVisible("company_name"),
+    },
+    {
+      key: "description",
+      label: t("common.description"),
+      value: (row) => row.description,
+      full: true,
+      hidden: columnState.isVisible("description"),
+    },
+  ];
+
+  const statRows = pageRows ?? projects;
+  const activeOnPage = statRows.filter((row) => row.is_active).length;
+  const companiesOnPage = new Set(
+    statRows.map((row) => row.company_unique_id || row.company_name).filter(Boolean),
+  ).size;
+  const totalProjects =
+    getLatestServerListMetadata(projectApi)?.count ?? projects.length;
+  const statsLoading = loading && projects.length === 0;
+
   return (
-    <div className="p-3">
-      <div className="flex min-w-0 flex-wrap items-start justify-between gap-3 mb-4">
-        <div className="min-w-0 flex-1">
-          <h1 className="text-2xl font-semibold text-gray-800">
-            {t("admin.nav.project")}
-          </h1>
-          <p className="text-sm text-gray-500">
-            {t("common.manage_item_records", {
-              item: t("admin.nav.project"),
-            })}
-          </p>
-        </div>
+    <div className="p-3 sm:p-4">
+      <PageHeader
+        title={t("admin.nav.project")}
+        subtitle={t("common.manage_item_records", { item: t("admin.nav.project") })}
+        actions={
+          <>
+            <ExportSlot slotRef={setExportSlot} />
+            <Can action="add">
+              <AddButton
+                label={t("common.add_item", { item: t("admin.nav.project") })}
+                onClick={() => openFormDrawer(null)}
+              />
+            </Can>
+          </>
+        }
+      />
 
-        <Can action="add">
-          <Button
-            label={t("common.add_item", { item: t("admin.nav.project") })}
-            icon="pi pi-plus"
-            className="p-button-success"
-            onClick={() => navigate(ENC_NEW_PATH(companyUniqueId))}
-          />
-        </Can>
-      </div>
+      <StatGrid>
+        <StatCard
+          index={0}
+          icon={FolderKanban}
+          tone="primary"
+          label={`${t("common.ui_kit.total")} · ${t("admin.nav.project")}`}
+          value={totalProjects}
+          loading={statsLoading}
+          trend={t("common.ui_kit.across_all_pages")}
+        />
+        <StatCard
+          index={1}
+          icon={CheckCircle2}
+          tone="secondary"
+          label={t("common.ui_kit.active")}
+          value={activeOnPage}
+          loading={statsLoading}
+          trend={t("common.ui_kit.on_this_page")}
+        />
+        <StatCard
+          index={2}
+          icon={CircleSlash}
+          tone="amber"
+          label={t("common.ui_kit.inactive")}
+          value={statRows.length - activeOnPage}
+          loading={statsLoading}
+          trend={t("common.ui_kit.on_this_page")}
+          trendTone={statRows.length - activeOnPage > 0 ? "amber" : "neutral"}
+        />
+        <StatCard
+          index={3}
+          icon={Building2}
+          tone="blue"
+          label={t("admin.nav.company")}
+          value={companiesOnPage}
+          loading={statsLoading}
+          trend={t("common.ui_kit.on_this_page")}
+        />
+      </StatGrid>
 
-      <DataTable
+      <ExpandableDataTable<Project>
         filterPanel={combineFilters(statusFilter)}
         loadExportRows={async () => getFilteredExportRows()}
         header={
@@ -228,24 +327,22 @@ export default function ProjectListPage() {
               item: t("admin.nav.project"),
             })}
             trailing={
-              <div className="flex items-center gap-3">
-                {companyUniqueId ? (
-                  <div className="flex items-center gap-2 text-sm text-gray-600">
-                    <span>
-                      {t("admin.project.filtered_company", {
-                        id: companyUniqueId,
-                      })}
-                    </span>
-                    <button
-                      type="button"
-                      className="text-blue-600 hover:text-blue-800 font-medium"
-                      onClick={() => navigate(ENC_LIST_PATH)}
-                    >
-                      {t("common.view_all")}
-                    </button>
-                  </div>
-                ) : null}
-              </div>
+              companyUniqueId ? (
+                <div className="flex items-center gap-2 text-sm text-gray-600 dark:text-gray-300">
+                  <span>
+                    {t("admin.project.filtered_company", {
+                      id: companyUniqueId,
+                    })}
+                  </span>
+                  <button
+                    type="button"
+                    className="font-medium text-blue-600 hover:text-blue-800 dark:text-blue-400"
+                    onClick={() => navigate(ENC_LIST_PATH)}
+                  >
+                    {t("common.view_all")}
+                  </button>
+                </div>
+              ) : null
             }
           />
         }
@@ -266,53 +363,73 @@ export default function ProjectListPage() {
         stripedRows
         showGridlines
         className="p-datatable-sm"
+        emptyMessage={t("common.no_items_found", { item: t("admin.nav.project") })}
+        detailFields={detailFields}
+        documentsSlot={exportSlot}
+        toolbarExtras={<ColumnVisibilityMenu state={columnState} compact />}
+        transformServerRows={(rows) => {
+          setPageRows(rows as Project[]);
+          return rows;
+        }}
       >
         <Column
           header={t("common.s_no")}
           body={indexTemplate}
-          style={{ width: "80px" }}
+          style={{ width: "4.5rem" }}
         />
 
         <Column
           field="name"
           header={t("common.item_name", { item: t("admin.nav.project") })}
+          body={(row: Project) => <span className="font-semibold">{row.name}</span>}
           sortable
-          filter
-          showFilterMatchModes={false}
-          style={{ minWidth: "220px" }}
         />
 
-        <Column
-          field="company_name"
-          header={t("admin.project.company_name")}
-          sortable
-          filter
-          showFilterMatchModes={false}
-          style={{ minWidth: "220px" }}
-        />
+        {columnState.isVisible("company_name") && (
+          <Column
+            field="company_name"
+            header={t("admin.project.company_name")}
+            sortable
+          />
+        )}
 
-        <Column
-          field="description"
-          header={t("common.description")}
-          body={descriptionTemplate}
-          sortable
-          filter
-          showFilterMatchModes={false}
-          style={{ minWidth: "240px" }}
-        />
+        {columnState.isVisible("description") && (
+          <Column
+            field="description"
+            header={t("common.description")}
+            body={descriptionTemplate}
+          />
+        )}
 
         <Column
           header={t("common.status")}
           body={statusBodyTemplate}
-          style={{ width: "140px", textAlign: "center" }}
+          style={{ width: "7.5rem" }}
         />
 
         <Column
           header={t("common.actions")}
           body={actionBodyTemplate}
-          style={{ width: "120px", textAlign: "center" }}
+          style={{ width: "6.5rem", textAlign: "center" }}
         />
-      </DataTable>
+      </ExpandableDataTable>
+
+      {formDrawer.key > 0 && (
+        <Suspense fallback={null}>
+          <ProjectForm
+            key={formDrawer.key}
+            variant="drawer"
+            open={formDrawer.open}
+            recordId={formDrawer.id}
+            initialCompanyId={companyUniqueId}
+            onCancel={closeFormDrawer}
+            onSaved={() => {
+              closeFormDrawer();
+              void fetchProjects();
+            }}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

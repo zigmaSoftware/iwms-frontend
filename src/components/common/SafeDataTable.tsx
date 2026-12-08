@@ -7,12 +7,15 @@ import {
   isValidElement,
   useCallback,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
   type ChangeEvent,
   type ReactNode,
 } from "react";
+import { createPortal } from "react-dom";
+import { Filter, Maximize2, Minimize2, RefreshCw } from "lucide-react";
 import Swal from "@/lib/notify";
 import {
   ActiveFilterChips,
@@ -144,6 +147,22 @@ type SafeDataTableProps<TValue extends SafeTableRows> =
      * wrap (group related fields into one stacked cell — see TableCells).
      */
     fitWidth?: boolean;
+    /**
+     * "modern" (redesign): search left; Filter toggle (inline filter row),
+     * page extras (e.g. Columns menu), Refresh and Fullscreen icon buttons
+     * right. "classic" (default) keeps the original Filters panel + Documents.
+     */
+    toolbar?: "classic" | "modern";
+    /** modern toolbar: extra controls placed before Refresh (Columns menu …). */
+    toolbarExtras?: ReactNode;
+    /** modern toolbar: Refresh handler; defaults to the server-list refetch. */
+    onRefresh?: () => void | Promise<void>;
+    /**
+     * modern toolbar: element to portal the Documents menu into (labelled
+     * "Export"), e.g. a slot in the page header next to "Add New". Without
+     * it the menu stays in the toolbar.
+     */
+    documentsSlot?: HTMLElement | null;
   };
 
 const toSafeRows = <TValue extends SafeTableRows>(
@@ -356,6 +375,190 @@ type DataTableHeaderActionsProps = {
   builtIns: boolean;
   filters?: TableFilters;
   documentActions?: DocumentActions;
+  toolbar?: "classic" | "modern";
+  toolbarExtras?: ReactNode;
+  onRefresh?: () => void | Promise<void>;
+  documentsSlot?: HTMLElement | null;
+  fullscreen?: boolean;
+  onToggleFullscreen?: () => void;
+};
+
+/** Square icon button for the modern list toolbar. */
+const ToolbarIconButton = ({
+  label,
+  onClick,
+  active = false,
+  busy = false,
+  children,
+}: {
+  label: string;
+  onClick: () => void;
+  active?: boolean;
+  busy?: boolean;
+  children: ReactNode;
+}) => (
+  <button
+    type="button"
+    title={label}
+    aria-label={label}
+    aria-pressed={active || undefined}
+    disabled={busy}
+    onClick={onClick}
+    className={cn(
+      "grid h-9 w-9 shrink-0 place-items-center rounded-lg border border-border bg-card text-gray-600 transition-[background-color,color,transform] hover:bg-gray-50 hover:text-gray-900 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60 dark:text-gray-300 dark:hover:bg-white/5",
+      active && "border-green-600 text-green-700 dark:text-green-300",
+    )}
+  >
+    {children}
+  </button>
+);
+
+/**
+ * Redesigned list toolbar (SafeDataTable `toolbar="modern"`):
+ *
+ *   [ Search…            ]          [Filter] [Columns] [⟳] [⛶]
+ *   [ Filters | field | field | …                 Apply  Clear all ]
+ *   [ chips ]
+ *
+ * Reuses the page's TableFilters (draft → Apply → applied) unchanged; the
+ * fields just render in an inline row instead of a floating panel.
+ */
+const ModernToolbar = ({
+  search,
+  rejectedPanel,
+  chips,
+  resultDialog,
+  filters,
+  extras,
+  onRefresh,
+  fullscreen,
+  onToggleFullscreen,
+  documents,
+  documentsSlot,
+  importInput,
+}: {
+  search: ReactNode;
+  rejectedPanel: ReactNode;
+  chips: ReactNode;
+  resultDialog: ReactNode;
+  filters?: TableFilters;
+  extras?: ReactNode;
+  onRefresh?: () => void | Promise<void>;
+  fullscreen: boolean;
+  onToggleFullscreen?: () => void;
+  documents: ReactNode;
+  documentsSlot?: HTMLElement | null;
+  importInput: ReactNode;
+}) => {
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const filterRowId = useId();
+  const activeCount = filters?.activeCount ?? 0;
+
+  const refresh = async () => {
+    if (!onRefresh) return;
+    setRefreshing(true);
+    try {
+      await onRefresh();
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
+  return (
+    <div className="iwms-list-header flex min-w-0 flex-col gap-2.5">
+      {rejectedPanel}
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
+        <div className="min-w-0 flex-1 basis-full sm:basis-auto sm:max-w-md">{search}</div>
+        <div className="ml-auto flex shrink-0 items-center gap-1.5">
+          {filters && (
+            <button
+              type="button"
+              onClick={() => setFiltersOpen((open) => !open)}
+              aria-expanded={filtersOpen}
+              aria-controls={filterRowId}
+              className={cn(
+                "inline-flex h-9 items-center gap-1.5 rounded-lg border px-3 text-[13px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                filtersOpen
+                  ? "border-green-600 bg-green-600 text-white hover:bg-green-700"
+                  : "border-border bg-card text-gray-700 hover:bg-gray-50 dark:text-gray-200 dark:hover:bg-white/5",
+              )}
+            >
+              <Filter className="h-4 w-4" aria-hidden />
+              <span className="hidden sm:inline">Filter</span>
+              {activeCount > 0 && (
+                <span
+                  className={cn(
+                    "grid h-5 min-w-5 place-items-center rounded-full px-1 text-[10.5px] font-bold",
+                    filtersOpen ? "bg-white/25 text-white" : "bg-green-600 text-white",
+                  )}
+                >
+                  {activeCount}
+                </span>
+              )}
+            </button>
+          )}
+          {extras}
+          {onRefresh && (
+            <ToolbarIconButton label="Refresh" onClick={() => void refresh()} busy={refreshing}>
+              <RefreshCw className={cn("h-4 w-4", refreshing && "animate-spin")} aria-hidden />
+            </ToolbarIconButton>
+          )}
+          {onToggleFullscreen && (
+            <ToolbarIconButton
+              label={fullscreen ? "Exit full screen" : "Full screen"}
+              onClick={onToggleFullscreen}
+              active={fullscreen}
+            >
+              {fullscreen ? <Minimize2 className="h-4 w-4" aria-hidden /> : <Maximize2 className="h-4 w-4" aria-hidden />}
+            </ToolbarIconButton>
+          )}
+          {documentsSlot ? createPortal(documents, documentsSlot) : documents}
+          {importInput}
+        </div>
+      </div>
+
+      {filters && (
+        // Kept mounted while closed so field components keep their draft state.
+        <div
+          id={filterRowId}
+          role="region"
+          aria-label="Filters"
+          hidden={!filtersOpen}
+          className="rounded-xl border border-border bg-card px-3 py-2.5"
+        >
+          <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center">
+            <span className="shrink-0 text-[13px] font-bold text-gray-700 dark:text-gray-200">
+              Filters
+            </span>
+            <div className="iwms-inline-filters flex min-w-0 flex-1 flex-wrap items-center gap-2">
+              {filters.content}
+            </div>
+            <div className="flex shrink-0 items-center gap-2 sm:justify-end">
+              <button
+                type="button"
+                onClick={() => {
+                  filters.onApply();
+                }}
+                className="h-9 flex-1 rounded-lg bg-green-600 px-4 text-[13px] font-semibold text-white transition-colors hover:bg-green-700 sm:flex-none"
+              >
+                Apply
+              </button>
+              <button
+                type="button"
+                onClick={filters.onReset}
+                className="h-9 flex-1 rounded-lg border border-border bg-card px-4 text-[13px] font-semibold text-gray-600 transition-colors hover:bg-gray-50 sm:flex-none dark:text-gray-300 dark:hover:bg-white/5"
+              >
+                Clear All
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {chips}
+      {resultDialog}
+    </div>
+  );
 };
 
 const DataTableHeaderActions = ({
@@ -382,6 +585,12 @@ const DataTableHeaderActions = ({
   builtIns,
   filters,
   documentActions,
+  toolbar = "classic",
+  toolbarExtras,
+  onRefresh,
+  documentsSlot,
+  fullscreen = false,
+  onToggleFullscreen,
 }: DataTableHeaderActionsProps) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [importing, setImporting] = useState(false);
@@ -807,6 +1016,29 @@ const DataTableHeaderActions = ({
     />
   );
 
+  if (toolbar === "modern") {
+    return (
+      <ModernToolbar
+        search={header}
+        rejectedPanel={rejectedPanel}
+        chips={chips}
+        resultDialog={resultDialog}
+        filters={filters}
+        extras={toolbarExtras}
+        onRefresh={onRefresh ?? refreshRows}
+        fullscreen={fullscreen}
+        onToggleFullscreen={onToggleFullscreen}
+        documents={<DocumentsMenu {...documentMenuActions} label="Export" />}
+        documentsSlot={documentsSlot}
+        importInput={
+          canImport ? (
+            <input ref={fileInputRef} type="file" accept=".xlsx,.xls" hidden onChange={handleImport} />
+          ) : null
+        }
+      />
+    );
+  }
+
   if (renderHeaderWithActions) {
     return (
       <div className="iwms-list-header flex min-w-0 flex-col gap-2.5">
@@ -832,6 +1064,8 @@ const DataTableHeaderActions = ({
     </div>
   );
 };
+
+export type { SafeDataTableProps, SafeTableRow };
 
 export const DataTable = <TValue extends SafeTableRows>(
   props: SafeDataTableProps<TValue>,
@@ -859,8 +1093,31 @@ export const DataTable = <TValue extends SafeTableRows>(
     filterPanel,
     documentActions,
     fitWidth = false,
+    toolbar = "classic",
+    toolbarExtras,
+    onRefresh,
+    documentsSlot,
     ...tableProps
   } = props;
+  // Modern toolbar's Fullscreen: the table card fills the window (in-page,
+  // so dialogs/drawers keep working); Esc leaves it.
+  const [fullscreen, setFullscreen] = useState(false);
+  const fullscreenRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!fullscreen) return;
+    // Move focus into the expanded table (keyboard/screen-reader users land
+    // in it) and give it back to whatever opened it on exit.
+    const previous = document.activeElement as HTMLElement | null;
+    fullscreenRef.current?.focus({ preventScroll: true });
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setFullscreen(false);
+    };
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      previous?.focus?.({ preventScroll: true });
+    };
+  }, [fullscreen]);
   // Uploading a file needs "add" AND "import" together.
   const { canAdd: canAddRecord, canImport: canImportFile } = useScreenAccess();
   const safeRows = toSafeRows(tableProps.value);
@@ -1142,7 +1399,7 @@ export const DataTable = <TValue extends SafeTableRows>(
   );
   const resolvedImportColumns = importColumns ?? importColumnsFromChildren;
   const header =
-    (exportable || filterPanel || documentActions) &&
+    (exportable || filterPanel || documentActions || toolbar === "modern") &&
     typeof tableProps.header !== "function" ? (
       <DataTableHeaderActions
         header={tableProps.header as ReactNode}
@@ -1171,6 +1428,12 @@ export const DataTable = <TValue extends SafeTableRows>(
         builtIns={exportable}
         filters={filterPanel}
         documentActions={documentActions}
+        toolbar={toolbar}
+        toolbarExtras={toolbarExtras}
+        onRefresh={onRefresh}
+        documentsSlot={documentsSlot}
+        fullscreen={fullscreen}
+        onToggleFullscreen={() => setFullscreen((value) => !value)}
       />
     ) : (
       tableProps.header
@@ -1205,7 +1468,19 @@ export const DataTable = <TValue extends SafeTableRows>(
     : tableProps;
 
   return (
-    <div className="min-w-0 overflow-x-auto">
+    <div
+      ref={fullscreenRef}
+      tabIndex={fullscreen ? -1 : undefined}
+      role={fullscreen ? "region" : undefined}
+      aria-label={fullscreen ? "Full screen table (press Escape to exit)" : undefined}
+      className={cn(
+        "min-w-0 overflow-x-auto outline-none",
+        toolbar === "modern" && "iwms-modern-table",
+        // Above the app header/sidebar (z ≤ 70), below the form drawer (76+),
+        // dropdown popups (80) and the confirm dialog (90).
+        fullscreen && "iwms-fullscreen fixed inset-0 z-[72] overflow-hidden bg-background p-3 sm:p-4",
+      )}
+    >
       <PrimeDataTable
         responsiveLayout="stack"
         breakpoint="768px"

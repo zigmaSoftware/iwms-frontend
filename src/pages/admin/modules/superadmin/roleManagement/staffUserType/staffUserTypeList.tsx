@@ -1,22 +1,25 @@
 import type { StaffUserTypeRow } from "./types";
-import { createCrudRoutePaths } from "@/utils/routePaths";
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { useEffect, useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import Swal from "@/lib/notify";
 import { confirmDeleteWithReason, withDeleteReason } from "@/utils/deleteReason";
 
-import { DataTable } from "@/components/common/SafeDataTable";
 import { Column } from "primereact/column";
-import { Button } from "primereact/button";
+import {
+  AddButton,
+  ExportSlot,
+  PageHeader,
+  StatCard,
+  StatGrid, ExpandableDataTable
+} from "@/components/common/kit";
+import { CheckCircle2, CircleSlash, HardHat, IdCard } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
-import "primereact/resources/themes/lara-light-cyan/theme.css";
+import "primereact/resources/themes/lara-light-indigo/theme.css";
 import "primereact/resources/primereact.min.css";
 import "primeicons/primeicons.css";
 
 import { ActionMenu } from "@/components/ui/ActionMenu";
-import { getEncryptedRoute } from "@/utils/routeCache";
 import { Switch } from "@/components/ui/switch";
 import { contractorUserTypeApi, staffUserTypeApi } from "@/helpers/admin";
 import { FilterBar } from "@/components/common/FilterBar";
@@ -27,6 +30,9 @@ import { filterRowsForExport } from "@/utils/adminListExport";
 import type { StaffUserType } from "../../screenManagement/shared/admin.types";
 import { Can } from "@/contexts/ScreenPermissionContext";
 import { useScreenAccess } from "@/contexts/screenPermission";
+
+// Add/Edit open in a slide-over; loaded on first open only.
+const StaffUserTypeForm = lazy(() => import("./staffUserTypeForm"));
 
 const STAFF_USER_TYPE_SEARCH_FIELDS = ["name", "usertype_name", "category"];
 
@@ -76,14 +82,18 @@ export default function StaffUserTypeList() {
     statusFilter,
   } = useFilterBarFilters();
 
-  const navigate = useNavigate();
   const { canEdit } = useScreenAccess();
-  const { encAdmins, encStaffUserType } = getEncryptedRoute();
-
-  const { newPath: ENC_NEW_PATH, editPath: ENC_EDIT_PATH } = createCrudRoutePaths(
-    encAdmins,
-    encStaffUserType,
-  );
+  // Add/Edit drawer: `key` bumps on every open so the form starts fresh; the
+  // form stays mounted after closing so its slide-out can play.
+  const [formDrawer, setFormDrawer] = useState<{ open: boolean; id: string | null; key: number }>({
+    open: false,
+    id: null,
+    key: 0,
+  });
+  const openFormDrawer = (id: string | null) =>
+    setFormDrawer((current) => ({ open: true, id, key: current.key + 1 }));
+  const closeFormDrawer = () => setFormDrawer((current) => ({ ...current, open: false }));
+  const [exportSlot, setExportSlot] = useState<HTMLDivElement | null>(null);
 
   const loadRecords = async () => {
     setIsLoading(true);
@@ -145,6 +155,12 @@ export default function StaffUserTypeList() {
         await staffUserTypeApi.update(row.unique_id, { is_active: checked });
       }
       await loadRecords();
+      Swal.fire({
+        icon: "success",
+        title: t("common.updated_success"),
+        timer: 1500,
+        showConfirmButton: false,
+      });
     } catch (error: any) {
       console.error("Update Status Error:", error?.response?.data || error);
       Swal.fire(
@@ -209,7 +225,7 @@ export default function StaffUserTypeList() {
   const actionTemplate = (row: StaffUserTypeRow) => (
     <div className="flex justify-center">
       <ActionMenu
-        onEdit={() => navigate(ENC_EDIT_PATH(row.unique_id))}
+        onEdit={() => openFormDrawer(String(row.unique_id))}
         onDelete={() => void handleDelete(row)}
       />
     </div>
@@ -240,92 +256,131 @@ export default function StaffUserTypeList() {
     [records, globalFilterValue, statusValue],
   );
 
+  const activeCount = records.filter((row) => row.is_active).length;
+  const contractorCount = records.filter((row) => row.category === "Contractor").length;
+
   /* -----------------------------------------------------------
      RENDER
   ----------------------------------------------------------- */
   return (
-    <div className="p-3">
-  
+    <div className="p-3 sm:p-4">
+      <PageHeader
+        title={t("admin.nav.staff_user_type")}
+        subtitle={t("common.manage_item_records", { item: t("admin.nav.staff_user_type") })}
+        actions={
+          <>
+            <ExportSlot slotRef={setExportSlot} />
+            <Can action="add">
+              <AddButton
+                label={t("common.add_item", { item: t("admin.nav.staff_user_type") })}
+                onClick={() => openFormDrawer(null)}
+              />
+            </Can>
+          </>
+        }
+      />
 
-        <div className="flex min-w-0 flex-wrap items-start justify-between gap-3 mb-4">
-          <div className="min-w-0 flex-1">
-            <h1 className="text-2xl font-semibold text-gray-800">
-              {t("admin.nav.staff_user_type")}
-            </h1>
-            <p className="text-sm text-gray-500">
-              {t("common.manage_item_records", {
-                item: t("admin.nav.staff_user_type"),
-              })}
-            </p>
-          </div>
-
-          <Can action="add">
-            <Button
-              label={t("common.add_item", {
-                item: t("admin.nav.staff_user_type"),
-              })}
-              icon="pi pi-plus"
-              className="p-button-success"
-              onClick={() => navigate(ENC_NEW_PATH)}
-            />
-          </Can>
-        </div>
-
-        <DataTable
-          filterPanel={combineFilters(statusFilter)}
-          value={records}
-          exportRows={exportRows}
-          paginator
-          rows={10}
+      <StatGrid>
+        <StatCard
+          index={0}
+          icon={IdCard}
+          tone="primary"
+          label={`${t("common.ui_kit.total")} · ${t("admin.nav.staff_user_type")}`}
+          value={records.length}
           loading={isLoading && records.length === 0}
-          filters={filters}
-          onFilter={onFilter}
-          rowsPerPageOptions={[5, 10, 25, 50]}
-          globalFilterFields={STAFF_USER_TYPE_SEARCH_FIELDS}
-          header={header}
-          stripedRows
-          showGridlines
-          emptyMessage={t("common.no_items_found", {
-            item: t("admin.nav.staff_user_type"),
-          })}
-          className="p-datatable-sm"
-        >
-          <Column header={t("common.s_no")} body={indexTemplate} style={{ width: 80 }} />
-          <Column
-            field="usertype_name"
-            header={t("admin.nav.user_type")}
-            sortable
-            style={{ minWidth: 150 }}
-          />
-          {/* <Column
-            field="category"
-            header="Type"
-            body={categoryTemplate}
-            sortable
-            style={{ minWidth: 120 }}
-          /> */}
-          <Column
-            field="name"
-            header={t("admin.nav.staff_user_type")}
-            sortable
-            style={{ minWidth: 180 }}
-          />
+        />
+        <StatCard
+          index={1}
+          icon={CheckCircle2}
+          tone="secondary"
+          label={t("common.ui_kit.active")}
+          value={activeCount}
+          loading={isLoading && records.length === 0}
+        />
+        <StatCard
+          index={2}
+          icon={CircleSlash}
+          tone="amber"
+          label={t("common.ui_kit.inactive")}
+          value={records.length - activeCount}
+          loading={isLoading && records.length === 0}
+          trendTone={records.length - activeCount > 0 ? "amber" : "neutral"}
+        />
+        <StatCard
+          index={3}
+          icon={HardHat}
+          tone="blue"
+          label={t("admin.staff_user_type.contractor_roles", "Contractor roles")}
+          value={contractorCount}
+          loading={isLoading && records.length === 0}
+        />
+      </StatGrid>
 
-          
+      {/* Five short columns and nothing else per row, so no expand panel:
+          plain table with the modern toolbar. */}
+      <ExpandableDataTable
+        fitWidth
+        paginatorTemplate="CurrentPageReport RowsPerPageDropdown FirstPageLink PrevPageLink PageLinks NextPageLink LastPageLink"
+        filterPanel={combineFilters(statusFilter)}
+        value={records}
+        dataKey="unique_id"
+        exportRows={exportRows}
+        paginator
+        rows={10}
+        loading={isLoading && records.length === 0}
+        filters={filters}
+        onFilter={onFilter}
+        rowsPerPageOptions={[5, 10, 25, 50]}
+        globalFilterFields={STAFF_USER_TYPE_SEARCH_FIELDS}
+        header={header}
+        stripedRows
+        showGridlines
+        emptyMessage={t("common.no_items_found", {
+          item: t("admin.nav.staff_user_type"),
+        })}
+        className="p-datatable-sm"
+        documentsSlot={exportSlot}
+        onRefresh={() => loadRecords()}
+      >
+        <Column header={t("common.s_no")} body={indexTemplate} style={{ width: "4.5rem" }} />
+        <Column
+          field="usertype_name"
+          header={t("admin.nav.user_type")}
+          sortable
+        />
+        <Column
+          field="name"
+          header={t("admin.nav.staff_user_type")}
+          sortable
+          body={(row: any) => <span className="font-semibold">{row.name}</span>}
+        />
+        <Column
+          header={t("common.status")}
+          body={statusTemplate}
+          style={{ width: "7.5rem" }}
+        />
+        <Column
+          header={t("common.actions")}
+          body={actionTemplate}
+          style={{ width: "6.5rem", textAlign: "center" }}
+        />
+      </ExpandableDataTable>
 
-          <Column
-            header={t("common.status")}
-            body={statusTemplate}
-            style={{ width: 120 }}
+      {formDrawer.key > 0 && (
+        <Suspense fallback={null}>
+          <StaffUserTypeForm
+            key={formDrawer.key}
+            variant="drawer"
+            open={formDrawer.open}
+            recordId={formDrawer.id}
+            onCancel={closeFormDrawer}
+            onSaved={() => {
+              closeFormDrawer();
+              void loadRecords();
+            }}
           />
-
-          <Column
-            header={t("common.actions")}
-            body={actionTemplate}
-            style={{ width: 150 }}
-          />
-
-        </DataTable>
+        </Suspense>
+      )}
     </div>
   );
 }

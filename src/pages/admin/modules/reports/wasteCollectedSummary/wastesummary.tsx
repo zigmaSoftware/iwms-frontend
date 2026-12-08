@@ -9,7 +9,14 @@ import {
   normalizeCustomerArray,
 } from "@/utils/customerUtils";
 
-import { DataTable } from "@/components/common/SafeDataTable";
+import {
+  ExpandableDataTable,
+  ExportSlot,
+  PageHeader,
+  StatCard,
+  StatGrid,
+} from "@/components/common/kit";
+import { CheckCircle2, CircleX, Home, Scale } from "lucide-react";
 import { StackCell } from "@/components/common/TableCells";
 import { Column } from "primereact/column";
 import { FilterMatchMode } from "primereact/api";
@@ -22,7 +29,7 @@ import { useDraftFilter } from "@/components/filters/useDraftFilter";
 import { combineFilters, type FilterPart } from "@/components/filters/useOptionFilter";
 import { buildVehicleTrackingUrl } from "@/config/gpsApiConfig";
 
-import "primereact/resources/themes/lara-light-cyan/theme.css";
+import "primereact/resources/themes/lara-light-indigo/theme.css";
 import "primereact/resources/primereact.min.css";
 import "primeicons/primeicons.css";
 
@@ -80,7 +87,7 @@ export default function WasteSummary() {
           value={monthFilter.draft.month}
           max={initialMonth}
           onChange={(e) => monthFilter.setField("month", e.target.value)}
-          className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
+          className="h-9 w-full rounded-lg border border-input bg-background px-3 text-[13px]"
           aria-label={t("admin.reports.waste_summary.filters.month")}
         />
       </FilterSection>
@@ -407,6 +414,21 @@ export default function WasteSummary() {
     ],
   );
 
+  /* ================= STATS (month level) ================= */
+  const notCollectedCount =
+    totalHouseholdCount !== null
+      ? Math.max(totalHouseholdCount - (totalCollectedCount ?? 0), 0)
+      : null;
+  const monthWeighment = useMemo(
+    () => displayRows.reduce((sum, row) => sum + (parseNum(row.total_net_weight) ?? 0), 0),
+    [displayRows],
+  );
+  const [exportSlot, setExportSlot] = useState<HTMLDivElement | null>(null);
+
+  const refresh = async () => {
+    await Promise.all([fetchMonthData(appliedMonth), fetchHouseholdStats(appliedMonth)]);
+  };
+
   /* ================= UI ================= */
 
   if (!contextLoading && !WEIGHMENT_API_URL) {
@@ -426,23 +448,67 @@ export default function WasteSummary() {
   }
 
   return (
-    <div className="p-3">
+    <div className="p-3 sm:p-4">
       <ProjectSelectorBar />
-      <div className="flex justify-between items-center mb-6">
-        <div>
-          <h1 className="text-2xl font-semibold text-gray-800 mb-1">
-            {t("admin.reports.waste_summary.title")}
-          </h1>
-          <p className="text-sm text-gray-500">
-            {t("admin.reports.waste_summary.subtitle")}
-          </p>
-        </div>
-      </div>
+      <PageHeader
+        title={t("admin.reports.waste_summary.title")}
+        subtitle={t("admin.reports.waste_summary.subtitle")}
+        actions={<ExportSlot slotRef={setExportSlot} />}
+      />
 
-      <DataTable
+      <StatGrid>
+        <StatCard
+          index={0}
+          icon={Home}
+          tone="primary"
+          label={t("admin.reports.waste_summary.columns.total_household")}
+          value={totalHouseholdCount}
+          loading={totalHouseholdCount === null}
+          trend={appliedMonth}
+        />
+        <StatCard
+          index={1}
+          icon={CheckCircle2}
+          tone="blue"
+          label={t("admin.reports.waste_summary.columns.collected")}
+          value={totalCollectedCount}
+          loading={totalCollectedCount === null}
+          trend={appliedMonth}
+        />
+        <StatCard
+          index={2}
+          icon={CircleX}
+          tone="red"
+          label={t("admin.reports.waste_summary.columns.not_collected")}
+          value={notCollectedCount}
+          loading={notCollectedCount === null}
+          trendTone={(notCollectedCount ?? 0) > 0 ? "red" : "neutral"}
+          trend={(notCollectedCount ?? 0) > 0 ? t("admin.reports.waste_summary.stat_review", "Review needed") : t("admin.reports.waste_summary.stat_all_clear", "All clear")}
+        />
+        <StatCard
+          index={3}
+          icon={Scale}
+          tone="secondary"
+          label={t("admin.reports.waste_summary.columns.weighment")}
+          value={monthWeighment}
+          decimals={2}
+          trend={t("admin.reports.waste_summary.stat_month_total", "Month total")}
+        />
+      </StatGrid>
+
+      <ExpandableDataTable<ApiRow>
         value={displayRows}
+        dataKey="date"
         exportRows={exportRows}
         exportSheetName={exportLabels.sheetName}
+        documentsSlot={exportSlot}
+        onRefresh={refresh}
+        detailFields={[
+          { key: "dry", label: t("admin.reports.waste_summary.columns.dry_weight"), value: (r) => formatNum(r.dry_weight) },
+          { key: "wet", label: t("admin.reports.waste_summary.columns.wet_weight"), value: (r) => formatNum(r.wet_weight) },
+          { key: "mixed", label: t("admin.reports.waste_summary.columns.mixed_weight"), value: (r) => formatNum(r.mix_weight) },
+          { key: "vehicles", label: t("admin.reports.waste_summary.columns.vehicle_count"), value: (r) => formatNum(getVehicleCount(r)) },
+        ]}
         paginator
         rows={10}
         rowsPerPageOptions={[5, 10, 25, 50]}
@@ -460,48 +526,24 @@ export default function WasteSummary() {
         globalFilterFields={WASTE_SUMMARY_GLOBAL_FIELDS}
         filterPanel={combineFilters(monthFilterPart)}
         className="p-datatable-sm"
-        fitWidth
       >
         <Column
           header={t("admin.reports.waste_summary.columns.s_no")}
           body={(_, o) => o.rowIndex + 1}
-          style={{ width: "6%" }}
+          style={{ width: "4.5rem" }}
         />
         <Column
           field="date"
           header={t("admin.reports.waste_summary.columns.date")}
           sortable
-          style={{ width: "14%" }}
-        />
-        <Column
-          header={t("admin.reports.waste_summary.columns.total_household")}
-          style={{ width: "22%" }}
-          body={() => (
-            <StackCell
-              primary={formatNum(totalHouseholdCount)}
-              lines={[
-                {
-                  label: t("admin.reports.waste_summary.columns.collected"),
-                  value: formatNum(totalCollectedCount),
-                },
-                {
-                  label: t("admin.reports.waste_summary.columns.not_collected"),
-                  value: formatNum(
-                    totalHouseholdCount !== null
-                      ? Math.max(totalHouseholdCount - (totalCollectedCount ?? 0), 0)
-                      : null
-                  ),
-                },
-              ]}
-            />
-          )}
+          body={(r: ApiRow) => <span className="font-semibold">{r.date}</span>}
         />
         <Column
           field="total_trip"
           header={t("admin.reports.waste_summary.columns.trip_count")}
           sortable
-          style={{ width: "16%" }}
-          body={(r) => (
+          style={{ width: "18%" }}
+          body={(r: ApiRow) => (
             <StackCell
               primary={r.total_trip}
               lines={[
@@ -514,45 +556,20 @@ export default function WasteSummary() {
           )}
         />
         <Column
-          header={t("admin.reports.waste_summary.columns.waste_split")}
-          style={{ width: "22%" }}
-          body={(r) => (
-            <StackCell
-              lines={[
-                {
-                  label: t("admin.reports.waste_summary.columns.dry_weight"),
-                  value: r.dry_weight,
-                },
-                {
-                  label: t("admin.reports.waste_summary.columns.wet_weight"),
-                  value: r.wet_weight,
-                },
-                {
-                  label: t("admin.reports.waste_summary.columns.mixed_weight"),
-                  value: r.mix_weight,
-                },
-              ]}
-            />
-          )}
-        />
-        <Column
           field="total_net_weight"
           header={t("admin.reports.waste_summary.columns.weighment")}
           sortable
           style={{ width: "20%" }}
-          body={(r) => (
-            <StackCell
-              primary={r.total_net_weight}
-              lines={[
-                {
-                  label: t("admin.reports.waste_summary.columns.avg_per_trip"),
-                  value: Number(r.average_weight_per_trip).toFixed(2),
-                },
-              ]}
-            />
+          body={(r: ApiRow) => <span className="font-semibold tabular-nums">{formatNum(r.total_net_weight)}</span>}
+        />
+        <Column
+          header={t("admin.reports.waste_summary.columns.avg_per_trip")}
+          style={{ width: "18%" }}
+          body={(r: ApiRow) => (
+            <span className="tabular-nums">{Number(r.average_weight_per_trip ?? 0).toFixed(2)}</span>
           )}
         />
-      </DataTable>
+      </ExpandableDataTable>
     </div>
   );
 }

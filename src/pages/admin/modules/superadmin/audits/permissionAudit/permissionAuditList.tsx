@@ -8,12 +8,20 @@ import {
   useMemo,
   useRef,
   useState,
-  type ReactNode,
 } from "react";
 import Swal from "@/lib/notify";
 import { useTranslation } from "react-i18next";
 
-import { DataTable } from "@/components/common/SafeDataTable";
+import {
+  ExpandableDataTable,
+  ExportSlot,
+  PageHeader,
+  StatCard,
+  StatGrid,
+  StatusBadge,
+  type DetailField,
+} from "@/components/common/kit";
+import { ShieldCheck, ShieldMinus, ShieldPlus, Trash2 } from "lucide-react";
 import { Column } from "primereact/column";
 import type {
   DataTablePageEvent,
@@ -59,12 +67,6 @@ const formatDateTime = (value?: string | null) =>
 const nameOf = (options: { label: string; value: string }[], value: string) =>
   options.find((option) => option.value === value)?.label ?? value;
 
-const StatTile = ({ label, value }: { label: string; value: ReactNode }) => (
-  <div className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
-    <div className="text-xs text-gray-500">{label}</div>
-    <div className="text-xl font-semibold text-gray-800">{value}</div>
-  </div>
-);
 
 export default function PermissionAuditList() {
   const { t } = useTranslation();
@@ -269,19 +271,19 @@ export default function PermissionAuditList() {
     setSortOrder(event.sortOrder);
   };
 
-  const actionTypeTemplate = useCallback((row: PermissionAuditRecord) => {
-    const color =
-      row.action_type === "DELETED"
-        ? "bg-red-50 text-red-700"
-        : row.action_type === "CREATED"
-          ? "bg-green-50 text-green-700"
-          : "bg-amber-50 text-amber-700";
-    return (
-      <span className={`rounded px-2 py-0.5 text-xs font-medium ${color}`}>
-        {row.action_type ?? "-"}
-      </span>
-    );
-  }, []);
+  const actionTypeTemplate = useCallback((row: PermissionAuditRecord) => (
+    <StatusBadge
+      tone={
+        row.action_type === "DELETED"
+          ? "danger"
+          : row.action_type === "CREATED"
+            ? "success"
+            : "warning"
+      }
+    >
+      {row.action_type ?? "-"}
+    </StatusBadge>
+  ), []);
 
   // An access save counts every permission it granted or revoked; a
   // company permission row is a single change.
@@ -381,164 +383,177 @@ export default function PermissionAuditList() {
     </>
   );
 
+  const [exportSlot, setExportSlot] = useState<HTMLDivElement | null>(null);
+  const reload = () =>
+    loadRows(first / rowsPerPage + 1, rowsPerPage, {
+      ...queryParams,
+      ...(ordering ? { ordering } : {}),
+    });
+  const deletedOnPage = records.filter((r) => r.action_type === "DELETED").length;
+  const detailGroup = t("common.ui_kit.details");
+
+  const detailFields: DetailField<PermissionAuditRecord>[] = [
+    { key: "source", label: t("admin.permission_audit.source"), group: detailGroup, value: (r) => r.source_label },
+    { key: "company", label: t("admin.permission_audit.company"), group: detailGroup, value: (r) => r.company_name },
+    { key: "project", label: t("admin.permission_audit.project"), group: detailGroup, value: (r) => r.project_name || (r.company_name ? t("admin.permission_audit.no_project") : "") },
+    { key: "main_screen", label: t("admin.permission_audit.main_screen"), group: detailGroup, value: (r) => r.mainscreen_name },
+    { key: "sub_screen", label: t("admin.permission_audit.sub_screen"), group: detailGroup, value: (r) => r.userscreen_name },
+    { key: "action", label: t("admin.permission_audit.action"), group: detailGroup, value: (r) => r.userscreenaction_name },
+    { key: "app_or_column", label: t("admin.permission_audit.app_or_column"), group: detailGroup, value: (r) => r.app_module_name ?? r.column_name },
+    { key: "method", label: t("admin.permission_audit.http_method"), group: detailGroup, value: (r) => (r.http_method ? <MethodBadge method={r.http_method} /> : null) },
+    { key: "updated_by", label: t("admin.permission_audit.updated_by"), group: detailGroup, value: (r) => r.updated_by_name },
+    { key: "modules", label: t("admin.permission_audit.module"), group: detailGroup, value: (r) => (r.changed_modules?.length ? r.changed_modules.join(", ") : ""), full: true },
+  ];
+
   return (
-    <div className="p-3">
-      <div className="mb-4 flex min-w-0 flex-wrap items-start justify-between gap-3 rounded-xl border border-gray-200 bg-white p-5 shadow-sm">
-        <div className="min-w-0 flex-1">
-          <div className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.16em] text-amber-600">
-            <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-amber-50">
-              <i className="pi pi-shield" />
-            </span>
-            Access history
-          </div>
-          <h1 className="text-2xl font-semibold text-gray-800">
-            {t("admin.permission_audit.list_title")}
-          </h1>
-          <p className="text-sm text-gray-500">
-            {t("admin.permission_audit.list_subtitle")}
-          </p>
-        </div>
-      </div>
+    <div className="p-3 sm:p-4">
+      <PageHeader
+        title={t("admin.permission_audit.list_title")}
+        subtitle={t("admin.permission_audit.list_subtitle")}
+        actions={<ExportSlot slotRef={setExportSlot} />}
+      />
 
-      <div className="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
-        <StatTile
+      <StatGrid>
+        <StatCard
+          index={0}
+          icon={ShieldCheck}
+          tone="primary"
           label={t("admin.permission_audit.stat_total")}
-          value={totalRecords.toLocaleString()}
-        />
-        <StatTile
-          label={`${t("admin.permission_audit.granted")} (${t("admin.permission_audit.this_page")})`}
-          value={grantedOnPage}
-        />
-        <StatTile
-          label={`${t("admin.permission_audit.revoked")} (${t("admin.permission_audit.this_page")})`}
-          value={revokedOnPage}
-        />
-      </div>
-
-      <div className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
-        <DataTable
-          header={
-            <FilterBar
-              searchValue={globalFilterValue}
-              onSearchChange={setGlobalFilterValue}
-              searchPlaceholder={t("admin.permission_audit.search_placeholder")}
-            />
-          }
-          filterPanel={combineFilters({ ...scope, field: scopeField }, actionType)}
-          onServerExport={serverExport}
-          value={records}
-          dataKey="id"
-          lazy
-          paginator
-          first={first}
-          rows={rowsPerPage}
-          rowsPerPageOptions={[5, 10, 25, 50]}
-          totalRecords={totalRecords}
-          onPage={onPage}
-          sortField={sortField}
-          sortOrder={sortOrder}
-          onSort={onSort}
+          value={totalRecords}
           loading={loading}
-          stripedRows
-          showGridlines
-          fitWidth
-          className="p-datatable-sm"
-          emptyMessage={t("admin.permission_audit.empty_message")}
-        >
-          <Column
-            header={t("common.s_no")}
-            body={(_, { rowIndex }) => rowIndex + 1}
-            style={{ width: "4%" }}
+          trend={t("common.ui_kit.across_all_pages")}
+        />
+        <StatCard
+          index={1}
+          icon={ShieldPlus}
+          tone="secondary"
+          label={t("admin.permission_audit.granted")}
+          value={grantedOnPage}
+          loading={loading}
+          trend={t("common.ui_kit.on_this_page")}
+        />
+        <StatCard
+          index={2}
+          icon={ShieldMinus}
+          tone="amber"
+          label={t("admin.permission_audit.revoked")}
+          value={revokedOnPage}
+          loading={loading}
+          trend={t("common.ui_kit.on_this_page")}
+        />
+        <StatCard
+          index={3}
+          icon={Trash2}
+          tone="red"
+          label={t("admin.permission_audit.deleted")}
+          value={deletedOnPage}
+          loading={loading}
+          trend={t("common.ui_kit.on_this_page")}
+        />
+      </StatGrid>
+
+      <ExpandableDataTable<PermissionAuditRecord>
+        header={
+          <FilterBar
+            searchValue={globalFilterValue}
+            onSearchChange={setGlobalFilterValue}
+            searchPlaceholder={t("admin.permission_audit.search_placeholder")}
           />
-          <Column
-            field="target_name"
-            header={t("admin.permission_audit.granted_to")}
-            body={(r: PermissionAuditRecord) => (
-              <StackCell
-                primary={r.target_name}
-                lines={[
-                  {
-                    label: t("admin.permission_audit.source"),
-                    value: r.source_label,
-                  },
-                ]}
-              />
-            )}
-            style={{ width: "16%" }}
-          />
-          <Column
-            field="company_name"
-            header={`${t("admin.permission_audit.company")} / ${t("admin.permission_audit.project")}`}
-            body={(r: PermissionAuditRecord) => (
-              <StackCell
-                primary={r.company_name}
-                lines={[
-                  {
-                    label: t("admin.permission_audit.project"),
-                    value: r.project_name,
-                  },
-                ]}
-              />
-            )}
-            style={{ width: "15%" }}
-          />
-          <Column
-            header={t("admin.permission_audit.module")}
-            body={moduleTemplate}
-            style={{ width: "17%" }}
-          />
-          <Column
-            header={t("admin.permission_audit.permissions")}
-            body={permissionTemplate}
-            style={{ width: "14%" }}
-          />
-          <Column
-            field="action_type"
-            header={t("admin.permission_audit.action_type")}
-            body={(r: PermissionAuditRecord) => (
-              <div className="flex flex-wrap items-center gap-1">
-                {actionTypeTemplate(r)}
-                <MethodBadge method={r.http_method} />
-              </div>
-            )}
-            sortable
-            style={{ width: "12%" }}
-          />
-          <Column
-            field="timestamp"
-            header={t("admin.permission_audit.timestamp")}
-            body={(r: PermissionAuditRecord) => (
-              <StackCell
-                primary={formatDateTime(r.timestamp)}
-                lines={[
-                  {
-                    icon: "pi-user",
-                    title: t("admin.permission_audit.updated_by"),
-                    value: r.updated_by_name,
-                  },
-                ]}
-              />
-            )}
-            sortable
-            style={{ width: "15%" }}
-          />
-          <Column
-            header={t("common.actions")}
-            body={(row: PermissionAuditRecord) => (
-              <div className="flex justify-center">
-                <button
-                  title={t("common.view")}
-                  onClick={() => setSelectedRecord(row)}
-                  className="text-blue-600 hover:text-blue-800"
-                >
-                  {t("common.view")}
-                </button>
-              </div>
-            )}
-            style={{ width: "7%" }}
-          />
-        </DataTable>
-      </div>
+        }
+        filterPanel={combineFilters({ ...scope, field: scopeField }, actionType)}
+        onServerExport={serverExport}
+        value={records}
+        dataKey="id"
+        lazy
+        paginator
+        first={first}
+        rows={rowsPerPage}
+        rowsPerPageOptions={[5, 10, 25, 50]}
+        totalRecords={totalRecords}
+        onPage={onPage}
+        sortField={sortField}
+        sortOrder={sortOrder}
+        onSort={onSort}
+        loading={loading}
+        stripedRows
+        showGridlines
+        className="p-datatable-sm"
+        emptyMessage={t("admin.permission_audit.empty_message")}
+        detailFields={detailFields}
+        documentsSlot={exportSlot}
+        onRefresh={reload}
+      >
+        <Column
+          header={t("common.s_no")}
+          body={(_, { rowIndex }) => rowIndex + 1}
+          style={{ width: "4.5rem" }}
+        />
+        <Column
+          field="target_name"
+          header={t("admin.permission_audit.granted_to")}
+          body={(r: PermissionAuditRecord) => (
+            <StackCell
+              primary={r.target_name}
+              lines={[[r.company_name, r.project_name].filter(Boolean).join(" · ")]}
+            />
+          )}
+        />
+        <Column
+          header={t("admin.permission_audit.permissions")}
+          body={(r: PermissionAuditRecord) => (
+            <div className="min-w-0 space-y-0.5">
+              <div className="text-sm">{permissionTemplate(r)}</div>
+              <div className="truncate text-xs text-gray-500">{moduleTemplate(r)}</div>
+            </div>
+          )}
+        />
+        <Column
+          field="action_type"
+          header={t("admin.permission_audit.action_type")}
+          body={(r: PermissionAuditRecord) => (
+            <div className="flex flex-wrap items-center gap-1">
+              {actionTypeTemplate(r)}
+              <MethodBadge method={r.http_method} />
+            </div>
+          )}
+          sortable
+          style={{ width: "10rem" }}
+        />
+        <Column
+          field="timestamp"
+          header={t("admin.permission_audit.timestamp")}
+          body={(r: PermissionAuditRecord) => (
+            <StackCell
+              primary={formatDateTime(r.timestamp)}
+              lines={[
+                {
+                  icon: "pi-user",
+                  title: t("admin.permission_audit.updated_by"),
+                  value: r.updated_by_name,
+                },
+              ]}
+            />
+          )}
+          sortable
+          style={{ width: "12rem" }}
+        />
+        <Column
+          header={t("common.actions")}
+          body={(row: PermissionAuditRecord) => (
+            <div className="flex justify-center">
+              <button
+                type="button"
+                title={t("common.view")}
+                onClick={() => setSelectedRecord(row)}
+                className="text-sm font-medium text-blue-600 hover:text-blue-800 dark:text-blue-400"
+              >
+                {t("common.view")}
+              </button>
+            </div>
+          )}
+          style={{ width: "6.5rem", textAlign: "center" }}
+        />
+      </ExpandableDataTable>
 
       <PermissionAuditDetail
         record={selectedRecord}

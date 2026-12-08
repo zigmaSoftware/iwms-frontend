@@ -1,5 +1,8 @@
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
+import { flushSync } from "react-dom";
+
+import { runThemeTransition, type ThemeTransitionOrigin } from "@/lib/themeTransition";
 
 type Theme = "light" | "dark";
 
@@ -22,48 +25,57 @@ type ThemePalette = {
 
 interface ThemeContextType {
   theme: Theme;
-  toggleTheme: () => void;
+  /** Pass the click event to animate the sun / moon from the clicked button. */
+  toggleTheme: (origin?: ThemeTransitionOrigin) => void;
   palette: ThemePalette;
 }
 
 const ThemeContext = createContext<ThemeContextType | undefined>(undefined);
 
 const THEME_PALETTES: Record<Theme, ThemePalette> = {
-  // Teal brand on cool slate; kept in sync with the --admin-* defaults in
-  // index.css.
+  // Professional palette: deep blue brand on cool slate neutrals with a warm
+  // amber accent; kept in sync with the --admin-* defaults in index.css.
   light: {
-    primary: "#0d9488",
-    primaryHover: "#0f766e",
-    primarySoft: "#e6f6f4",
-    primaryGradient: "#0f766e",
-    accent: "#6366f1",
-    accentHover: "#4f46e5",
-    accentSoft: "#eef2ff",
-    surface: "#dcefea",
-    surfaceMuted: "#e7f4f1",
+    primary: "#3b82f6",
+    primaryHover: "#2563eb",
+    primarySoft: "#eff6ff",
+    primaryGradient: "#2563eb",
+    accent: "#f59e0b",
+    accentHover: "#d97706",
+    accentSoft: "#fffbeb",
+    surface: "#f8fafc",
+    surfaceMuted: "#f1f5f9",
     surfaceAlt: "#ffffff",
-    border: "#c6e3dc",
-    text: "#0f2422",
-    mutedText: "#557a74",
-    cardShadow: "0 15px 40px rgba(15, 60, 70, 0.08)",
+    border: "#e2e8f0",
+    text: "#1e293b",
+    mutedText: "#64748b",
+    cardShadow: "0 1px 2px rgba(15, 23, 42, 0.04), 0 12px 32px -12px rgba(37, 99, 235, 0.10)",
   },
   dark: {
-    primary: "#2dd4bf",
-    primaryHover: "#5eead4",
-    primarySoft: "rgba(45, 212, 191, 0.14)",
-    primaryGradient: "#0f766e",
-    accent: "#818cf8",
-    accentHover: "#a5b4fc",
-    accentSoft: "rgba(129, 140, 248, 0.16)",
-    surface: "#0a1416",
-    surfaceMuted: "#0f1d20",
-    surfaceAlt: "#15302f",
-    border: "#1d3a3a",
-    text: "#e6f2f1",
-    mutedText: "#8fb0ab",
+    primary: "#3b82f6",
+    primaryHover: "#60a5fa",
+    primarySoft: "rgba(59, 130, 246, 0.16)",
+    primaryGradient: "#2563eb",
+    accent: "#f59e0b",
+    accentHover: "#fbbf24",
+    accentSoft: "rgba(245, 158, 11, 0.16)",
+    surface: "#0f172a",
+    surfaceMuted: "#1e293b",
+    surfaceAlt: "#1e293b",
+    border: "#334155",
+    text: "#f1f5f9",
+    mutedText: "#94a3b8",
     cardShadow: "0 10px 30px -12px rgba(0, 0, 0, 0.6)",
   },
 };
+
+function applyThemeToDocument(theme: Theme) {
+  const root = document.documentElement;
+  root.classList.toggle("dark", theme === "dark");
+  Object.entries(THEME_PALETTES[theme]).forEach(([token, value]) => {
+    root.style.setProperty(`--admin-${token}`, value);
+  });
+}
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const [theme, setTheme] = useState<Theme>(() => {
@@ -75,18 +87,20 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     localStorage.setItem("iwms-theme", theme);
-    document.documentElement.classList.toggle("dark", theme === "dark");
+    applyThemeToDocument(theme);
   }, [theme]);
 
-  useEffect(() => {
-    const root = document.documentElement;
-    Object.entries(palette).forEach(([token, value]) => {
-      root.style.setProperty(`--admin-${token}`, value);
-    });
-  }, [palette]);
-
-  const toggleTheme = () => {
-    setTheme((prev) => (prev === "light" ? "dark" : "light"));
+  const toggleTheme = (origin?: ThemeTransitionOrigin) => {
+    const next: Theme = theme === "light" ? "dark" : "light";
+    void runThemeTransition(
+      next,
+      () => {
+        // Must land synchronously so the view transition snapshots the new theme.
+        applyThemeToDocument(next);
+        flushSync(() => setTheme(next));
+      },
+      origin,
+    );
   };
 
   return (

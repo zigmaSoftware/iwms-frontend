@@ -1,28 +1,36 @@
 import type { VehicleTypeRecord } from "./types";
-import { createCrudRoutePaths } from "@/utils/routePaths";
-import { useEffect, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import Swal from "@/lib/notify";
 import { confirmDeleteWithReason, withDeleteReason } from "@/utils/deleteReason";
 import { useTranslation } from "react-i18next";
 
-import { DataTable } from "@/components/common/SafeDataTable";
 import { Column } from "primereact/column";
-import { Button } from "primereact/button";
+import {
+  AddButton,
+  ExpandableDataTable,
+  ExportSlot,
+  PageHeader,
+  StatCard,
+  StatGrid,
+  type DetailField,
+} from "@/components/common/kit";
+import { CheckCircle2, CircleSlash, Truck } from "lucide-react";
 import type { DataTablePageEvent, DataTableSortEvent, SortOrder } from "primereact/datatable";
 
-import "primereact/resources/themes/lara-light-cyan/theme.css";
+import "primereact/resources/themes/lara-light-indigo/theme.css";
 import "primereact/resources/primereact.min.css";
 import "primeicons/primeicons.css";
 
 import { ActionMenu } from "@/components/ui/ActionMenu";
-import { getEncryptedRoute } from "@/utils/routeCache";
 import { Switch } from "@/components/ui/switch";
 import { vehicleTypeApi } from "@/helpers/admin";
 import { FilterBar, type StatusFilterValue } from "@/components/common/FilterBar";
 import { combineFilters, useOptionFilter } from "@/components/filters/useOptionFilter";
 import { Can } from "@/contexts/ScreenPermissionContext";
 import { useScreenAccess } from "@/contexts/screenPermission";
+
+// Add/Edit open in a slide-over; loaded on first open only.
+const VehicleTypeCreationForm = lazy(() => import("./vechicle-typeCreationForm"));
 
 const SORTABLE_FIELDS = new Set(["vehicleType", "is_active"]);
 
@@ -40,7 +48,6 @@ const toRecordList = (value: unknown): VehicleTypeRecord[] => {
 export default function VehicleTypeCreationList() {
   const { t } = useTranslation();
   const { canEdit } = useScreenAccess();
-  const navigate = useNavigate();
 
   const [rows, setRows] = useState<VehicleTypeRecord[]>([]);
   const [totalRecords, setTotalRecords] = useState(0);
@@ -57,11 +64,16 @@ export default function VehicleTypeCreationList() {
   const [sortOrder, setSortOrder] = useState<SortOrder>(undefined);
   const requestIdRef = useRef(0);
 
-  const { encTransportMaster, encVehicleType } = getEncryptedRoute();
-  const { newPath: ENC_NEW_PATH, editPath: ENC_EDIT_PATH } = createCrudRoutePaths(
-    encTransportMaster,
-    encVehicleType,
-  );
+  // Add/Edit drawer (`key` bumps per open so the form starts fresh).
+  const [formDrawer, setFormDrawer] = useState<{ open: boolean; id: string | null; key: number }>({
+    open: false,
+    id: null,
+    key: 0,
+  });
+  const openFormDrawer = (id: string | null) =>
+    setFormDrawer((current) => ({ open: true, id, key: current.key + 1 }));
+  const closeFormDrawer = () => setFormDrawer((current) => ({ ...current, open: false }));
+  const [exportSlot, setExportSlot] = useState<HTMLDivElement | null>(null);
 
   const ordering = sortField && SORTABLE_FIELDS.has(sortField)
     ? `${sortOrder === -1 ? "-" : ""}${sortField}`
@@ -164,6 +176,7 @@ export default function VehicleTypeCreationList() {
             item.unique_id === row.unique_id ? { ...item, is_active: value } : item
           )
         );
+        Swal.fire({ icon: "success", title: t("common.updated_success"), timer: 1500, showConfirmButton: false });
       } catch (error) {
         console.error("Failed to update vehicle type status:", error);
       } finally {
@@ -206,7 +219,7 @@ export default function VehicleTypeCreationList() {
   const actionTemplate = (row: VehicleTypeRecord) => (
     <div className="flex justify-center">
       <ActionMenu
-        onEdit={() => navigate(ENC_EDIT_PATH(row.unique_id))}
+        onEdit={() => openFormDrawer(row.unique_id)}
         onDelete={() => void handleDelete(row.unique_id)}
       />
     </div>
@@ -227,31 +240,59 @@ export default function VehicleTypeCreationList() {
     />
   );
 
+  const detailFields: DetailField<VehicleTypeRecord>[] = [
+    { key: "description", label: t("common.description"), group: t("common.ui_kit.details"), value: (row) => row.description, full: true },
+  ];
+
+  const activeOnPage = rows.filter((row) => row.is_active).length;
+
   return (
-    <div className="p-3">
-      <div className="mb-6 flex min-w-0 flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0 flex-1">
-          <h1 className="text-2xl font-semibold text-gray-800 mb-1">
-            {t("admin.vehicle_type.title")}
-          </h1>
-          <p className="text-sm text-gray-500">
-            {t("admin.vehicle_type.subtitle")}
-          </p>
-        </div>
+    <div className="p-3 sm:p-4">
+      <PageHeader
+        title={t("admin.vehicle_type.title")}
+        subtitle={t("admin.vehicle_type.subtitle")}
+        actions={
+          <>
+            <ExportSlot slotRef={setExportSlot} />
+            <Can action="add">
+              <AddButton label={t("admin.vehicle_type.add")} onClick={() => openFormDrawer(null)} />
+            </Can>
+          </>
+        }
+      />
 
-        <div className="flex items-center gap-3">
-          <Can action="add">
-            <Button
-              label={t("admin.vehicle_type.add")}
-              icon="pi pi-plus"
-              className="p-button-success"
-              onClick={() => navigate(ENC_NEW_PATH)}
-            />
-          </Can>
-        </div>
-      </div>
+      <StatGrid className="xl:grid-cols-3">
+        <StatCard
+          index={0}
+          icon={Truck}
+          tone="primary"
+          label={`${t("common.ui_kit.total")} · ${t("admin.vehicle_type.label")}`}
+          value={totalRecords}
+          loading={isLoading && totalRecords === 0}
+          trend={t("common.ui_kit.across_all_pages")}
+        />
+        <StatCard
+          index={1}
+          icon={CheckCircle2}
+          tone="secondary"
+          label={t("common.ui_kit.active")}
+          value={activeOnPage}
+          loading={isLoading}
+          trend={t("common.ui_kit.on_this_page")}
+        />
+        <StatCard
+          index={2}
+          icon={CircleSlash}
+          tone="amber"
+          label={t("common.ui_kit.inactive")}
+          value={rows.length - activeOnPage}
+          loading={isLoading}
+          trend={t("common.ui_kit.on_this_page")}
+          trendTone={rows.length - activeOnPage > 0 ? "amber" : "neutral"}
+        />
+      </StatGrid>
 
-      <DataTable
+      <ExpandableDataTable<VehicleTypeRecord>
         filterPanel={combineFilters(statusFilter)}
         value={rows}
         onServerExport={onServerExport}
@@ -272,19 +313,21 @@ export default function VehicleTypeCreationList() {
         showGridlines
         className="p-datatable-sm"
         emptyMessage={t("admin.vehicle_type.empty_message")}
+        detailFields={detailFields}
+        documentsSlot={exportSlot}
+        onRefresh={() => loadRows(first / rowsPerPage + 1, rowsPerPage)}
       >
         <Column
           header={t("common.s_no")}
           body={indexTemplate}
-          style={{ width: "80px" }}
+          style={{ width: "4.5rem" }}
         />
 
         <Column
           field="vehicleType"
           header={t("admin.vehicle_type.label")}
           sortable={SORTABLE_FIELDS.has("vehicleType")}
-          body={(row: VehicleTypeRecord) => cap(row.vehicleType)}
-          style={{ minWidth: "200px" }}
+          body={(row: VehicleTypeRecord) => <span className="font-semibold">{cap(row.vehicleType)}</span>}
         />
 
         <Column
@@ -292,15 +335,31 @@ export default function VehicleTypeCreationList() {
           header={t("common.status")}
           sortable={SORTABLE_FIELDS.has("is_active")}
           body={statusTemplate}
-          style={{ width: "140px" }}
+          style={{ width: "7.5rem" }}
         />
 
         <Column
           header={t("common.actions")}
           body={actionTemplate}
-          style={{ width: "150px", textAlign: "center" }}
+          style={{ width: "6.5rem", textAlign: "center" }}
         />
-      </DataTable>
+      </ExpandableDataTable>
+
+      {formDrawer.key > 0 && (
+        <Suspense fallback={null}>
+          <VehicleTypeCreationForm
+            key={formDrawer.key}
+            variant="drawer"
+            open={formDrawer.open}
+            recordId={formDrawer.id}
+            onCancel={closeFormDrawer}
+            onSaved={() => {
+              closeFormDrawer();
+              void loadRows(first / rowsPerPage + 1, rowsPerPage);
+            }}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

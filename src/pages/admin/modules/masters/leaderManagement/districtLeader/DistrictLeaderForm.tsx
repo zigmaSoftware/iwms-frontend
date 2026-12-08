@@ -1,13 +1,12 @@
 import type { DistrictLeaderOption } from "./types";
 import { createCrudRoutePaths } from "@/utils/routePaths";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { ChangeEvent, FormEvent } from "react";
 import { useNavigate, useParams, useLocation } from "react-router-dom";
 import Swal from "@/lib/notify";
 
 import ComponentCard from "@/components/common/ComponentCard";
 import { Input } from "@/components/ui/input";
-import Label from "@/components/form/Label";
 import Select from "@/components/form/Select";
 import PasswordInput from "@/components/form/input/PasswordInput";
 import { getEncryptedRoute } from "@/utils/routeCache";
@@ -15,7 +14,10 @@ import { districtLeaderApi, districtApi } from "@/helpers/admin";
 import { useCompanyProjectSelection } from "@/hooks/useCompanyProjectSelection";
 import { buildDistrictLeaderSchema } from "@/schemas/masters/leaderManagement/districtLeader.schema";
 import { parseWithSchema, type FieldErrors } from "@/schemas/shared/parseFormErrors";
-import { FieldError } from "@/components/form/FieldError";
+import { Button } from "@/components/ui/button";
+import { FormDrawer, FormSection, ValidatedField } from "@/components/common/kit";
+import { Check } from "lucide-react";
+import { useTranslation } from "react-i18next";
 
 const initialForm = {
   username: "",
@@ -31,12 +33,48 @@ const activeOptions = [
   { value: "0", label: "Inactive" },
 ];
 
-export default function DistrictLeaderForm() {
-  const { id } = useParams<{ id?: string }>();
+export type DistrictLeaderFormProps = {
+  /** "page" (default) = the routed new/edit screens; "drawer" = the
+   *  slide-over opened from the District Leader list. */
+  variant?: "page" | "drawer";
+  /** Drawer only: whether the panel is open (kept mounted for the close animation). */
+  open?: boolean;
+  /** Drawer only: the record to edit; omit to add a new one. */
+  recordId?: string | null;
+  /** Drawer only: company/project the list is currently filtered to. */
+  initialCompanyId?: string | null;
+  initialProjectId?: string | null;
+  /** Drawer only: close without saving. */
+  onCancel?: () => void;
+  /** Drawer only: called after a successful create/update. */
+  onSaved?: () => void;
+};
+
+export default function DistrictLeaderForm({
+  variant = "page",
+  open = true,
+  recordId,
+  initialCompanyId,
+  initialProjectId,
+  onCancel,
+  onSaved,
+}: DistrictLeaderFormProps = {}) {
+  const isDrawer = variant === "drawer";
+  const { t } = useTranslation();
+  const params = useParams<{ id?: string }>();
+  const id = isDrawer ? (recordId ?? undefined) : params.id;
   const isEdit = Boolean(id);
   const navigate = useNavigate();
   const location = useLocation();
-  const routeState = location.state as { companyUniqueId?: string; projectId?: string } | null;
+  const pageRouteState = location.state as { companyUniqueId?: string; projectId?: string } | null;
+  // Memoised so the selection hook sees stable initial values.
+  const routeState = useMemo(
+    () =>
+      isDrawer
+        ? { companyUniqueId: initialCompanyId ?? undefined, projectId: initialProjectId ?? undefined }
+        : pageRouteState,
+    [isDrawer, initialCompanyId, initialProjectId, pageRouteState],
+  );
 
   const { encMasters, encDistrictLeaders } = getEncryptedRoute();
   const { listPath: LIST_PATH } = createCrudRoutePaths(encMasters, encDistrictLeaders);
@@ -63,6 +101,7 @@ export default function DistrictLeaderForm() {
   const [fetching, setFetching] = useState(false);
   const [pendingDistrictId, setPendingDistrictId] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
+  const [submitAttempts, setSubmitAttempts] = useState(0);
 
   useEffect(() => {
     const params: Record<string, string> = {};
@@ -149,6 +188,7 @@ export default function DistrictLeaderForm() {
     const validation = parseWithSchema(schema, formData);
     if (!validation.success) {
       setFieldErrors(validation.errors);
+      setSubmitAttempts((count) => count + 1);
       const firstError = Object.values(validation.errors)[0];
       Swal.fire("Validation", firstError ?? "Please fill in all required fields.", "warning");
       return;
@@ -179,7 +219,8 @@ export default function DistrictLeaderForm() {
         await districtLeaderApi.create(payload);
         Swal.fire("Success", "District leader created successfully.", "success");
       }
-      navigate(LIST_PATH, { state: { companyUniqueId, projectId } });
+      if (onSaved) onSaved();
+      else navigate(LIST_PATH, { state: { companyUniqueId, projectId } });
     } catch (error: any) {
       const errData = error?.response?.data;
       const message =
@@ -200,136 +241,183 @@ export default function DistrictLeaderForm() {
   const companyOptions = companies.map((c) => ({ value: c.value, label: c.label }));
   const projectOptions = projects.map((p) => ({ value: p.value, label: p.label }));
 
+  const closeForm = () => {
+    if (onCancel) onCancel();
+    else navigate(LIST_PATH, { state: { companyUniqueId, projectId } });
+  };
+
+  const sections = (
+    <div className="space-y-3 sm:space-y-4">
+      <FormSection
+        index={1}
+        title={t("admin.district_leader_form.section_organisation", "Organisation")}
+        description={t("admin.district_leader_form.section_organisation_desc", "Company, project and the district this leader covers")}
+        columns={2}
+        hasError={Boolean(fieldErrors.district_id)}
+      >
+        <ValidatedField label="Company" htmlFor="company_id" required>
+          <Select
+            id="company_id"
+            value={companyUniqueId}
+            onChange={(value) => {
+              onCompanyChange(value);
+              setFormData((prev) => ({ ...prev, district_id: "" }));
+            }}
+            options={companyOptions}
+            placeholder={
+              loggedInCompanyUniqueId
+                ? "Company from logged-in profile"
+                : isSuperAdmin
+                  ? "Select Company"
+                  : "Only super admin can select company"
+            }
+            disabled={
+              Boolean(loggedInCompanyUniqueId) ||
+              (!isSuperAdmin && !loggedInCompanyUniqueId) ||
+              companies.length === 0 ||
+              fetching
+            }
+          />
+          {!loggedInCompanyUniqueId && !isSuperAdmin && (
+            <p className="mt-1 text-xs text-red-500">
+              Company is not mapped to this login.
+            </p>
+          )}
+        </ValidatedField>
+
+        <ValidatedField label="Project" htmlFor="project_id" required>
+          <Select
+            id="project_id"
+            value={projectId}
+            onChange={(value) => {
+              setProjectId(value);
+              setFormData((prev) => ({ ...prev, district_id: "" }));
+            }}
+            options={projectOptions}
+            placeholder="Select Project"
+            disabled={(!companyUniqueId && !isSuperAdmin) || projects.length === 0 || fetching}
+          />
+        </ValidatedField>
+
+        <ValidatedField
+          label="District"
+          htmlFor="district_id"
+          required
+          error={fieldErrors.district_id || undefined}
+          shakeSignal={submitAttempts}
+        >
+          <Select
+            id="district_id"
+            value={formData.district_id}
+            onChange={(value) => handleSelectChange("district_id", value)}
+            options={districtOptions}
+            placeholder="Select District"
+            disabled={!companyUniqueId || !projectId || districtOptions.length === 0 || fetching}
+          />
+        </ValidatedField>
+      </FormSection>
+
+      <FormSection
+        index={2}
+        title={t("admin.district_leader_form.section_login", "Leader & login")}
+        description={t("admin.district_leader_form.section_login_desc", "Name, contact, login credentials and status")}
+        columns={2}
+        hasError={Boolean(fieldErrors.username || fieldErrors.email || fieldErrors.password)}
+      >
+        <ValidatedField
+          label="Username"
+          htmlFor="username"
+          required
+          error={fieldErrors.username || undefined}
+          shakeSignal={submitAttempts}
+        >
+          <Input id="username" value={formData.username} onChange={handleInputChange} placeholder="Enter username" />
+        </ValidatedField>
+
+        <ValidatedField label="Leader Name" htmlFor="leader_name">
+          <Input id="leader_name" value={formData.leader_name} onChange={handleInputChange} placeholder="Enter district leader name" />
+        </ValidatedField>
+
+        <ValidatedField
+          label="Email"
+          htmlFor="email"
+          error={fieldErrors.email || undefined}
+          shakeSignal={submitAttempts}
+        >
+          <Input id="email" value={formData.email} onChange={handleInputChange} placeholder="Enter email" />
+        </ValidatedField>
+
+        <ValidatedField
+          label={isEdit ? "Password (leave blank to keep current)" : "Password"}
+          htmlFor="password"
+          required={!isEdit}
+          error={fieldErrors.password || undefined}
+          shakeSignal={submitAttempts}
+        >
+          <PasswordInput id="password" value={formData.password} onChange={handleInputChange} placeholder="Enter password" />
+        </ValidatedField>
+
+        <ValidatedField label="Status" htmlFor="is_active">
+          <Select
+            id="is_active"
+            value={formData.is_active}
+            onChange={(value) => handleSelectChange("is_active", value)}
+            options={activeOptions}
+            placeholder="Select status"
+            disabled={fetching}
+          />
+        </ValidatedField>
+      </FormSection>
+    </div>
+  );
+
+  const actions = (
+    <>
+      <Button type="button" variant="outline" onClick={closeForm} className="rounded-lg">
+        Cancel
+      </Button>
+      <Button type="submit" disabled={submitting} className="rounded-lg">
+        {submitting ? (
+          <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white" aria-hidden />
+        ) : (
+          <Check className="h-4 w-4" aria-hidden />
+        )}
+        {isEdit ? "Update" : "Create"}
+      </Button>
+    </>
+  );
+
+  const title = isEdit ? "Edit District Leader" : "Add District Leader";
+
+  if (isDrawer) {
+    return (
+      <FormDrawer
+        open={open}
+        onOpenChange={(next) => {
+          if (!next) closeForm();
+        }}
+        title={title}
+        description="Create and maintain district leader login credentials."
+        width="lg"
+        onSubmit={handleSubmit}
+        footer={actions}
+      >
+        {sections}
+      </FormDrawer>
+    );
+  }
+
   return (
     <div className="p-3">
       <ComponentCard
-        title={isEdit ? "Edit District Leader" : "Add District Leader"}
+        title={title}
         desc="Create and maintain district leader login credentials."
       >
-        <form onSubmit={handleSubmit} className="space-y-6">
-          <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
-            <div>
-              <Label htmlFor="company_id">
-                Company <span className="text-red-500 ml-1">*</span>
-              </Label>
-              <Select
-                id="company_id"
-                value={companyUniqueId}
-                onChange={(value) => {
-                  onCompanyChange(value);
-                  setFormData((prev) => ({ ...prev, district_id: "" }));
-                }}
-                options={companyOptions}
-                placeholder={
-                  loggedInCompanyUniqueId
-                    ? "Company from logged-in profile"
-                    : isSuperAdmin
-                      ? "Select Company"
-                      : "Only super admin can select company"
-                }
-                disabled={
-                  Boolean(loggedInCompanyUniqueId) ||
-                  (!isSuperAdmin && !loggedInCompanyUniqueId) ||
-                  companies.length === 0 ||
-                  fetching
-                }
-              />
-              {!loggedInCompanyUniqueId && !isSuperAdmin && (
-                <p className="mt-1 text-xs text-red-500">
-                  Company is not mapped to this login.
-                </p>
-              )}
-            </div>
-
-            <div>
-              <Label htmlFor="project_id">
-                Project <span className="text-red-500 ml-1">*</span>
-              </Label>
-              <Select
-                id="project_id"
-                value={projectId}
-                onChange={(value) => {
-                  setProjectId(value);
-                  setFormData((prev) => ({ ...prev, district_id: "" }));
-                }}
-                options={projectOptions}
-                placeholder="Select Project"
-                disabled={(!companyUniqueId && !isSuperAdmin) || projects.length === 0 || fetching}
-              />
-            </div>
-
-            <div>
-              <Label htmlFor="district_id">
-                District <span className="text-red-500 ml-1">*</span>
-              </Label>
-              <Select
-                id="district_id"
-                value={formData.district_id}
-                onChange={(value) => handleSelectChange("district_id", value)}
-                options={districtOptions}
-                placeholder="Select District"
-                disabled={!companyUniqueId || !projectId || districtOptions.length === 0 || fetching}
-              />
-              <FieldError message={fieldErrors.district_id} />
-            </div>
-
-            <div>
-              <Label htmlFor="username">
-                Username <span className="text-red-500 ml-1">*</span>
-              </Label>
-              <Input id="username" value={formData.username} onChange={handleInputChange} placeholder="Enter username" />
-              <FieldError message={fieldErrors.username} />
-            </div>
-
-            <div>
-              <Label htmlFor="leader_name">
-                Leader Name
-              </Label>
-              <Input id="leader_name" value={formData.leader_name} onChange={handleInputChange} placeholder="Enter district leader name" />
-            </div>
-
-            <div>
-              <Label htmlFor="email">Email</Label>
-              <Input id="email" value={formData.email} onChange={handleInputChange} placeholder="Enter email" />
-              <FieldError message={fieldErrors.email} />
-            </div>
-
-            <div>
-              <Label htmlFor="password">
-                Password {isEdit ? "(leave blank to keep current)" : <span className="text-red-500 ml-1">*</span>}
-              </Label>
-              <PasswordInput id="password" value={formData.password} onChange={handleInputChange} placeholder="Enter password" />
-              <FieldError message={fieldErrors.password} />
-            </div>
-
-            <div>
-              <Label htmlFor="is_active">Status</Label>
-              <Select
-                id="is_active"
-                value={formData.is_active}
-                onChange={(value) => handleSelectChange("is_active", value)}
-                options={activeOptions}
-                placeholder="Select status"
-                disabled={fetching}
-              />
-            </div>
-          </div>
-
-          <div className="flex justify-end gap-3 pt-4">
-            <button
-              type="button"
-              className="rounded border border-gray-300 px-4 py-2 text-sm text-gray-700 hover:bg-gray-50"
-              onClick={() => navigate(LIST_PATH, { state: { companyUniqueId, projectId } })}
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={submitting}
-              className="rounded bg-blue-600 px-5 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-60"
-            >
-              {isEdit ? "Update" : "Create"}
-            </button>
+        <form onSubmit={handleSubmit} noValidate>
+          {sections}
+          {/* Sticky on phones so Save is always reachable */}
+          <div className="sticky bottom-0 z-10 -mx-4 mt-5 flex flex-col-reverse gap-2 border-t border-gray-100 bg-white/95 px-4 py-3 backdrop-blur sm:static sm:mx-0 sm:flex-row sm:justify-end sm:border-0 sm:bg-transparent sm:px-0 sm:py-0 dark:border-white/10 dark:bg-transparent [&>*]:w-full sm:[&>*]:w-auto">
+            {actions}
           </div>
         </form>
       </ComponentCard>

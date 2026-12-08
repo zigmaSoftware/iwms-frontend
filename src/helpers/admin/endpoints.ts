@@ -64,6 +64,7 @@ export const adminEndpoints = {
   ========================= */
   dailyTripAssignment: "schedule-operations/daily-trip-assignments",
   dailyTripLog: "schedule-operations/daily-trip-logs",
+  staffNotifications: "schedule-operations/staff-notifications",
   dailyTripCollectionPoint: "schedule-operations/daily-trip-collection-points",
   routeDetourWaypoints: "schedule-operations/route-detour-waypoints",
   tripPlanStaticRoutes: "schedule-operations/trip-plan-static-routes",
@@ -72,6 +73,7 @@ export const adminEndpoints = {
   binCollectionEvent: "schedule-operations/bin-collection-events",
   vehicleBreakdown: "schedule-operations/vehicle-breakdowns",
   retripRequests: "schedule-operations/retrip-requests",
+  extraCollectionRequests: "schedule-operations/extra-collection-requests",
   tripDelayReports: "schedule-operations/trip-delay-reports",
   tripWeighments: "schedule-operations/trip-weighments",
   schedulerConfig:

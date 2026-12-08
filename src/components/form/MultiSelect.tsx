@@ -48,6 +48,11 @@ export function MultiSelect({
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [panelPosition, setPanelPosition] = useState<CSSProperties>({});
+  // Where the panel is portalled. Inside a modal sheet/dialog (FormDrawer,
+  // Dialog) it must render *inside* that dialog: a modal dialog blocks
+  // pointer events everywhere outside itself, so a panel on <body> could not
+  // be clicked (and a click there counted as "outside" the dialog).
+  const [portalTarget, setPortalTarget] = useState<HTMLElement | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
@@ -121,6 +126,14 @@ export function MultiSelect({
             setQuery("");
             return;
           }
+          const dialog = triggerRef.current?.closest<HTMLElement>('[role="dialog"]') ?? null;
+          setPortalTarget(dialog);
+          // A transformed container becomes the panel's `position: fixed`
+          // reference box; offset by it so the panel still sits under the trigger.
+          const frame =
+            dialog && getComputedStyle(dialog).transform !== "none"
+              ? dialog.getBoundingClientRect()
+              : null;
           const rect = triggerRef.current?.getBoundingClientRect();
           if (rect) {
             const viewportPadding = 16;
@@ -131,9 +144,11 @@ export function MultiSelect({
               window.innerHeight - rect.bottom < estimatedPanelHeight &&
               rect.top > window.innerHeight - rect.bottom;
             setPanelPosition({
-              left,
+              left: left - (frame?.left ?? 0),
               width: panelWidth,
-              ...(openAbove ? { bottom: window.innerHeight - rect.top + 8 } : { top: rect.bottom + 8 }),
+              ...(openAbove
+                ? { bottom: (frame ? frame.bottom : window.innerHeight) - rect.top + 8 }
+                : { top: rect.bottom + 8 - (frame?.top ?? 0) }),
             });
           }
           setOpen(true);
@@ -258,7 +273,7 @@ export function MultiSelect({
               )}
             </div>
           </div>,
-          document.body
+          portalTarget ?? document.body
         )}
     </div>
   );

@@ -14,8 +14,8 @@ import {
   ADMIN_VIEW_MODE_ADMIN,
   isAdmin,
 } from "@/types/roles";
+import { adminLandingPath } from "@/layouts/admin/adminLanding";
 import {
-  adminLandingPath,
   getStoredColumnPermissions,
   getStoredPermissions,
   hasAnyPermission,
@@ -30,6 +30,7 @@ import ZigmaLogo from "../images/logo.png";
 import AnimatedLoginScene from "@/components/auth/AnimatedLoginScene";
 import LoginFeatureChain from "@/components/auth/LoginFeatureChain";
 import "@/components/auth/animated-login.css";
+import { loadWelcomeSplash, startWelcomeSplash } from "@/components/auth/welcomeSplashStore";
 
 type LoginResponse = LoginEnvelope;
 
@@ -54,6 +55,11 @@ export default function Auth() {
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
+
+  // Fetch the post-login splash now so it plays instantly after sign-in.
+  useEffect(() => {
+    void loadWelcomeSplash();
+  }, []);
 
   const [userInvalid, setUserInvalid] = useState(false);
   const [passInvalid, setPassInvalid] = useState(false);
@@ -129,13 +135,14 @@ export default function Auth() {
       updatePermissions(freshPermissions, getStoredColumnPermissions());
 
       //  Set user context
+      const displayName =
+        payload.user?.name ??
+        payload.user?.username ??
+        payload.name ??
+        payload.username ??
+        username;
       setUser({
-        name:
-          payload.user?.name ??
-          payload.user?.username ??
-          payload.name ??
-          payload.username ??
-          username,
+        name: displayName,
         email: payload.user?.email ?? payload.email ?? "",
       });
 
@@ -148,10 +155,10 @@ export default function Auth() {
 
       if (hasAdminRole) {
         setAdminViewPreference(ADMIN_VIEW_MODE_ADMIN);
-        navigate(adminLandingPath(), { replace: true });
+        startWelcomeSplash(adminLandingPath());
       } else {
         clearAdminViewPreference();
-        navigate("/dashboard", { replace: true });
+        startWelcomeSplash("/dashboard");
       }
     } catch (error: any) {
       const errorMessage =

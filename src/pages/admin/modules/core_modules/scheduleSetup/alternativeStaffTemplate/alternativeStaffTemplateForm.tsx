@@ -20,6 +20,7 @@ import { alternativeStaffTemplateSchema } from "@/schemas/core_modules/scheduleS
 import { requireWhenVisible } from "@/schemas/shared/visibility";
 import { parseWithSchema, type FieldErrors } from "@/schemas/shared/parseFormErrors";
 import { FieldError } from "@/components/form/FieldError";
+import { FormDrawer, FormSection } from "@/components/common/kit";
 
 /* ================= TYPES ================= */
 
@@ -59,10 +60,22 @@ const ALTERNATIVE_STAFF_TEMPLATE_FIELDS: Record<string, string[]> = {
 
 /* ================= COMPONENT ================= */
 
-export default function AlternativeStaffTemplateForm() {
+export type AlternativeStaffTemplateFormProps = {
+  variant?: "page" | "drawer";
+  open?: boolean;
+  recordId?: string | null;
+  initialCompanyId?: string | null;
+  initialProjectId?: string | null;
+  onCancel?: () => void;
+  onSaved?: () => void;
+};
+
+export default function AlternativeStaffTemplateForm({ variant = "page", open = true, recordId, initialCompanyId, initialProjectId, onCancel, onSaved }: AlternativeStaffTemplateFormProps = {}) {
+  const isDrawer = variant === "drawer";
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const { id } = useParams<{ id?: string }>();
+  const params = useParams<{ id?: string }>();
+  const id = isDrawer ? (recordId ?? undefined) : params.id;
   const isEdit = Boolean(id);
   const { showField, filterPayload } = useFieldVisibility(
     "staff-masters",
@@ -88,7 +101,8 @@ export default function AlternativeStaffTemplateForm() {
   const [selectedProjectId, setSelectedProjectId] = useState("");
 
   const location = useLocation();
-  const routeState = location.state as { companyUniqueId?: string; projectId?: string } | null;
+  const pageRouteState = location.state as { companyUniqueId?: string; projectId?: string } | null;
+  const routeState = isDrawer ? { companyUniqueId: initialCompanyId ?? undefined, projectId: initialProjectId ?? undefined } : pageRouteState;
   const {
     companyUniqueId: globalCompanyId,
     projectId: globalProjectId,
@@ -651,7 +665,8 @@ export default function AlternativeStaffTemplateForm() {
         // sync global filters to match the form selection before returning
         try { onGlobalCompanyChange(selectedCompanyId); } catch {}
         try { setGlobalProjectId(selectedProjectId); } catch {}
-        navigate(
+        if (onSaved) onSaved();
+        else navigate(
           `${ENC_LIST_PATH}?company_unique_id=${encodeURIComponent(
             String(selectedCompanyId || "")
           )}&project_id=${encodeURIComponent(String(selectedProjectId || ""))}`
@@ -730,8 +745,7 @@ export default function AlternativeStaffTemplateForm() {
      RENDER
   ============================ */
 
-  return (
-    <div className="p-3">
+  const formContent = (
       <ComponentCard
         title={isEdit ? t("admin.alternative_staff_template.form_title_edit") : t("admin.alternative_staff_template.form_title_add")}
         desc={t("admin.alternative_staff_template.form_desc")}
@@ -746,6 +760,12 @@ export default function AlternativeStaffTemplateForm() {
             </div>
           )}
 
+          <FormSection
+            index={1}
+            title={t("admin.alternative_staff_template.form_title_add")}
+            description={t("admin.alternative_staff_template.form_desc")}
+            columns={1}
+          >
           <div className="grid md:grid-cols-2 gap-5">
 
             {/* COMPANY — always first so user sets scope before other fields */}
@@ -994,6 +1014,7 @@ export default function AlternativeStaffTemplateForm() {
             )}
 
           </div>
+          </FormSection>
 
           {/* REMARKS */}
           {showField("change_remarks") && (
@@ -1041,6 +1062,11 @@ export default function AlternativeStaffTemplateForm() {
 
         </form>
       </ComponentCard>
-    </div>
   );
+
+  if (isDrawer) {
+    return <FormDrawer open={open} onOpenChange={(next) => !next && (onCancel ? onCancel() : navigate(ENC_LIST_PATH))} title={isEdit ? t("admin.alternative_staff_template.form_title_edit") : t("admin.alternative_staff_template.form_title_add")} description={t("admin.alternative_staff_template.form_desc")} width="lg">{formContent}</FormDrawer>;
+  }
+
+  return <div className="p-3">{formContent}</div>;
 }

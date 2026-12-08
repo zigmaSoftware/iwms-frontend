@@ -6,7 +6,6 @@ import Swal from "@/lib/notify";
 import { useTranslation } from "react-i18next";
 import i18n from "i18next";
 
-import { DataTable } from "@/components/common/SafeDataTable";
 import { Column } from "primereact/column";
 import { Button } from "primereact/button";
 import { InputTextarea } from "primereact/inputtextarea";
@@ -30,26 +29,34 @@ import { dailyTripLogApi, wasteTypeApi } from "@/helpers/admin";
 import { api } from "@/api";
 import { FilterBar } from "@/components/common/FilterBar";
 import { locationColumn } from "@/components/common/LocationColumn";
-import { ListPageHeader } from "@/components/common/ListPageHeader";
+import {
+  ColumnVisibilityMenu,
+  ExpandableDataTable,
+  ExportSlot,
+  PageHeader,
+  StatCard,
+  StatGrid,
+  StatusBadge,
+  useColumnVisibility,
+  type DetailField,
+  type StatusBadgeTone,
+} from "@/components/common/kit";
+import { BadgeCheck, CalendarClock, Scale, Truck } from "lucide-react";
 import { ActionMenu } from "@/components/ui/ActionMenu";
 import { downloadRecordsPdf } from "@/utils/exportPdf";
 import { exportRecordsToExcel, getAdminScreenExcelFilename } from "@/utils/exportExcel";
 import { formatTimeOnly } from "@/utils/formatTime";
 import { useScreenAccess } from "@/contexts/screenPermission";
-import { KpiCard, WasteTypeChips } from "./tripLogDisplay";
+import { WasteTypeChips } from "./tripLogDisplay";
 import { EMPTY_SUMMARY, formatKg, type TripLogSummary } from "./tripLogSummary";
 
-const STATUS_STYLES: Record<string, string> = {
-  Unverified: "bg-gray-100 text-gray-700",
-  Verified: "bg-green-100 text-green-800",
+const STATUS_TONES: Record<string, StatusBadgeTone> = {
+  Unverified: "neutral",
+  Verified: "success",
 };
 
-/* Status tabs above the table — "" = every status. `label` is an i18n key. */
-const STATUS_TABS: Array<{ key: string; label: string; dot: string }> = [
-  { key: "", label: "common.all", dot: "bg-slate-400" },
-  { key: "Unverified", label: "admin.daily_trip_log.status.unverified", dot: "bg-gray-400" },
-  { key: "Verified", label: "admin.daily_trip_log.status.verified", dot: "bg-green-500" },
-];
+/* Log status values offered in the Status filter dropdown. */
+const LOG_STATUS_VALUES = ["Unverified", "Verified"] as const;
 
 /* Display label for a log/collection status value (the value itself is never changed). */
 const statusLabel = (value?: string | null): string => {
@@ -58,31 +65,80 @@ const statusLabel = (value?: string | null): string => {
   return i18n.t(`admin.daily_trip_log.status.${slug}`, { defaultValue: value });
 };
 
-const COLLECTION_STATUS_STYLES: Record<string, string> = {
-  "Not Started": "bg-red-50 text-red-600",
-  "In Progress": "bg-yellow-50 text-yellow-700",
-  Completed: "bg-green-100 text-green-700",
+const COLLECTION_STATUS_TONES: Record<string, StatusBadgeTone> = {
+  "Not Started": "danger",
+  "In Progress": "info",
+  Completed: "success",
 };
 
 const Badge = ({ value }: { value?: string }) => (
-  <span
-    className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-      STATUS_STYLES[value ?? ""] ?? "bg-gray-100 text-gray-600"
-    }`}
-  >
-    {statusLabel(value)}
-  </span>
+  <StatusBadge tone={STATUS_TONES[value ?? ""] ?? "neutral"}>{statusLabel(value)}</StatusBadge>
 );
 
-const CollectionStatusBadge = ({ value }: { value?: string }) => (
-  <span
-    className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-      COLLECTION_STATUS_STYLES[value ?? ""] ?? "bg-gray-100 text-gray-500"
-    }`}
-  >
+/* A trip is live while collection is in progress, or it has started but not ended. */
+const isLiveTrip = (row: DailyTripLogRecord): boolean =>
+  row.collection_status === "In Progress" ||
+  (Boolean(row.actual_start_time) && !row.actual_end_time);
+
+const CollectionStatusBadge = ({ value, live = false }: { value?: string; live?: boolean }) => (
+  <StatusBadge tone={COLLECTION_STATUS_TONES[value ?? ""] ?? "neutral"} pulse={live}>
     {statusLabel(value)}
-  </span>
+  </StatusBadge>
 );
+
+/* Stop outcome buckets for the collection progress bar. */
+const SKIPPED_STOP_STATUSES = new Set(["Skipped", "Missed", "Not Available"]);
+
+/** Visited / skipped / pending split of a trip's stops (collection points or households). */
+function StopProgress({
+  label,
+  stops,
+}: {
+  label: string;
+  stops: { is_collected?: boolean; status?: string }[];
+}) {
+  const { t } = useTranslation();
+  const total = stops.length;
+  if (total === 0) return null;
+  const visited = stops.filter((stop) => stop.is_collected || stop.status === "Collected").length;
+  const skipped = stops.filter(
+    (stop) => !(stop.is_collected || stop.status === "Collected") && SKIPPED_STOP_STATUSES.has(stop.status ?? ""),
+  ).length;
+  const pending = total - visited - skipped;
+  const pct = (count: number) => `${(count / total) * 100}%`;
+  return (
+    <div className="min-w-0">
+      <div className="mb-1.5 flex flex-wrap items-baseline justify-between gap-2">
+        <span className="text-[10.5px] font-bold uppercase tracking-[0.06em] text-gray-400 dark:text-gray-500">{label}</span>
+        <span className="text-[12px] font-semibold tabular-nums text-gray-700 dark:text-gray-200">
+          {t("admin.daily_trip_log.collected_of_total", { collected: visited, total })}
+        </span>
+      </div>
+      <div
+        className="flex h-2 w-full overflow-hidden rounded-full bg-gray-100 dark:bg-white/10"
+        role="img"
+        aria-label={`${label}: ${visited}/${total}`}
+      >
+        <span className="h-full bg-success-500 transition-[width] duration-500" style={{ width: pct(visited) }} />
+        <span className="h-full bg-amber-400 transition-[width] duration-500" style={{ width: pct(skipped) }} />
+      </div>
+      <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-[11px] font-semibold text-gray-500 dark:text-gray-400">
+        <span className="inline-flex items-center gap-1.5">
+          <span className="h-2 w-2 rounded-full bg-success-500" aria-hidden />
+          {t("admin.daily_trip_log.progress.visited", "Visited")} {visited}
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <span className="h-2 w-2 rounded-full bg-amber-400" aria-hidden />
+          {t("admin.daily_trip_log.progress.skipped", "Skipped")} {skipped}
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <span className="h-2 w-2 rounded-full bg-gray-300 dark:bg-white/20" aria-hidden />
+          {t("admin.daily_trip_log.progress.pending", "Pending")} {pending}
+        </span>
+      </div>
+    </div>
+  );
+}
 
 const BreakdownCell = ({ row }: { row: DailyTripLogRecord }) => {
   const { t } = useTranslation();
@@ -889,7 +945,6 @@ export default function DailyTripLogList() {
     () => (appliedWasteTypes ? appliedWasteTypes.split(",") : []),
     [appliedWasteTypes],
   );
-  const [statusFilter, setStatusFilter] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [modalState, setModalState] = useState<{
     row: DailyTripLogRecord;
@@ -902,7 +957,22 @@ export default function DailyTripLogList() {
   const [summary, setSummary] = useState<TripLogSummary>(EMPTY_SUMMARY);
   const [summaryLoading, setSummaryLoading] = useState(false);
   const [summaryVersion, setSummaryVersion] = useState(0);
+  // Bumped by the toolbar's Refresh button to re-run the list fetch.
+  const [reloadKey, setReloadKey] = useState(0);
   const requestIdRef = useRef(0);
+  // Log status (was a row of status tabs) — a Filters-panel dropdown whose
+  // options carry the server-side counts the tabs used to show.
+  const logStatusFilter = useOptionFilter({
+    param: "status",
+    label: t("common.status"),
+    allLabel: t("common.all"),
+    options: LOG_STATUS_VALUES.map((value) => ({
+      value,
+      label: `${statusLabel(value)} (${(summary.status_counts?.[value] ?? 0).toLocaleString()})`,
+    })),
+    onAppliedChange: () => setFirst(0),
+  });
+  const statusFilter = logStatusFilter.value;
 
   // Nothing loads until there is a company to scope to.
   const noScope =
@@ -1012,6 +1082,7 @@ export default function DailyTripLogList() {
     rowsPerPage,
     searchTerm,
     ordering,
+    reloadKey,
     t,
   ]);
 
@@ -1413,258 +1484,303 @@ export default function DailyTripLogList() {
   const verifiedShare = summary.total_logs
     ? Math.round((verifiedCount / summary.total_logs) * 100)
     : 0;
-  const kpiValue = (value: string | number) =>
-    summaryLoading && summary.total_logs === 0 ? "…" : value;
+  const kpiLoading = summaryLoading && summary.total_logs === 0;
 
-  const changeStatusTab = (key: string) => {
-    setStatusFilter(key);
-    setFirst(0);
+  /* ── bin / household weight split for one row ── */
+  const rowWeights = (row: EnrichedTripLog) => {
+    const bin = row._has_point_weights
+      ? row._computed_weight
+      : row.collected_weight_kg != null
+        ? Number(row.collected_weight_kg)
+        : null;
+    const hh =
+      row.household_collected_weight_kg != null
+        ? Number(row.household_collected_weight_kg)
+        : null;
+    return { bin, hh };
+  };
+
+  const weightCell = (row: EnrichedTripLog) => {
+    const { bin, hh } = rowWeights(row);
+    if (bin == null && hh == null) return null;
+    return (
+      <div className="min-w-0">
+        <p className="text-sm font-semibold tabular-nums text-gray-900 dark:text-gray-100">{formatKg((bin ?? 0) + (hh ?? 0))}</p>
+        <p className="text-[11px] tabular-nums text-gray-500">
+          {bin != null ? `${t("admin.daily_trip_log.bin_short")} ${Number(bin).toFixed(1)}` : null}
+          {bin != null && hh != null ? " · " : null}
+          {hh != null ? `${t("admin.daily_trip_log.hh_short")} ${hh.toFixed(1)}` : null}
+        </p>
+      </div>
+    );
+  };
+
+  const wasteCell = (row: EnrichedTripLog) => (
+    <WasteTypeChips
+      breakdown={Array.isArray(row.waste_type_breakdown) ? row.waste_type_breakdown : undefined}
+      names={row._waste && row._waste !== "-" ? row._waste.split(", ") : []}
+    />
+  );
+
+  // ===========================
+  //   Toolbar: optional columns + Export slot in the page header
+  // ===========================
+  const columnState = useColumnVisibility(
+    "daily_trip_logs",
+    useMemo(
+      () => [
+        { key: "trip", label: t("admin.daily_trip_log.col.trip"), locked: true },
+        { key: "crew_vehicle", label: t("admin.daily_trip_log.col.crew_vehicle"), locked: true },
+        { key: "route", label: t("admin.daily_trip_log.col.route_plan", "Route / plan") },
+        { key: "time", label: t("admin.daily_trip_log.col.time") },
+        { key: "weight", label: t("admin.daily_trip_log.col.weight"), defaultVisible: false },
+        { key: "waste", label: t("common.waste_type"), defaultVisible: false },
+        { key: "status", label: t("common.status"), locked: true },
+      ],
+      [t],
+    ),
+  );
+  const [exportSlot, setExportSlot] = useState<HTMLDivElement | null>(null);
+
+  // ===========================
+  //   Detail panel (fields not in the main row)
+  // ===========================
+  const groupTrip = t("admin.daily_trip_log.trip_details");
+  const groupCrew = t("admin.daily_trip_log.staff");
+  const groupLocation = t("common.location");
+  const groupCollection = t("admin.daily_trip_log.collection");
+  const groupVerification = t("admin.daily_trip_log.verification", "Verification");
+  const detailFields: DetailField<EnrichedTripLog>[] = [
+    { key: "trip_id", label: t("admin.daily_trip_log.export.trip_id"), group: groupTrip, value: (row) => row.unique_id },
+    { key: "assignment", label: t("admin.daily_trip_log.trip_assignment"), group: groupTrip, value: (row) => row._assignment, hidden: columnState.isVisible("route") },
+    {
+      key: "collection_type",
+      label: t("admin.daily_trip_log.collection"),
+      group: groupTrip,
+      value: (row) =>
+        row.collection_type
+          ? t(`admin.daily_trip_log.${row.collection_type}`, { defaultValue: row.collection_type })
+          : null,
+    },
+    { key: "start", label: t("admin.daily_trip_log.start_time"), group: groupTrip, value: (row) => (row.actual_start_time ? formatTimeOnly(row.actual_start_time) : null), hidden: columnState.isVisible("time") },
+    { key: "end", label: t("admin.daily_trip_log.end_time"), group: groupTrip, value: (row) => (row.actual_end_time ? formatTimeOnly(row.actual_end_time) : null), hidden: columnState.isVisible("time") },
+    { key: "base_template", label: t("admin.daily_trip_log.base_template", "Staff template"), group: groupCrew, value: (row) => row._base_template },
+    { key: "alt_template", label: t("admin.daily_trip_log.alt_template"), group: groupCrew, value: (row) => row._alt_template, tone: "warn" },
+    { key: "driver", label: t("admin.daily_trip_log.driver"), group: groupCrew, value: (row) => row._driver },
+    { key: "operator", label: t("admin.daily_trip_log.operator"), group: groupCrew, value: (row) => row._operator },
+    {
+      key: "extra_operators",
+      label: t("admin.daily_trip_log.extra_operators", "Extra operators"),
+      group: groupCrew,
+      value: (row) =>
+        (row.extra_operators ?? [])
+          .map((op) => op?.employee_name)
+          .filter(Boolean)
+          .join(", "),
+    },
+    { key: "breakdown", label: t("admin.daily_trip_log.breakdown", "Breakdown"), group: groupCrew, value: (row) => (row.breakdown_info ? <BreakdownCell row={row} /> : null), full: true, hidden: false },
+    { key: "panchayat", label: t("common.panchayat"), group: groupLocation, value: (row) => row.panchayat?.panchayat_name ?? row.location?.panchayat },
+    { key: "zone", label: t("common.zone"), group: groupLocation, value: (row) => row.zone?.zone_name ?? row.trip_assignment?.zone?.zone_name ?? row.location?.zone },
+    { key: "ward", label: t("common.ward"), group: groupLocation, value: (row) => wardNameOf(row) },
+    { key: "city", label: t("common.city"), group: groupLocation, value: (row) => row.location?.city },
+    { key: "district", label: t("common.district"), group: groupLocation, value: (row) => row.location?.district },
+    { key: "waste", label: t("common.waste_type"), group: groupCollection, value: wasteCell, full: true, hidden: columnState.isVisible("waste") },
+    { key: "weight", label: t("admin.daily_trip_log.col.weight"), group: groupCollection, value: weightCell, hidden: columnState.isVisible("weight") },
+    { key: "verified_by", label: t("admin.daily_trip_log.verified_by", "Verified by"), group: groupVerification, value: (row) => row.verified_by_name },
+    { key: "verified_at", label: t("admin.daily_trip_log.verified_at", "Verified at"), group: groupVerification, value: (row) => (row.verified_at ? formatCollectionTime(row.verified_at) : null) },
+    { key: "remarks", label: t("admin.daily_trip_log.remarks", "Remarks"), group: groupVerification, value: (row) => row.remarks, full: true },
+    { key: "company", label: t("common.company"), group: t("common.ui_kit.details"), value: (row) => row.company_name },
+    { key: "project", label: t("common.project"), group: t("common.ui_kit.details"), value: (row) => row.project_name },
+  ];
+
+  /* Collection-point / household progress bars under the detail fields. */
+  const renderProgress = (row: EnrichedTripLog) => {
+    const cps = row.collection_points ?? [];
+    const hhs = row.household_collections ?? [];
+    if (cps.length === 0 && hhs.length === 0) return null;
+    return (
+      <div className="grid grid-cols-1 gap-4 rounded-xl border border-border bg-card p-3.5 md:grid-cols-2">
+        <StopProgress label={t("admin.daily_trip_log.collection_points")} stops={cps} />
+        <StopProgress label={t("admin.daily_trip_log.household_collections")} stops={hhs} />
+      </div>
+    );
+  };
+
+  const refreshList = () => {
+    setReloadKey((key) => key + 1);
+    setSummaryVersion((v) => v + 1);
   };
 
   return (
-    <div className="min-h-full bg-gray-50/60 p-3 sm:p-5">
-      <ListPageHeader
+    <div className="p-3 sm:p-4">
+      <PageHeader
         title={t("admin.nav.daily_trip_log")}
         subtitle={t("admin.daily_trip_log.subtitle")}
-        className="mb-3 shrink-0"
+        actions={<ExportSlot slotRef={setExportSlot} />}
       />
 
-      {/* ── KPIs: every log matching the filters ── */}
-      <div className="mb-3 grid shrink-0 grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
-        <KpiCard
-          icon="pi pi-truck"
-          tone="bg-slate-100 text-slate-600"
+      {/* ── KPIs: every log matching the filters (server-side summary) ── */}
+      <StatGrid>
+        <StatCard
+          index={0}
+          icon={Truck}
+          tone="primary"
           label={t("admin.daily_trip_log.kpi.trip_logs")}
-          value={kpiValue(summary.total_logs.toLocaleString())}
-          hint={t("admin.daily_trip_log.kpi.trips_count", { count: summary.trips, value: summary.trips.toLocaleString() })}
+          value={summary.total_logs}
+          loading={kpiLoading}
+          trend={t("admin.daily_trip_log.kpi.trips_count", { count: summary.trips, value: summary.trips.toLocaleString() })}
         />
-        <KpiCard
-          icon="pi pi-box"
-          tone="bg-emerald-50 text-emerald-600"
+        <StatCard
+          index={1}
+          icon={Scale}
+          tone="secondary"
           label={t("admin.daily_trip_log.kpi.total_weight")}
-          value={kpiValue(formatKg(summary.total_weight_kg))}
-          hint={t("admin.daily_trip_log.kpi.bin_hh_split", {
+          value={kpiLoading ? null : formatKg(summary.total_weight_kg)}
+          loading={kpiLoading}
+          trend={t("admin.daily_trip_log.kpi.bin_hh_split", {
             bin: formatKg(summary.bin_weight_kg),
             hh: formatKg(summary.household_weight_kg),
           })}
         />
-        <KpiCard
-          icon="pi pi-calendar"
-          tone="bg-cyan-50 text-cyan-600"
+        <StatCard
+          index={2}
+          icon={CalendarClock}
+          tone="blue"
           label={t("admin.daily_trip_log.kpi.today")}
-          value={kpiValue(formatKg(summary.today_weight_kg))}
-          hint={t("admin.daily_trip_log.kpi.collected_today")}
+          value={kpiLoading ? null : formatKg(summary.today_weight_kg)}
+          loading={kpiLoading}
+          trend={t("admin.daily_trip_log.kpi.collected_today")}
         />
-        <KpiCard
-          icon="pi pi-verified"
-          tone="bg-green-50 text-green-600"
+        <StatCard
+          index={3}
+          icon={BadgeCheck}
+          tone={unverifiedCount > 0 ? "amber" : "primary"}
           label={t("admin.daily_trip_log.status.verified")}
-          value={kpiValue(verifiedCount.toLocaleString())}
-          hint={t("admin.daily_trip_log.kpi.percent_of_logs", { percent: verifiedShare })}
+          value={verifiedCount}
+          loading={kpiLoading}
+          trend={`${t("admin.daily_trip_log.kpi.percent_of_logs", { percent: verifiedShare })} · ${t(
+            "admin.daily_trip_log.kpi.unverified_count",
+            "{{count}} awaiting verification",
+            { count: unverifiedCount },
+          )}`}
+          trendTone={unverifiedCount > 0 ? "amber" : "neutral"}
         />
-        <KpiCard
-          icon="pi pi-clock"
-          tone="bg-amber-50 text-amber-600"
-          label={t("admin.daily_trip_log.status.unverified")}
-          value={kpiValue(unverifiedCount.toLocaleString())}
-          hint={t("admin.daily_trip_log.kpi.awaiting_verification")}
-        />
-      </div>
+      </StatGrid>
 
-      {/* Fixed table layout at 100% width: columns wrap their content
-          instead of widening the table, so there is no horizontal scroll. */}
-      <div className="overflow-x-hidden rounded-xl border border-gray-200 bg-white p-3 shadow-sm sm:p-4">
-        <div className="mb-3 flex flex-wrap items-center gap-1.5" role="tablist" aria-label={t("admin.daily_trip_log.export.log_status")}>
-          {STATUS_TABS.map((tab) => {
-            const count = tab.key ? statusCounts[tab.key] ?? 0 : summary.total_logs;
-            const active = statusFilter === tab.key;
-            return (
-              <button
-                key={tab.key || "all"}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => changeStatusTab(tab.key)}
-                className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition-colors ${
-                  active
-                    ? "border-slate-800 bg-slate-800 text-white"
-                    : "border-gray-200 bg-white text-gray-600 hover:border-gray-300 hover:bg-gray-50"
-                }`}
-              >
-                <span className={`h-1.5 w-1.5 rounded-full ${active ? "bg-white" : tab.dot}`} />
-                {t(tab.label)}
-                <span className={`tabular-nums ${active ? "text-white/80" : "text-gray-400"}`}>
-                  {count.toLocaleString()}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-
-        <DataTable
-          exportable={false}
-          filterPanel={combineFilters(companyProject, collectionTypeFilter, {
-            ...tripFilters,
-            field: tripFiltersField,
-          })}
-          documentActions={{
-            downloadExcel: {
-              onClick: () => void handleDownload("excel"),
-              busy: exporting === "excel",
-              disabled: exporting !== null || totalRecords === 0,
-            },
-            downloadPdf: {
-              onClick: () => void handleDownload("pdf"),
-              busy: exporting === "pdf",
-              disabled: exporting !== null || totalRecords === 0,
-            },
-          }}
-          value={data}
-          dataKey="unique_id"
-          lazy
-          paginator
-          first={first}
-          rows={rowsPerPage}
-          totalRecords={totalRecords}
-          onPage={onPage}
-          sortField={sortField}
-          sortOrder={sortOrder}
-          onSort={onSort}
-          rowsPerPageOptions={[10, 25, 50]}
-          loading={isLoading}
-          header={
-            <FilterBar
-              searchValue={globalFilterValue}
-              onSearchChange={setGlobalFilterValue}
-              searchPlaceholder={t("admin.daily_trip_log.search_placeholder")}
-              className="mb-4"
-            />
-          }
-          stripedRows
-          showGridlines
-          emptyMessage={t("admin.daily_trip_log.empty_message")}
-          tableStyle={{ tableLayout: "fixed", width: "100%", maxWidth: "100%" }}
-          // The columns already fit the width (fixed layout, wrapping cells);
-          // only the gridline borders poke a few px past it, which was enough
-          // to show a horizontal scrollbar.
-          className="p-datatable-sm [&_.p-datatable-wrapper]:overflow-x-hidden!"
-        >
-          <Column
-            header={t("common.s_no")}
-            // In lazy mode rowIndex already counts from the page's first record.
-            body={(_: any, { rowIndex }: any) => rowIndex + 1}
-            style={{ width: "4%" }}
+      <ExpandableDataTable<EnrichedTripLog>
+        exportable={false}
+        filterPanel={combineFilters(companyProject, logStatusFilter, collectionTypeFilter, {
+          ...tripFilters,
+          field: tripFiltersField,
+        })}
+        documentActions={{
+          downloadExcel: {
+            onClick: () => void handleDownload("excel"),
+            busy: exporting === "excel",
+            disabled: exporting !== null || totalRecords === 0,
+          },
+          downloadPdf: {
+            onClick: () => void handleDownload("pdf"),
+            busy: exporting === "pdf",
+            disabled: exporting !== null || totalRecords === 0,
+          },
+        }}
+        documentsSlot={exportSlot}
+        toolbarExtras={<ColumnVisibilityMenu state={columnState} compact />}
+        onRefresh={refreshList}
+        value={data}
+        dataKey="unique_id"
+        lazy
+        paginator
+        first={first}
+        rows={rowsPerPage}
+        totalRecords={totalRecords}
+        onPage={onPage}
+        sortField={sortField}
+        sortOrder={sortOrder}
+        onSort={onSort}
+        rowsPerPageOptions={[10, 25, 50]}
+        loading={isLoading}
+        header={
+          <FilterBar
+            searchValue={globalFilterValue}
+            onSearchChange={setGlobalFilterValue}
+            searchPlaceholder={t("admin.daily_trip_log.search_placeholder")}
           />
+        }
+        stripedRows
+        showGridlines
+        emptyMessage={t("admin.daily_trip_log.empty_message")}
+        className="p-datatable-sm"
+        detailFields={detailFields}
+        renderDetail={renderProgress}
+      >
+        <Column
+          header={t("common.s_no")}
+          // In lazy mode rowIndex already counts from the page's first record.
+          body={(_: EnrichedTripLog, { rowIndex }: { rowIndex: number }) => rowIndex + 1}
+          style={{ width: "4.5rem" }}
+        />
+        <Column
+          field="trip_date"
+          header={t("admin.daily_trip_log.trip_date")}
+          sortable
+          body={(row: EnrichedTripLog) => (
+            <div className="min-w-0">
+              <p className="text-sm font-semibold text-gray-900 dark:text-gray-100">{row.trip_date ?? "-"}</p>
+              <p className="break-all text-xs text-gray-500">{row.unique_id}</p>
+            </div>
+          )}
+        />
+        <Column
+          field="_vehicle"
+          header={t("admin.daily_trip_log.col.crew_vehicle")}
+          body={(row: EnrichedTripLog) => (
+            <div className="min-w-0 space-y-0.5 text-xs">
+              <p className="truncate font-mono text-[12px] font-semibold text-gray-800 dark:text-gray-100">{row._vehicle || "-"}</p>
+              <p
+                className="truncate text-gray-600 dark:text-gray-300"
+                title={`${t("admin.daily_trip_log.driver")}: ${row._driver || "-"} · ${t("admin.daily_trip_log.operator")}: ${row._operator || "-"}`}
+              >
+                {row._driver || "-"}
+                <span className="text-gray-300"> · </span>
+                {row._operator || "-"}
+              </p>
+              {row.breakdown_info ? (
+                <StatusBadge tone={row.breakdown_info.approval_status === "APPROVED" ? "info" : "warning"}>
+                  {t("admin.daily_trip_log.breakdown", "Breakdown")}
+                </StatusBadge>
+              ) : null}
+            </div>
+          )}
+        />
+        {columnState.isVisible("route") && (
           <Column
-            field="trip_date"
-            header={t("admin.daily_trip_log.col.trip")}
-            sortable
-            style={{ width: "14%" }}
+            field="_assignment"
+            header={t("admin.daily_trip_log.col.route_plan", "Route / plan")}
             body={(row: EnrichedTripLog) => (
               <div className="min-w-0">
-                <p className="break-all text-sm font-semibold text-gray-900">{row.unique_id}</p>
-                <p className="break-all text-xs text-gray-500">{row._assignment || "-"}</p>
-                <p className="mt-0.5 inline-flex items-center gap-1 text-xs text-gray-600">
-                  <i className="pi pi-calendar text-[10px] text-gray-400" />
-                  {row.trip_date ?? "-"}
-                </p>
-              </div>
-            )}
-          />
-          {locationColumn<EnrichedTripLog>({
-            header: t("common.location"),
-            style: { width: "14%" },
-            levels: [
-              {
-                label: t("common.panchayat"),
-                value: (row) => row.panchayat?.panchayat_name,
-              },
-              {
-                label: t("common.zone"),
-                value: (row) =>
-                  row.zone?.zone_name ?? row.trip_assignment?.zone?.zone_name,
-              },
-              { label: t("common.ward"), value: wardNameOf },
-            ],
-          })}
-          <Column
-            field="_driver"
-            header={t("admin.daily_trip_log.col.crew_vehicle")}
-            style={{ width: "16%" }}
-            body={(row: EnrichedTripLog) => (
-              <div className="min-w-0 space-y-0.5 text-xs">
-                <p className="truncate font-semibold text-gray-800">
-                  {row._base_template || "-"}
-                  {row._alt_template ? (
-                    <span className="ml-1 font-medium text-orange-600" title={t("admin.daily_trip_log.alt_template_title")}>
-                      → {row._alt_template}
-                    </span>
-                  ) : null}
-                </p>
-                <p
-                  className="truncate text-gray-600"
-                  title={`${t("admin.daily_trip_log.driver")}: ${row._driver || "-"} · ${t("admin.daily_trip_log.operator")}: ${row._operator || "-"}`}
-                >
-                  <i className="pi pi-user mr-1 text-[10px] text-gray-400" />
-                  {row._driver || "-"}
-                  <span className="text-gray-300"> · </span>
-                  {row._operator || "-"}
-                </p>
-                {row._vehicle ? (
-                  <p className="truncate font-mono text-[10px] font-semibold text-gray-500">{row._vehicle}</p>
-                ) : null}
-                {row.breakdown_info ? <BreakdownCell row={row} /> : null}
-              </div>
-            )}
-          />
-          <Column
-            field="_waste"
-            header={t("common.waste_type")}
-            style={{ width: "15%" }}
-            body={(row: EnrichedTripLog) => (
-              <WasteTypeChips
-                breakdown={Array.isArray(row.waste_type_breakdown) ? row.waste_type_breakdown : undefined}
-                names={row._waste && row._waste !== "-" ? row._waste.split(", ") : []}
-              />
-            )}
-          />
-          <Column
-            field="collected_weight_kg"
-            header={t("admin.daily_trip_log.col.weight")}
-            sortable
-            style={{ width: "9%" }}
-            body={(row: EnrichedTripLog) => {
-              const bin = row._has_point_weights
-                ? row._computed_weight
-                : row.collected_weight_kg != null
-                  ? Number(row.collected_weight_kg)
-                  : null;
-              const hh =
-                row.household_collected_weight_kg != null
-                  ? Number(row.household_collected_weight_kg)
-                  : null;
-              if (bin == null && hh == null) return <span className="text-sm text-gray-400">—</span>;
-              return (
-                <div className="min-w-0">
-                  <p className="text-sm font-semibold tabular-nums text-gray-900">{formatKg((bin ?? 0) + (hh ?? 0))}</p>
-                  <p className="text-[11px] tabular-nums text-gray-500">
-                    {bin != null ? `${t("admin.daily_trip_log.bin_short")} ${Number(bin).toFixed(1)}` : null}
-                    {bin != null && hh != null ? " · " : null}
-                    {hh != null ? `${t("admin.daily_trip_log.hh_short")} ${hh.toFixed(1)}` : null}
+                <p className="break-all text-sm font-semibold text-gray-800 dark:text-gray-100">{row._assignment || "-"}</p>
+                <p className="truncate text-xs text-gray-500" title={row._location}>{row._location}</p>
+                {row._alt_template ? (
+                  <p className="truncate text-[11px] font-medium text-amber-700 dark:text-amber-300" title={t("admin.daily_trip_log.alt_template_title")}>
+                    {row._base_template} → {row._alt_template}
                   </p>
-                </div>
-              );
-            }}
+                ) : null}
+              </div>
+            )}
           />
+        )}
+        {columnState.isVisible("time") && (
           <Column
             field="actual_start_time"
             header={t("admin.daily_trip_log.col.time")}
-            style={{ width: "10%" }}
+            style={{ width: "8.5rem" }}
             body={(row: EnrichedTripLog) =>
               row.actual_start_time || row.actual_end_time ? (
-                <div className="text-xs tabular-nums text-gray-700">
+                <div className="text-xs tabular-nums text-gray-700 dark:text-gray-200">
                   <p>
-                    <i className="pi pi-play mr-1 text-[9px] text-green-500" />
+                    <i className="pi pi-play mr-1 text-[9px] text-success-600" />
                     {formatTimeOnly(row.actual_start_time)}
                   </p>
                   <p>
@@ -1677,25 +1793,38 @@ export default function DailyTripLogList() {
               )
             }
           />
+        )}
+        {columnState.isVisible("weight") && (
           <Column
-            field="log_status"
-            header={t("common.status")}
+            field="collected_weight_kg"
+            header={t("admin.daily_trip_log.col.weight")}
             sortable
-            style={{ width: "10%" }}
-            body={(row: EnrichedTripLog) => (
-              <div className="flex flex-col items-start gap-1">
-                <Badge value={row.log_status} />
-                {row.collection_status ? <CollectionStatusBadge value={row.collection_status} /> : null}
-              </div>
-            )}
+            body={(row: EnrichedTripLog) => weightCell(row) ?? <span className="text-sm text-gray-400">—</span>}
           />
-          <Column
-            header={t("common.actions")}
-            body={actionTemplate}
-            style={{ width: "8%" }}
-          />
-        </DataTable>
-      </div>
+        )}
+        {columnState.isVisible("waste") && (
+          <Column field="_waste" header={t("common.waste_type")} body={wasteCell} />
+        )}
+        <Column
+          field="log_status"
+          header={t("common.status")}
+          sortable
+          style={{ width: "9.5rem" }}
+          body={(row: EnrichedTripLog) => (
+            <div className="flex flex-col items-start gap-1">
+              <Badge value={row.log_status} />
+              {row.collection_status ? (
+                <CollectionStatusBadge value={row.collection_status} live={isLiveTrip(row)} />
+              ) : null}
+            </div>
+          )}
+        />
+        <Column
+          header={t("common.actions")}
+          body={actionTemplate}
+          style={{ width: "6.5rem", textAlign: "center" }}
+        />
+      </ExpandableDataTable>
 
       {modalState && (
         <TripLogModal

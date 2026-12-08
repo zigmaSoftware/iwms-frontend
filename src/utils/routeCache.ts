@@ -117,6 +117,7 @@ encFuel: string;
   encHouseholdPickupEvent: string;
   encVehicleBreakdown: string;
   encTripRetripRequest: string;
+  encExtraCollectionRequest: string;
   encTripDelayReport: string;
   encTripWeighment: string;
 
@@ -269,6 +270,7 @@ encFuel: "fuel",
   encHouseholdPickupEvent: "household-pickup-event",
   encVehicleBreakdown: "vehicle-breakdowns",
   encTripRetripRequest: "retrip-requests",
+  encExtraCollectionRequest: "extra-collection-requests",
   encTripDelayReport: "trip-delay-reports",
   encTripWeighment: "trip-weighments",
 

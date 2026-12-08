@@ -25,7 +25,7 @@ export const DELAY_REASON_LABELS: Record<string, string> = {
   OTHER: "Other",
 };
 
-export interface TripDelayReportRecord {
+export interface TripDelayReportRecord extends Record<string, unknown> {
   unique_id: string;
   trip_assignment_id: string;
   trip_date: string | null;

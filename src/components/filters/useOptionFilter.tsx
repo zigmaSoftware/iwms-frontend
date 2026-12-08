@@ -1,3 +1,4 @@
+import { FormSelect } from "@/components/common/FormSelect";
 import { Fragment, useState, type ReactNode } from "react";
 import { FilterSection, type ActiveFilterChip } from "@/components/common/ListToolbar";
 import type { TableFilters } from "@/components/common/SafeDataTable";
@@ -73,42 +74,17 @@ export function useOptionFilter({
     }
   };
 
-  const choices = [{ label: allLabel, value: "" }, ...options];
+  // Always a dropdown (same control as Company / Project), whatever the
+  // number of choices; the "All" row maps back to "" (no filter).
   const field = (
     <FilterSection label={section}>
-      {choices.length <= 5 ? (
-        <div role="radiogroup" aria-label={section} className="flex flex-wrap gap-1.5">
-          {choices.map((o) => (
-            <button
-              key={o.value || "all"}
-              type="button"
-              role="radio"
-              aria-checked={draft === o.value}
-              onClick={() => setDraft(o.value)}
-              className={`h-9 rounded-lg border px-3.5 text-sm font-medium transition-colors ${
-                draft === o.value
-                  ? "border-green-600 bg-green-50 text-green-800 dark:bg-green-950 dark:text-green-100"
-                  : "border-gray-200 bg-white text-gray-600 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300"
-              }`}
-            >
-              {o.label}
-            </button>
-          ))}
-        </div>
-      ) : (
-        <select
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          aria-label={section}
-          className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
-        >
-          {choices.map((o) => (
-            <option key={o.value || "all"} value={o.value}>
-              {o.label}
-            </option>
-          ))}
-        </select>
-      )}
+      <FormSelect
+        value={draft}
+        onChange={setDraft}
+        options={options}
+        placeholder={allLabel}
+        searchable={options.length > 8}
+      />
     </FilterSection>
   );
 

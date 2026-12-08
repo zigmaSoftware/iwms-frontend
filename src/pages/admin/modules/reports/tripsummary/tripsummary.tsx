@@ -1,12 +1,10 @@
-import type { HistoryRow, RawVehicle, TableFilters, TripData, VehicleOption, VisualStatus } from "./types";
+import type { HistoryRow, RawVehicle, TableFilters, TripData, VehicleOption } from "./types";
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { JSX } from "react";
 import { applyTableFilters } from "@/utils/tableFilterMatch";
 import "./tripsummary.css";
-import "primereact/resources/themes/lara-light-cyan/theme.css";
+import "primereact/resources/themes/lara-light-indigo/theme.css";
 import "primereact/resources/primereact.min.css";
 import "primeicons/primeicons.css";
-import { DataTable } from "@/components/common/SafeDataTable";
 import { StackCell } from "@/components/common/TableCells";
 import { FilterBar } from "@/components/common/FilterBar";
 import { FormSelect } from "@/components/common/FormSelect";
@@ -19,100 +17,13 @@ import { useTranslation } from "react-i18next";
 import { useProjectSelector } from "@/contexts/ProjectSelectorContext";
 import { ProjectSelectorBar } from "@/components/common/ProjectSelectorBar";
 import { buildTripSummaryUrl, buildVehicleTrackingUrl } from "@/config/gpsApiConfig";
+import { ExportSlot, PageHeader, StatCard, StatGrid,  ExpandableDataTable } from "@/components/common/kit";
+import { AlertTriangle, CircleParking, CirclePause, Gauge, Info, Navigation, Truck } from "lucide-react";
 
-
-const STATUS_ICONS: Record<VisualStatus, JSX.Element> = {
-  moving: (
-    <div
-      style={{
-        width: 48,
-        height: 48,
-        borderRadius: "16px",
-        background:
-          "linear-gradient(135deg, rgba(240,253,244,0.35), rgba(16,185,129,0.4))",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        border: "1px solid rgba(16,185,129,0.55)",
-        boxShadow: "0 12px 28px rgba(16,185,129,0.35)",
-      }}
-    >
-      <svg viewBox="0 0 40 40" width="28" height="28" aria-hidden="true">
-        <circle cx="20" cy="20" r="15" fill="none" stroke="#10b981" strokeWidth="2" />
-        <path
-          d="M13 20h10l-4-4M23 20l-4 4"
-          fill="none"
-          stroke="#047857"
-          strokeWidth="2.4"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-        <path
-          d="M9 16h4M9 24h6"
-          stroke="#34d399"
-          strokeWidth="2"
-          strokeLinecap="round"
-        />
-      </svg>
-    </div>
-  ),
-  parked: (
-    <div
-      style={{
-        width: 48,
-        height: 48,
-        borderRadius: "16px",
-        background:
-          "linear-gradient(135deg, rgba(59,130,246,0.18), rgba(37,99,235,0.45))",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        border: "1px solid rgba(37,99,235,0.35)",
-        boxShadow: "0 10px 25px rgba(59,130,246,0.3)",
-      }}
-    >
-      <svg viewBox="0 0 32 32" width="26" height="26" aria-hidden="true">
-        <path
-          d="M6 24V10a2 2 0 012-2h10a6 6 0 010 12H10v4"
-          fill="none"
-          stroke="#1d4ed8"
-          strokeWidth="2.2"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-        <circle cx="22" cy="12" r="2.2" fill="#93c5fd" />
-      </svg>
-    </div>
-  ),
-  idle: (
-    <div
-      style={{
-        width: 48,
-        height: 48,
-        borderRadius: "16px",
-        background:
-          "linear-gradient(135deg, rgba(251,191,36,0.2), rgba(217,119,6,0.45))",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        border: "1px solid rgba(217,119,6,0.35)",
-        boxShadow: "0 10px 25px rgba(251,191,36,0.25)",
-      }}
-    >
-      <svg viewBox="0 0 32 32" width="26" height="26" aria-hidden="true">
-        <path
-          d="M12 10v12M20 10v12"
-          fill="none"
-          stroke="#b45309"
-          strokeWidth="2.4"
-          strokeLinecap="round"
-        />
-        <circle cx="16" cy="8" r="1.5" fill="#fcd34d" />
-        <circle cx="16" cy="24" r="1.5" fill="#fcd34d" />
-      </svg>
-    </div>
-  ),
-};
+// Inline filter-row inputs (the modern toolbar hides <label>s visually, so
+// each input carries its own aria-label/title instead of a wrapping label).
+const FILTER_INPUT_CLASS =
+  "h-9 w-full rounded-lg border border-input bg-background px-3 text-[13px] font-semibold text-foreground";
 
 
 const pad = (value: number) => String(value).padStart(2, "0");
@@ -211,6 +122,8 @@ export default function TripSummary() {
     idleCount: { value: null, matchMode: FilterMatchMode.STARTS_WITH },
   });
   const [globalFilterValue, setGlobalFilterValue] = useState("");
+  // The table's Documents menu is portalled into the page header as "Export".
+  const [exportSlot, setExportSlot] = useState<HTMLDivElement | null>(null);
 
   useEffect(() => {
     let aborted = false;
@@ -371,26 +284,24 @@ export default function TripSummary() {
             placeholder={null}
           />
         </FilterSection>
-        <FilterSection label={t("admin.reports.trip_summary.filters.date_range")}>
+        <FilterSection label={t("admin.reports.trip_summary.filters.date_range", "Date range")}>
           <div className="grid grid-cols-2 gap-2">
-            <label className="text-xs text-gray-500">
-              {t("admin.reports.trip_summary.filters.from_date")}
-              <input
-                type="datetime-local"
-                value={selection.draft.from}
-                onChange={(e) => selection.setField("from", e.target.value)}
-                className="mt-1 h-10 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground"
-              />
-            </label>
-            <label className="text-xs text-gray-500">
-              {t("admin.reports.trip_summary.filters.to_date")}
-              <input
-                type="datetime-local"
-                value={selection.draft.to}
-                onChange={(e) => selection.setField("to", e.target.value)}
-                className="mt-1 h-10 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground"
-              />
-            </label>
+            <input
+              type="datetime-local"
+              value={selection.draft.from}
+              onChange={(e) => selection.setField("from", e.target.value)}
+              className={FILTER_INPUT_CLASS}
+              aria-label={t("admin.reports.trip_summary.filters.from_date")}
+              title={t("admin.reports.trip_summary.filters.from_date")}
+            />
+            <input
+              type="datetime-local"
+              value={selection.draft.to}
+              onChange={(e) => selection.setField("to", e.target.value)}
+              className={FILTER_INPUT_CLASS}
+              aria-label={t("admin.reports.trip_summary.filters.to_date")}
+              title={t("admin.reports.trip_summary.filters.to_date")}
+            />
           </div>
         </FilterSection>
       </>
@@ -410,7 +321,9 @@ export default function TripSummary() {
 
   const displaySummary = summary ?? {};
   const historyRows = useMemo(
-    () => summary?.historyConsilated ?? [],
+    // Rows carry no id; a positional key lets the expandable table track
+    // which row is open.
+    () => (summary?.historyConsilated ?? []).map((row, index) => ({ ...row, _row_key: String(index) })),
     [summary],
   );
   const filteredHistoryRows = useMemo(
@@ -446,11 +359,32 @@ export default function TripSummary() {
     [filteredHistoryRows, summary?.vehicleName, t, vehicleId],
   );
 
+  const toNumber = (value: unknown) => {
+    const n = Number(value);
+    return value === null || value === undefined || value === "" || Number.isNaN(n) ? null : n;
+  };
+  const tripDistance = toNumber(displaySummary.totalTripLength);
+  const odometerTrend = `${t("admin.reports.trip_summary.summary.start_km")}: ${
+    displaySummary.startOdo ?? "-"
+  } · ${t("admin.reports.trip_summary.summary.end_km")}: ${displaySummary.endOdo ?? "-"}`;
+
+  const pageHeader = (
+    <PageHeader
+      title={t("admin.reports.trip_summary.title")}
+      subtitle={t(
+        "admin.reports.trip_summary.subtitle",
+        "Trips, odometer readings and movement counts for one vehicle over a time range",
+      )}
+      actions={<ExportSlot slotRef={setExportSlot} />}
+    />
+  );
+
   if (!contextLoading && (!TRACKING_API_URL || !TRIP_SUMMARY_API_URL)) {
     return (
-      <div className="trip-summary-shell">
+      <div className="p-3 sm:p-4">
         <ProjectSelectorBar />
-        <div className="flex flex-col items-center justify-center py-20 text-gray-400">
+        {pageHeader}
+        <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-border py-20 text-center text-gray-400">
           <p className="text-base font-medium">{t("admin.reports.trip_summary.gps_not_configured")}</p>
           <p className="text-sm mt-1">{t("admin.reports.trip_summary.gps_not_configured_hint")}</p>
         </div>
@@ -459,164 +393,163 @@ export default function TripSummary() {
   }
 
   return (
-    <div className="trip-summary-shell">
+    <div className="p-3 sm:p-4">
       <ProjectSelectorBar />
-      <div className="trip-summary-container">
-        <div className="trip-summary-header">
-          <h3>{t("admin.reports.trip_summary.title")}</h3>
+      {pageHeader}
+
+      {rosterError && (
+        <div className="mb-3 flex items-start gap-2 rounded-lg border border-blue-200 bg-blue-50 px-3.5 py-2.5 text-[13px] font-medium text-blue-700 dark:border-blue-500/30 dark:bg-blue-500/10 dark:text-blue-300">
+          <Info className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+          {t(rosterError)}
         </div>
-
-        {rosterError && <div className="trip-inline-alert">{t(rosterError)}</div>}
-        {summaryError && <div className="trip-inline-alert warning">{t(summaryError)}</div>}
-
-        <div className="summary-header">
-          <p>
-            <span>{t("admin.reports.trip_summary.summary.vehicle_no")}:</span>{" "}
-            {displaySummary.vehicleName || "-"}
-          </p>
-          <p>
-            <span>{t("admin.reports.trip_summary.summary.start_km")}:</span>{" "}
-            {displaySummary.startOdo ?? "-"}
-          </p>
-          <p>
-            <span>{t("admin.reports.trip_summary.summary.end_km")}:</span>{" "}
-            {displaySummary.endOdo ?? "-"}
-          </p>
-          <p>
-            <span>{t("admin.reports.trip_summary.summary.trip_distance")}:</span>{" "}
-            {displaySummary.totalTripLength ?? "-"} {t("admin.reports.trip_summary.unit_km")}
-          </p>
+      )}
+      {summaryError && (
+        <div className="mb-3 flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-[13px] font-medium text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-400">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+          {t(summaryError)}
         </div>
+      )}
 
-        <div className="status-cards">
-          <div className="card moving">
-            <div className="icon-wrap">
-              {STATUS_ICONS.moving}
-            </div>
-            <div>
-              <p>{t("admin.reports.trip_summary.status.moving")}</p>
-              <strong>{displaySummary.moveCount ?? "-"}</strong>
-            </div>
-          </div>
-          <div className="card parked">
-            <div className="icon-wrap">
-              {STATUS_ICONS.parked}
-            </div>
-            <div>
-              <p>{t("admin.reports.trip_summary.status.parked")}</p>
-              <strong>{displaySummary.parkCount ?? "-"}</strong>
-            </div>
-          </div>
-          <div className="card idle">
-            <div className="icon-wrap">
-              {STATUS_ICONS.idle}
-            </div>
-            <div>
-              <p>{t("admin.reports.trip_summary.status.idle")}</p>
-              <strong>{displaySummary.idleCount ?? "-"}</strong>
-            </div>
-          </div>
-        </div>
+      <StatGrid className="xl:grid-cols-5">
+        <StatCard
+          index={0}
+          icon={Truck}
+          tone="primary"
+          label={t("admin.reports.trip_summary.summary.vehicle_no")}
+          value={displaySummary.vehicleName || vehicleId || null}
+          loading={loading && !summary}
+          trend={odometerTrend}
+          className="col-span-2 xl:col-span-1"
+        />
+        <StatCard
+          index={1}
+          icon={Gauge}
+          tone="blue"
+          label={t("admin.reports.trip_summary.summary.trip_distance")}
+          value={tripDistance}
+          decimals={tripDistance !== null && !Number.isInteger(tripDistance) ? 2 : 0}
+          suffix={` ${t("admin.reports.trip_summary.unit_km")}`}
+          loading={loading && !summary}
+        />
+        <StatCard
+          index={2}
+          icon={Navigation}
+          tone="secondary"
+          label={t("admin.reports.trip_summary.status.moving")}
+          value={toNumber(displaySummary.moveCount)}
+          loading={loading && !summary}
+        />
+        <StatCard
+          index={3}
+          icon={CircleParking}
+          tone="neutral"
+          label={t("admin.reports.trip_summary.status.parked")}
+          value={toNumber(displaySummary.parkCount)}
+          loading={loading && !summary}
+        />
+        <StatCard
+          index={4}
+          icon={CirclePause}
+          tone="amber"
+          label={t("admin.reports.trip_summary.status.idle")}
+          value={toNumber(displaySummary.idleCount)}
+          loading={loading && !summary}
+        />
+      </StatGrid>
 
-        <div className="trip-table-card">
-          <DataTable
-            value={historyRows}
-            exportRows={exportRows}
-            exportSheetName={t("admin.reports.trip_summary.export_sheet")}
-            paginator
-            rows={10}
-            filters={filters}
-            globalFilterFields={["intLoc", "finLoc", "position"]}
-            filterPanel={combineFilters(selectionFilter)}
-            loading={loading}
-            header={
-              <FilterBar
-                searchValue={globalFilterValue}
-                onSearchChange={onGlobalFilterChange}
-                searchPlaceholder={t("admin.reports.trip_summary.search_placeholder")}
-                trailing={
-                  <div className="text-lg font-semibold text-gray-700">
-                    {t("admin.reports.trip_summary.records_title")}
-                  </div>
-                }
-              />
-            }
-            emptyMessage={t("admin.reports.trip_summary.empty_message")}
-            responsiveLayout="scroll"
-            stripedRows
-            showGridlines
-            className="p-datatable-sm"
-            fitWidth
-          >
-            <Column
-              header={t("admin.reports.trip_summary.columns.s_no")}
-              body={(_row, { rowIndex }) => rowIndex + 1}
-              style={{ width: "5%" }}
+      <ExpandableDataTable
+          dataKey="_row_key"
+        value={historyRows}
+        exportRows={exportRows}
+        exportSheetName={t("admin.reports.trip_summary.export_sheet")}
+        paginator
+        rows={10}
+        rowsPerPageOptions={[5, 10, 25, 50]}
+        filters={filters}
+        globalFilterFields={["intLoc", "finLoc", "position"]}
+        filterPanel={combineFilters(selectionFilter)}
+        loading={loading}
+        documentsSlot={exportSlot}
+        onRefresh={() => fetchSummary()}
+        header={
+          <FilterBar
+            searchValue={globalFilterValue}
+            onSearchChange={onGlobalFilterChange}
+            searchPlaceholder={t("admin.reports.trip_summary.search_placeholder")}
+          />
+        }
+        emptyMessage={t("admin.reports.trip_summary.empty_message")}
+        stripedRows
+        showGridlines
+        className="p-datatable-sm"
+        fitWidth
+      >
+        <Column
+          header={t("admin.reports.trip_summary.columns.s_no")}
+          body={(_row, { rowIndex }) => rowIndex + 1}
+          style={{ width: "5%" }}
+        />
+        <Column
+          field="startTime"
+          header={t("admin.reports.trip_summary.columns.start_time")}
+          body={(row: HistoryRow) => (
+            <StackCell
+              primary={new Date(row.startTime).toLocaleString()}
+              lines={[{ icon: "pi-map-marker", value: row.intLoc || "-" }]}
             />
-            <Column
-              field="startTime"
-              header={t("admin.reports.trip_summary.columns.start_time")}
-              body={(row: HistoryRow) => (
-                <StackCell
-                  primary={new Date(row.startTime).toLocaleString()}
-                  lines={[{ icon: "pi-map-marker", value: row.intLoc || "-" }]}
-                />
-              )}
-              sortable
-              style={{ width: "24%" }}
-              filter
-              showFilterMatchModes={false}
+          )}
+          sortable
+          style={{ width: "24%" }}
+          filter
+          showFilterMatchModes={false}
+        />
+        <Column
+          field="endTime"
+          header={t("admin.reports.trip_summary.columns.end_time")}
+          body={(row: HistoryRow) => (
+            <StackCell
+              primary={new Date(row.endTime).toLocaleString()}
+              lines={[{ icon: "pi-map-marker", value: row.finLoc || "-" }]}
             />
-            <Column
-              field="endTime"
-              header={t("admin.reports.trip_summary.columns.end_time")}
-              body={(row: HistoryRow) => (
-                <StackCell
-                  primary={new Date(row.endTime).toLocaleString()}
-                  lines={[{ icon: "pi-map-marker", value: row.finLoc || "-" }]}
-                />
-              )}
-              sortable
-              style={{ width: "24%" }}
-              filter
-              showFilterMatchModes={false}
+          )}
+          sortable
+          style={{ width: "24%" }}
+          filter
+          showFilterMatchModes={false}
+        />
+        <Column
+          field="vehicleName"
+          header={t("admin.reports.trip_summary.columns.vehicle_no")}
+          body={() => <span className="font-semibold">{displaySummary.vehicleName || vehicleId}</span>}
+          style={{ width: "14%" }}
+          filter
+          showFilterMatchModes={false}
+        />
+        <Column
+          field="position"
+          header={t("admin.reports.trip_summary.columns.position")}
+          body={(row: HistoryRow) => row.position || "-"}
+          style={{ width: "13%" }}
+          filter
+          showFilterMatchModes={false}
+        />
+        <Column
+          field="tripDistance"
+          header={t("admin.reports.trip_summary.columns.distance")}
+          body={(row: HistoryRow) => (
+            <StackCell
+              primary={row.tripDistance ?? 0}
+              lines={[
+                {
+                  label: t("admin.reports.trip_summary.columns.total_minutes"),
+                  value: String(Math.floor((row.duration ?? 0) / 60000)),
+                },
+              ]}
             />
-            <Column
-              field="vehicleName"
-              header={t("admin.reports.trip_summary.columns.vehicle_no")}
-              body={() => displaySummary.vehicleName || vehicleId}
-              style={{ width: "14%" }}
-              filter
-              showFilterMatchModes={false}
-            />
-            <Column
-              field="position"
-              header={t("admin.reports.trip_summary.columns.position")}
-              body={(row: HistoryRow) => row.position || "-"}
-              style={{ width: "13%" }}
-              filter
-              showFilterMatchModes={false}
-
-            />
-            <Column
-              field="tripDistance"
-              header={t("admin.reports.trip_summary.columns.distance")}
-              body={(row: HistoryRow) => (
-                <StackCell
-                  primary={row.tripDistance ?? 0}
-                  lines={[
-                    {
-                      label: t("admin.reports.trip_summary.columns.total_minutes"),
-                      value: String(Math.floor((row.duration ?? 0) / 60000)),
-                    },
-                  ]}
-                />
-              )}
-              style={{ width: "20%" }}
-            />
-          </DataTable>
-        </div>
-      </div>
+          )}
+          style={{ width: "20%" }}
+        />
+      </ExpandableDataTable>
     </div>
   );
 }

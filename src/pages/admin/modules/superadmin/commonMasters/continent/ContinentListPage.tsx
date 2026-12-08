@@ -1,41 +1,36 @@
-import { createCrudRoutePaths } from "@/utils/routePaths";
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 
-import { DataTable } from "@/components/common/SafeDataTable";
+import {
+  AddButton,
+  ExportSlot,
+  PageHeader,
+  StatCard,
+  StatGrid, ExpandableDataTable
+} from "@/components/common/kit";
+import { CheckCircle2, CircleSlash, Globe2 } from "lucide-react";
+import { getLatestServerListMetadata } from "@/helpers/admin/serverListMode";
 import { Switch } from "@/components/ui/switch";
 import { adminApi } from "@/helpers/admin/registry";
-import { getEncryptedRoute } from "@/utils/routeCache";
 import { ActionMenu } from "@/components/ui/ActionMenu";
-import { Button } from "primereact/button";
 import { Column } from "primereact/column";
 import { FilterMatchMode } from "primereact/api";
 import { useFieldVisibility } from "@/hooks/useFieldVisibility";
 import { useTranslation } from "react-i18next";
-import { useNavigate } from "react-router-dom";
 import Swal from "@/lib/notify";
 import { confirmDeleteWithReason, withDeleteReason } from "@/utils/deleteReason";
 import { FilterBar } from "@/components/common/FilterBar";
 import { useFilterBarFilters } from "@/hooks/useFilterBarFilters";
 import { combineFilters } from "@/components/filters/useOptionFilter";
-import {
-  exportRecordsToExcel,
-  getAdminScreenExcelFilename,
-} from "@/utils/exportExcel";
 
-import "primereact/resources/themes/lara-light-cyan/theme.css";
+import "primereact/resources/themes/lara-light-indigo/theme.css";
 import "primereact/resources/primereact.min.css";
 import "primeicons/primeicons.css";
 import type { ContinentRecord } from "./types";
 import { Can } from "@/contexts/ScreenPermissionContext";
 import { useScreenAccess } from "@/contexts/screenPermission";
 
-const { encMasters, encContinents } = getEncryptedRoute();
-
-const { newPath: ENC_NEW_PATH, editPath: ENC_EDIT_PATH } = createCrudRoutePaths(
-  encMasters,
-
-  encContinents,
-);
+// Add/Edit open in a slide-over; loaded on first open only.
+const ContinentForm = lazy(() => import("./ContinentForm"));
 
 const CONTINENT_COLUMN_FIELDS: Record<string, string[]> = {
   name: ["name"],
@@ -71,7 +66,6 @@ const extractErrorMessage = (error: unknown, fallback: string) => {
 
 export default function ContinentList() {
   const { t } = useTranslation();
-  const navigate = useNavigate();
   const { canEdit } = useScreenAccess();
   const [pendingStatusId, setPendingStatusId] = useState<string | null>(null);
   const [continents, setContinents] = useState<ContinentRecord[]>([]);
@@ -94,11 +88,29 @@ export default function ContinentList() {
     CONTINENT_COLUMN_FIELDS,
   );
 
+  // Add/Edit drawer: `key` bumps on every open so the form starts fresh; the
+  // form stays mounted after closing so its slide-out can play.
+  const [formDrawer, setFormDrawer] = useState<{ open: boolean; id: string | null; key: number }>({
+    open: false,
+    id: null,
+    key: 0,
+  });
+  const openFormDrawer = (id: string | null) =>
+    setFormDrawer((current) => ({ open: true, id, key: current.key + 1 }));
+  const closeFormDrawer = () => setFormDrawer((current) => ({ ...current, open: false }));
+  const [exportSlot, setExportSlot] = useState<HTMLDivElement | null>(null);
+
+  // Rows of the page the table is showing. On a server-paginated route the
+  // table fetches pages itself; transformServerRows reports each one here so
+  // the "on this page" stats follow it.
+  const [pageRows, setPageRows] = useState<ContinentRecord[] | null>(null);
+
   const loadContinents = async () => {
     setIsLoading(true);
     try {
       const response = await adminApi.continents.readAll();
       setContinents(Array.isArray(response) ? response : []);
+      setPageRows(null);
     } catch (error) {
       Swal.fire(
         t("common.error"),
@@ -145,6 +157,17 @@ export default function ContinentList() {
             : row,
         ),
       );
+      setPageRows((current) =>
+        current?.map((row) =>
+          row.unique_id === continent.unique_id ? { ...row, is_active: checked } : row,
+        ) ?? null,
+      );
+      Swal.fire({
+        icon: "success",
+        title: t("common.updated_success"),
+        timer: 1500,
+        showConfirmButton: false,
+      });
     } catch (error) {
       Swal.fire(
         t("common.error"),
@@ -195,7 +218,7 @@ export default function ContinentList() {
   const actionBodyTemplate = (row: ContinentRecord) => (
     <div className="flex justify-center">
       <ActionMenu
-        onEdit={() => navigate(ENC_EDIT_PATH(String(row.unique_id)))}
+        onEdit={() => openFormDrawer(String(row.unique_id))}
         onDelete={() => void handleDelete(String(row.unique_id))}
       />
     </div>
@@ -204,32 +227,64 @@ export default function ContinentList() {
   const indexTemplate = (_: ContinentRecord, options: { rowIndex: number }) =>
     options.rowIndex + 1;
 
+  const statRows = pageRows ?? continents;
+  const activeOnPage = statRows.filter((row) => row.is_active).length;
+  const totalContinents =
+    getLatestServerListMetadata(adminApi.continents)?.count ?? continents.length;
+  const statsLoading = isLoading && continents.length === 0;
+
   return (
-    <div className="p-3">
-      <div className="mb-4 flex min-w-0 flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0 flex-1">
-          <h1 className="text-2xl font-semibold text-gray-800">
-            {t("admin.nav.continent")}
-          </h1>
+    <div className="p-3 sm:p-4">
+      <PageHeader
+        title={t("admin.nav.continent")}
+        subtitle={t("common.manage_item_records", { item: t("admin.nav.continent") })}
+        actions={
+          <>
+            <ExportSlot slotRef={setExportSlot} />
+            <Can action="add">
+              <AddButton
+                label={t("common.add_item", { item: t("admin.nav.continent") })}
+                onClick={() => openFormDrawer(null)}
+              />
+            </Can>
+          </>
+        }
+      />
 
-          <p className="text-sm text-gray-500">
-            {t("common.manage_item_records", {
-              item: t("admin.nav.continent"),
-            })}
-          </p>
-        </div>
+      <StatGrid className="xl:grid-cols-3">
+        <StatCard
+          index={0}
+          icon={Globe2}
+          tone="primary"
+          label={`${t("common.ui_kit.total")} · ${t("admin.nav.continent")}`}
+          value={totalContinents}
+          loading={statsLoading}
+          trend={t("common.ui_kit.across_all_pages")}
+        />
+        <StatCard
+          index={1}
+          icon={CheckCircle2}
+          tone="secondary"
+          label={t("common.ui_kit.active")}
+          value={activeOnPage}
+          loading={statsLoading}
+          trend={t("common.ui_kit.on_this_page")}
+        />
+        <StatCard
+          index={2}
+          icon={CircleSlash}
+          tone="amber"
+          label={t("common.ui_kit.inactive")}
+          value={statRows.length - activeOnPage}
+          loading={statsLoading}
+          trend={t("common.ui_kit.on_this_page")}
+          trendTone={statRows.length - activeOnPage > 0 ? "amber" : "neutral"}
+        />
+      </StatGrid>
 
-        <Can action="add">
-          <Button
-            label={t("common.add_item", { item: t("admin.nav.continent") })}
-            icon="pi pi-plus"
-            className="p-button-success"
-            onClick={() => navigate(ENC_NEW_PATH)}
-          />
-        </Can>
-      </div>
-
-      <DataTable
+      <ExpandableDataTable<ContinentRecord>
+        fitWidth
+        paginatorTemplate="CurrentPageReport RowsPerPageDropdown FirstPageLink PrevPageLink PageLinks NextPageLink LastPageLink"
         filterPanel={combineFilters(statusFilter)}
         header={
           <FilterBar
@@ -253,22 +308,25 @@ export default function ContinentList() {
         stripedRows
         showGridlines
         className="p-datatable-sm"
+        emptyMessage={t("common.no_items_found", { item: t("admin.nav.continent") })}
+        documentsSlot={exportSlot}
+        transformServerRows={(rows) => {
+          setPageRows(rows as ContinentRecord[]);
+          return rows;
+        }}
       >
         <Column
           header={t("common.s_no")}
           body={indexTemplate}
-          style={{ width: "80px" }}
+          style={{ width: "4.5rem" }}
         />
 
         {showCol("name") && (
           <Column
             field="name"
             header={t("common.item_name", { item: t("admin.nav.continent") })}
-            body={(record: ContinentRecord) => record.name}
+            body={(record: ContinentRecord) => <span className="font-semibold">{record.name}</span>}
             sortable
-            filter
-            showFilterMatchModes={false}
-            style={{ minWidth: "200px" }}
           />
         )}
 
@@ -276,16 +334,32 @@ export default function ContinentList() {
           <Column
             header={t("common.status")}
             body={statusBodyTemplate}
-            style={{ width: "150px", textAlign: "center" }}
+            style={{ width: "7.5rem" }}
           />
         )}
 
         <Column
           header={t("common.actions")}
           body={actionBodyTemplate}
-          style={{ width: "150px", textAlign: "center" }}
+          style={{ width: "6.5rem", textAlign: "center" }}
         />
-      </DataTable>
+      </ExpandableDataTable>
+
+      {formDrawer.key > 0 && (
+        <Suspense fallback={null}>
+          <ContinentForm
+            key={formDrawer.key}
+            variant="drawer"
+            open={formDrawer.open}
+            recordId={formDrawer.id}
+            onCancel={closeFormDrawer}
+            onSaved={() => {
+              closeFormDrawer();
+              void loadContinents();
+            }}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

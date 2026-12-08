@@ -1,17 +1,22 @@
 import type { Company } from "./types";
-import { getEncryptedRoute } from "@/utils/routeCache";
-import { createCrudRoutePaths } from "@/utils/routePaths";
-import { useCallback, useEffect, useState } from "react";
-import { DataTable } from "@/components/common/SafeDataTable";
+import { lazy, Suspense, useCallback, useEffect, useState } from "react";
+import {
+  AddButton,
+  ExpandableDataTable,
+  ExportSlot,
+  PageHeader,
+  StatCard,
+  StatGrid,
+  type DetailField,
+} from "@/components/common/kit";
+import { Building2, CheckCircle2, CircleSlash } from "lucide-react";
 import { Column } from "primereact/column";
-import { Button } from "primereact/button";
 import { FilterMatchMode } from "primereact/api";
-import { useNavigate } from "react-router-dom";
 import Swal from "@/lib/notify";
 import { confirmDeleteWithReason, withDeleteReason } from "@/utils/deleteReason";
 import { useTranslation } from "react-i18next";
 
-import "primereact/resources/themes/lara-light-cyan/theme.css";
+import "primereact/resources/themes/lara-light-indigo/theme.css";
 import "primereact/resources/primereact.min.css";
 import "primeicons/primeicons.css";
 
@@ -22,20 +27,12 @@ import { ActionMenu } from "@/components/ui/ActionMenu";
 import { FilterBar } from "@/components/common/FilterBar";
 import { useFilterBarFilters } from "@/hooks/useFilterBarFilters";
 import { combineFilters } from "@/components/filters/useOptionFilter";
-import {
-  exportRecordsToExcel,
-  getAdminScreenExcelFilename,
-} from "@/utils/exportExcel";
+import { getLatestServerListMetadata } from "@/helpers/admin/serverListMode";
 import { Can } from "@/contexts/ScreenPermissionContext";
 import { useScreenAccess } from "@/contexts/screenPermission";
 
-const { encSuperAdminMaster: encSuperAdminMasters, encCompanyCreation } =
-  getEncryptedRoute();
-
-const { newPath: ENC_NEW_PATH, editPath: ENC_EDIT_PATH } = createCrudRoutePaths(
-  encSuperAdminMasters,
-  encCompanyCreation,
-);
+// Add/Edit open in a slide-over; loaded on first open only.
+const CompanyForm = lazy(() => import("./companyForm"));
 
 export default function CompanyList() {
   const { t } = useTranslation();
@@ -56,13 +53,28 @@ export default function CompanyList() {
     },
   });
 
-  const navigate = useNavigate();
+  // Add/Edit drawer: `key` bumps on every open so the form starts fresh; the
+  // form stays mounted after closing so its slide-out can play.
+  const [formDrawer, setFormDrawer] = useState<{ open: boolean; id: string | null; key: number }>({
+    open: false,
+    id: null,
+    key: 0,
+  });
+  const openFormDrawer = (id: string | null) =>
+    setFormDrawer((current) => ({ open: true, id, key: current.key + 1 }));
+  const closeFormDrawer = () => setFormDrawer((current) => ({ ...current, open: false }));
+  const [exportSlot, setExportSlot] = useState<HTMLDivElement | null>(null);
+  // Rows of the page the table is showing. On a server-paginated route the
+  // table fetches pages itself; transformServerRows reports each one here so
+  // the "on this page" stats follow it.
+  const [pageRows, setPageRows] = useState<Company[] | null>(null);
 
   const fetchCompanies = useCallback(async () => {
     setLoading(true);
     try {
       const data = await companyApi.readAll();
       setCompanies(data);
+      setPageRows(null);
     } catch {
       Swal.fire(t("common.error"), t("common.fetch_failed"), "error");
     } finally {
@@ -96,6 +108,12 @@ export default function CompanyList() {
           is_active: checked,
         });
 
+        Swal.fire({
+          icon: "success",
+          title: t("common.updated_success"),
+          timer: 1500,
+          showConfirmButton: false,
+        });
         fetchCompanies();
       } catch {
         Swal.fire(t("common.error"), t("common.update_status_failed"), "error");
@@ -136,7 +154,7 @@ export default function CompanyList() {
   const actionBodyTemplate = (row: Company) => (
     <div className="flex justify-center">
       <ActionMenu
-        onEdit={() => navigate(ENC_EDIT_PATH(row.unique_id))}
+        onEdit={() => openFormDrawer(row.unique_id)}
         onDelete={() => void handleDelete(row.unique_id)}
       />
     </div>
@@ -145,31 +163,71 @@ export default function CompanyList() {
   const indexTemplate = (_row: Company, options: { rowIndex: number }) =>
     options.rowIndex + 1;
 
+  const detailFields: DetailField<Company>[] = [
+    {
+      key: "description",
+      label: t("common.description"),
+      value: (row) => row.description,
+      full: true,
+    },
+  ];
+
+  const statRows = pageRows ?? companies;
+  const activeOnPage = statRows.filter((row) => row.is_active).length;
+  const totalCompanies =
+    getLatestServerListMetadata(companyApi)?.count ?? companies.length;
+  const statsLoading = loading && companies.length === 0;
+
   return (
-    <div className="p-3">
-      <div className="flex min-w-0 flex-wrap items-start justify-between gap-3 mb-4">
-        <div className="min-w-0 flex-1">
-          <h1 className="text-2xl font-semibold text-gray-800">
-            {t("admin.nav.company")}
-          </h1>
-          <p className="text-sm text-gray-500">
-            {t("common.manage_item_records", {
-              item: t("admin.nav.company"),
-            })}
-          </p>
-        </div>
+    <div className="p-3 sm:p-4">
+      <PageHeader
+        title={t("admin.nav.company")}
+        subtitle={t("common.manage_item_records", { item: t("admin.nav.company") })}
+        actions={
+          <>
+            <ExportSlot slotRef={setExportSlot} />
+            <Can action="add">
+              <AddButton
+                label={t("common.add_item", { item: t("admin.nav.company") })}
+                onClick={() => openFormDrawer(null)}
+              />
+            </Can>
+          </>
+        }
+      />
 
-        <Can action="add">
-          <Button
-            label={t("common.add_item", { item: t("admin.nav.company") })}
-            icon="pi pi-plus"
-            className="p-button-success"
-            onClick={() => navigate(ENC_NEW_PATH)}
-          />
-        </Can>
-      </div>
+      <StatGrid className="xl:grid-cols-3">
+        <StatCard
+          index={0}
+          icon={Building2}
+          tone="primary"
+          label={`${t("common.ui_kit.total")} · ${t("admin.nav.company")}`}
+          value={totalCompanies}
+          loading={statsLoading}
+          trend={t("common.ui_kit.across_all_pages")}
+        />
+        <StatCard
+          index={1}
+          icon={CheckCircle2}
+          tone="secondary"
+          label={t("common.ui_kit.active")}
+          value={activeOnPage}
+          loading={statsLoading}
+          trend={t("common.ui_kit.on_this_page")}
+        />
+        <StatCard
+          index={2}
+          icon={CircleSlash}
+          tone="amber"
+          label={t("common.ui_kit.inactive")}
+          value={statRows.length - activeOnPage}
+          loading={statsLoading}
+          trend={t("common.ui_kit.on_this_page")}
+          trendTone={statRows.length - activeOnPage > 0 ? "amber" : "neutral"}
+        />
+      </StatGrid>
 
-      <DataTable
+      <ExpandableDataTable<Company>
         header={
           <FilterBar
             searchValue={globalFilterValue}
@@ -193,34 +251,55 @@ export default function CompanyList() {
         stripedRows
         showGridlines
         className="p-datatable-sm"
+        emptyMessage={t("common.no_items_found", { item: t("admin.nav.company") })}
+        detailFields={detailFields}
+        documentsSlot={exportSlot}
+        transformServerRows={(rows) => {
+          setPageRows(rows as Company[]);
+          return rows;
+        }}
       >
         <Column
           header={t("common.s_no")}
           body={indexTemplate}
-          style={{ width: "80px" }}
+          style={{ width: "4.5rem" }}
         />
 
         <Column
           field="name"
           header={t("common.item_name", { item: t("admin.nav.company") })}
+          body={(row: Company) => <span className="font-semibold">{row.name}</span>}
           sortable
-          filter
-          showFilterMatchModes={false}
-          style={{ minWidth: "200px" }}
         />
 
         <Column
           header={t("common.status")}
           body={statusBodyTemplate}
-          style={{ width: "150px", textAlign: "center" }}
+          style={{ width: "7.5rem" }}
         />
 
         <Column
           header={t("common.actions")}
           body={actionBodyTemplate}
-          style={{ width: "150px", textAlign: "center" }}
+          style={{ width: "6.5rem", textAlign: "center" }}
         />
-      </DataTable>
+      </ExpandableDataTable>
+
+      {formDrawer.key > 0 && (
+        <Suspense fallback={null}>
+          <CompanyForm
+            key={formDrawer.key}
+            variant="drawer"
+            open={formDrawer.open}
+            recordId={formDrawer.id}
+            onCancel={closeFormDrawer}
+            onSaved={() => {
+              closeFormDrawer();
+              void fetchCompanies();
+            }}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

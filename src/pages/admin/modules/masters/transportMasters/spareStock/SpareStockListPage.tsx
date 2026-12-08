@@ -1,23 +1,34 @@
 import type { SpareStock } from "./types";
-import { useEffect, useState } from "react";
-import { useNavigate, useLocation } from "react-router-dom";
+import { Can } from "@/contexts/ScreenPermissionContext";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { useLocation } from "react-router-dom";
 import Swal from "@/lib/notify";
 import { confirmDeleteWithReason, withDeleteReason } from "@/utils/deleteReason";
 import { apiErrorMessage } from "@/utils/apiErrorMessage";
-import { DataTable } from "@/components/common/SafeDataTable";
 import { Column } from "primereact/column";
-import { Button } from "primereact/button";
 import { useTranslation } from "react-i18next";
 import { useCompanyProjectFilter } from "@/components/filters/useCompanyProjectFilter";
 import { useStatusFilter, combineFilters } from "@/components/filters/useOptionFilter";
 import { useFieldVisibility } from "@/hooks/useFieldVisibility";
-import { getEncryptedRoute } from "@/utils/routeCache";
-import { createCrudRoutePaths } from "@/utils/routePaths";
+import { useDebouncedValue } from "@/hooks/useDebouncedValue";
+import { FilterBar } from "@/components/common/FilterBar";
 import { adminApi } from "@/helpers/admin/registry";
 import { Switch } from "@/components/ui/switch";
 import { ActionMenu } from "@/components/ui/ActionMenu";
-import { FileText } from "lucide-react";
+import {
+  AddButton,
+  ExpandableDataTable,
+  ExportSlot,
+  PageHeader,
+  StatCard,
+  StatGrid,
+  type DetailField,
+} from "@/components/common/kit";
+import { CircleSlash, FileText, IndianRupee, PackagePlus, Receipt } from "lucide-react";
 import SpareStockSummary from "./SpareStockSummary";
+
+// Add/Edit open in a slide-over; loaded on first open only.
+const SpareStockForm = lazy(() => import("./SpareStockForm"));
 
 type InventoryTab = "summary" | "purchases";
 
@@ -37,14 +48,17 @@ const SPARE_STOCK_COLUMN_FIELDS: Record<string, string[]> = {
   document: ["document"],
 };
 
+const formatAmount = (value: unknown) => {
+  const amount = Number(value);
+  return Number.isFinite(amount)
+    ? amount.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+    : "-";
+};
+
 export default function SpareStockListPage() {
   const { t } = useTranslation();
-  const navigate = useNavigate();
   const location = useLocation();
   const restoredState = location.state as { companyUniqueId?: string; projectId?: string } | null;
-
-  const { encTransportMaster, encSpareStock } = getEncryptedRoute();
-  const { newPath, editPath } = createCrudRoutePaths(encTransportMaster, encSpareStock);
 
   const companyProject = useCompanyProjectFilter(() => {}, {
     initialCompanyId: restoredState?.companyUniqueId,
@@ -53,7 +67,7 @@ export default function SpareStockListPage() {
   const { companyId: companyUniqueId, projectId, selection } = companyProject;
   const { companies, isSuperAdmin } = selection;
 
-  const { showColumn: showCol, filterPayload } = useFieldVisibility(
+  const { showColumn: showCol } = useFieldVisibility(
     "transport-master",
     "spare-stock",
     SPARE_STOCK_COLUMN_FIELDS
@@ -66,26 +80,47 @@ export default function SpareStockListPage() {
   const [rows, setRows] = useState<SpareStock[]>([]);
   const [first, setFirst] = useState(0);
   const [rowsPerPage, setRowsPerPage] = useState(10);
+  // Server total for the paginator ("1–10 of N") — the list is server-paged.
+  const [totalRecords, setTotalRecords] = useState(0);
   const [isLoading, setIsLoading] = useState(false);
-  const [refetchTrigger, setRefetchTrigger] = useState(0);
 
-  useEffect(() => {
-    setRefetchTrigger((prev) => prev + 1);
-  }, [companyUniqueId, projectId, statusValue]);
+  // Add/Edit drawer (`key` bumps per open so the form starts fresh).
+  const [formDrawer, setFormDrawer] = useState<{ open: boolean; id: string | null; key: number }>({
+    open: false,
+    id: null,
+    key: 0,
+  });
+  const openFormDrawer = (id: string | null) =>
+    setFormDrawer((current) => ({ open: true, id, key: current.key + 1 }));
+  const closeFormDrawer = () => setFormDrawer((current) => ({ ...current, open: false }));
+  const [exportSlot, setExportSlot] = useState<HTMLDivElement | null>(null);
+  // Search box (server-side `?search=`), debounced so typing does not refetch per key.
+  const [searchText, setSearchText] = useState("");
+  const search = useDebouncedValue(searchText.trim(), 350);
+  // Only the newest request may update the table (older, slower ones are dropped).
+  const latestRequest = useRef(0);
 
   const loadRows = async (page: number, limit: number) => {
+    const requestId = ++latestRequest.current;
     setIsLoading(true);
     const params: Record<string, string> = {};
     if (companyUniqueId) params.company_id = companyUniqueId;
     if (projectId) params.project_id = projectId;
     if (statusValue) params.is_active = String(statusValue);
+    if (search) params.search = search;
 
     try {
       const response = await adminApi.spareStocks.readAllwithPaginated(page, limit, { params });
+      if (requestId !== latestRequest.current) return;
       const list = recordsOf(response);
       setRows(list);
+      setTotalRecords(
+        typeof (response as { count?: unknown })?.count === "number"
+          ? (response as { count: number }).count
+          : list.length,
+      );
     } catch { Swal.fire("Error", "Unable to load spare stock records.", "error"); }
-    finally { setIsLoading(false); }
+    finally { if (requestId === latestRequest.current) setIsLoading(false); }
   };
 
   useEffect(() => {
@@ -97,8 +132,8 @@ export default function SpareStockListPage() {
       setRows([]);
       return;
     }
-    void loadRows(first + 1, rowsPerPage);
-  }, [t, companyUniqueId, projectId, isSuperAdmin, companies.length, first, rowsPerPage, statusValue]);
+    void loadRows(first / rowsPerPage + 1, rowsPerPage);
+  }, [t, companyUniqueId, projectId, isSuperAdmin, companies.length, first, rowsPerPage, statusValue, search]);
 
   const remove = async (row: SpareStock) => {
     const reason = await confirmDeleteWithReason();
@@ -112,7 +147,6 @@ export default function SpareStockListPage() {
 
   const statusTemplate = (row: SpareStock) => {
     const updateStatus = async (value: boolean) => {
-      setRefetchTrigger((prev) => prev + 1);
       try {
         await adminApi.spareStocks.update(row.unique_id, {
           company_id_input: row.company_id,
@@ -124,12 +158,13 @@ export default function SpareStockListPage() {
           supplier: row.supplier,
           remarks: row.remarks,
           is_active: value,
-        } as any);
+        } as Record<string, unknown>);
         setRows((current) =>
           current.map((item) =>
             item.unique_id === row.unique_id ? { ...item, is_active: value } : item
           )
         );
+        Swal.fire({ icon: "success", title: t("common.updated_success"), timer: 1500, showConfirmButton: false });
       } catch (error) { Swal.fire("Error", apiErrorMessage(error, "Failed to update status."), "error"); }
     };
 
@@ -141,27 +176,48 @@ export default function SpareStockListPage() {
     );
   };
 
-  const actions = (row: SpareStock) => <div className="flex justify-center"><ActionMenu onEdit={() => navigate(editPath(row.unique_id))} onDelete={() => void remove(row)} /></div>;
+  const actions = (row: SpareStock) => <div className="flex justify-center"><ActionMenu onEdit={() => openFormDrawer(row.unique_id)} onDelete={() => void remove(row)} /></div>;
+
+  const documentLink = (row: SpareStock) =>
+    row.document ? (
+      <a
+        href={row.document}
+        target="_blank"
+        rel="noopener noreferrer"
+        title="View purchase document"
+        aria-label="View purchase document"
+        className="inline-flex items-center gap-1.5 rounded-md text-sm font-medium text-blue-600 hover:text-blue-800"
+      >
+        <FileText className="h-4 w-4" aria-hidden />
+        {t("admin.spare_stock.view_document", "View document")}
+      </a>
+    ) : null;
+
+  const detailFields: DetailField<SpareStock>[] = [
+    { key: "unit_price", label: "Unit Price", group: t("common.ui_kit.details"), value: (row) => formatAmount(row.unit_price), hidden: !showCol("unit_price") },
+    { key: "supplier", label: "Supplier", group: t("common.ui_kit.details"), value: (row) => row.supplier, hidden: !showCol("supplier") },
+    { key: "document", label: "Document", group: t("common.ui_kit.details"), value: documentLink, hidden: !showCol("document") },
+    { key: "remarks", label: t("admin.spare_stock.remarks", "Remarks"), group: t("common.ui_kit.details"), value: (row) => row.remarks, full: true },
+  ];
+
+  const activeRows = rows.filter((row) => row.is_active);
+  const receivedQty = activeRows.reduce((total, row) => total + (Number(row.received_quantity) || 0), 0);
+  const purchaseValue = activeRows.reduce((total, row) => total + (Number(row.total_amount) || 0), 0);
 
   return (
-    <div className="p-3">
-      <div className="flex min-w-0 flex-wrap items-start justify-between gap-3 mb-4">
-        <div className="min-w-0 flex-1">
-          <h1 className="text-2xl font-semibold text-gray-800 mb-1">Spare Parts Inventory</h1>
-          <p className="text-sm text-gray-500">
-            Current stock per item, and the purchase records that add to it. Issues reduce stock; returns and purchases add to it.
-          </p>
-        </div>
-
-        {activeTab === "purchases" && <div className="flex items-center gap-3">
-          <Button
-            label={t("admin.spare_stock.add")}
-            icon="pi pi-plus"
-            className="p-button-success"
-            onClick={() => navigate(newPath, { state: { companyUniqueId, projectId } })}
-          />
-        </div>}
-      </div>
+    <div className="p-3 sm:p-4">
+      <PageHeader
+        title="Spare Parts Inventory"
+        subtitle="Current stock per item, and the purchase records that add to it. Issues reduce stock; returns and purchases add to it."
+        actions={
+          <>
+            <ExportSlot slotRef={setExportSlot} />
+            {activeTab === "purchases" && (
+              <Can action="add"><AddButton label={t("admin.spare_stock.add")} onClick={() => openFormDrawer(null)} /></Can>
+            )}
+          </>
+        }
+      />
 
       <div role="tablist" aria-label="Inventory view" className="mb-4 flex gap-1 border-b border-gray-200 dark:border-gray-700">
         {([["summary", "Stock Summary"], ["purchases", "Purchases"]] as [InventoryTab, string][]).map(([tab, label]) => (
@@ -183,31 +239,99 @@ export default function SpareStockListPage() {
       </div>
 
       {activeTab === "summary" ? (
-        <SpareStockSummary companyUniqueId={companyUniqueId} projectId={projectId} companyProject={companyProject} />
+        <SpareStockSummary
+          companyUniqueId={companyUniqueId}
+          projectId={projectId}
+          companyProject={companyProject}
+          documentsSlot={exportSlot}
+        />
       ) : (
+      <>
+      <StatGrid>
+        <StatCard
+          index={0}
+          icon={Receipt}
+          tone="primary"
+          label={t("admin.spare_stock.stat_purchases", "Purchases")}
+          value={rows.length}
+          loading={isLoading && rows.length === 0}
+          trend={t("common.ui_kit.on_this_page")}
+        />
+        <StatCard
+          index={1}
+          icon={PackagePlus}
+          tone="secondary"
+          label={t("admin.spare_stock.stat_received_qty", "Received qty")}
+          value={receivedQty}
+          loading={isLoading}
+          trend={t("common.ui_kit.on_this_page")}
+        />
+        <StatCard
+          index={2}
+          icon={IndianRupee}
+          tone="blue"
+          label={t("admin.spare_stock.stat_purchase_value", "Purchase value")}
+          value={purchaseValue}
+          decimals={2}
+          loading={isLoading}
+          trend={t("common.ui_kit.on_this_page")}
+        />
+        <StatCard
+          index={3}
+          icon={CircleSlash}
+          tone="amber"
+          label={t("common.ui_kit.inactive")}
+          value={rows.length - activeRows.length}
+          loading={isLoading}
+          trend={t("common.ui_kit.on_this_page")}
+          trendTone={rows.length - activeRows.length > 0 ? "amber" : "neutral"}
+        />
+      </StatGrid>
 
-      <DataTable
+      <ExpandableDataTable<SpareStock>
         value={rows}
         dataKey="unique_id"
         lazy
         paginator
         first={first}
         rows={rowsPerPage}
+        totalRecords={totalRecords}
+        onPage={(event) => {
+          setFirst(event.first);
+          setRowsPerPage(event.rows);
+        }}
         rowsPerPageOptions={[5, 10, 25, 50]}
         loading={isLoading}
         emptyMessage="No spare stock records found."
+        header={
+          <FilterBar
+            searchValue={searchText}
+            onSearchChange={(value) => {
+              setSearchText(value);
+              setFirst(0);
+            }}
+            searchPlaceholder={t("common.search_placeholder", { item: t("admin.nav.spare_stock") })}
+          />
+        }
         filterPanel={combineFilters(companyProject, statusFilter)}
         stripedRows
         showGridlines
         className="p-datatable-sm"
+        detailFields={detailFields}
+        documentsSlot={exportSlot}
+        onRefresh={() => loadRows(first / rowsPerPage + 1, rowsPerPage)}
       >
-        <Column header="#" body={(_: any, { rowIndex }: { rowIndex: number }) => rowIndex + 1} style={{ width: "5%" }} />
+        <Column header={t("common.s_no")} body={(_: SpareStock, { rowIndex }: { rowIndex: number }) => rowIndex + 1} style={{ width: "4.5rem" }} />
 
         {showCol("item_name") && (
           <Column
             header="Item"
-            style={{ width: "25%" }}
-            body={(row: SpareStock) => `${row.item_code ?? ""} - ${row.item_name ?? ""}`}
+            body={(row: SpareStock) => (
+              <div className="min-w-0 text-right md:text-left">
+                <div className="truncate font-semibold">{row.item_name ?? ""}</div>
+                {row.item_code ? <div className="truncate text-[11.5px] text-gray-500">{row.item_code}</div> : null}
+              </div>
+            )}
           />
         )}
 
@@ -222,66 +346,47 @@ export default function SpareStockListPage() {
         {showCol("received_quantity") && (
           <Column
             header="Received Qty"
-            style={{ width: "10%" }}
-            body={(row: SpareStock) => String(row.received_quantity)}
-          />
-        )}
-
-        {showCol("unit_price") && (
-          <Column
-            header="Unit Price"
             style={{ width: "12%" }}
-            body={(row: SpareStock) => String(row.unit_price)}
+            body={(row: SpareStock) => String(row.received_quantity)}
           />
         )}
 
         {showCol("total_amount") && (
           <Column
             header="Total Amount"
-            style={{ width: "12%" }}
+            style={{ width: "14%" }}
             body={(row: SpareStock) => String(row.total_amount ?? "")}
-          />
-        )}
-
-        {showCol("supplier") && (
-          <Column
-            header="Supplier"
-            style={{ width: "20%" }}
-            body={(row: SpareStock) => row.supplier || "-"}
           />
         )}
 
         {showCol("is_active") && (
           <Column
             header="Status"
-            style={{ width: "10%" }}
+            style={{ width: "7.5rem" }}
             body={statusTemplate}
           />
         )}
-        {showCol("document") && (
-          <Column
-            header="Document"
-            style={{ width: "10%" }}
-            body={(row: SpareStock) => {
-              return row.document ? (
-                <a
-                  href={row.document}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  title="View purchase document"
-                  aria-label="View purchase document"
-                  className="inline-flex h-8 w-8 items-center justify-center rounded-md text-blue-600 hover:bg-blue-50 hover:text-blue-800 dark:hover:bg-gray-800"
-                >
-                  <FileText className="h-5 w-5" />
-                </a>
-              ) : (
-                <span className="text-gray-400 opacity-50">-</span>
-              );
+        <Column header="Actions" body={actions} style={{ width: "6.5rem", textAlign: "center" }} />
+      </ExpandableDataTable>
+      </>
+      )}
+
+      {formDrawer.key > 0 && (
+        <Suspense fallback={null}>
+          <SpareStockForm
+            key={formDrawer.key}
+            variant="drawer"
+            open={formDrawer.open}
+            recordId={formDrawer.id}
+            initialCompanyId={companyUniqueId}
+            initialProjectId={projectId}
+            onCancel={closeFormDrawer}
+            onSaved={() => {
+              closeFormDrawer();
+              void loadRows(first / rowsPerPage + 1, rowsPerPage);
             }}
           />
-        )}
-        <Column header="Actions" body={actions} style={{ width: "12%" }} />
-      </DataTable>
+        </Suspense>
       )}
     </div>
   );

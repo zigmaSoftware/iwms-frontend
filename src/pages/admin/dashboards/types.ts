@@ -127,6 +127,14 @@ export type DailyRow = {
 
 export type Ranked = { id: string; name: string; kg: number; trips?: number; collections?: number };
 
+/** A crew: the people who ran the trips together, and the staff template
+ * (or alternative template) they ran under most. */
+export type CrewRanked = Ranked & {
+  code: string | null;
+  alternative: boolean;
+  members: { id: string; name: string; role: "driver" | "operator" | "helper" }[];
+};
+
 export type ProjectRow = {
   project_id: string;
   project_name: string;
@@ -186,7 +194,7 @@ export type AdminDashboardData = {
   fleet: Fleet;
   staff: StaffSummary;
   daily: DailyRow[];
-  top: { vehicles: Ranked[]; drivers: Ranked[]; plbs: Ranked[]; wards: Ranked[] };
+  top: { vehicles: Ranked[]; drivers: Ranked[]; crews?: CrewRanked[]; plbs: Ranked[]; wards: Ranked[] };
   projects: ProjectRow[];
   masters: MasterRow[];
   generated_at: string;

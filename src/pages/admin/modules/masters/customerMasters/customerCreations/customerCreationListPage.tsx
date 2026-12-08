@@ -1,11 +1,26 @@
 import type { Customer } from "./types";
-import { createCrudRoutePaths } from "@/utils/routePaths";
-import { useEffect, useRef, useState } from "react";
-import { useNavigate, useLocation } from "react-router-dom";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { useFormDrawerState } from "@/hooks/useFormDrawerState";
+
+// Add/Edit open in the right-hand sheet; loaded on first open only.
+const CustomerCreationForm = lazy(() => import("./customerCreationForm"));
+import { useLocation } from "react-router-dom";
 import Swal from "@/lib/notify";
 import { confirmDeleteWithReason, withDeleteReason } from "@/utils/deleteReason";
 
-import { DataTable } from "@/components/common/SafeDataTable";
+import {
+  AddButton,
+  ColumnVisibilityMenu,
+  ExpandableDataTable,
+  ExportSlot,
+  PageHeader,
+  StatCard,
+  StatGrid,
+  StatusBadge,
+  useColumnVisibility,
+  type DetailField,
+} from "@/components/common/kit";
+import { CheckCircle2, CircleSlash, QrCode, Users } from "lucide-react";
 import type {
   DataTablePageEvent,
   DataTableSortEvent,
@@ -14,12 +29,11 @@ import type {
 import { Column } from "primereact/column";
 import { Button } from "primereact/button";
 
-import "primereact/resources/themes/lara-light-cyan/theme.css";
+import "primereact/resources/themes/lara-light-indigo/theme.css";
 import "primereact/resources/primereact.min.css";
 import "primeicons/primeicons.css";
 
 import { ActionMenu } from "@/components/ui/ActionMenu";
-import { getEncryptedRoute } from "@/utils/routeCache";
 import { Switch } from "@/components/ui/switch";
 import QrPreviewDialog from "@/components/common/QrPreviewDialog";
 import { useTranslation } from "react-i18next";
@@ -237,8 +251,14 @@ export default function CustomerCreationListPage() {
   const [globalFilterValue, setGlobalFilterValue] = useState("");
   const [globalSearchTerm, setGlobalSearchTerm] = useState("");
 
-  const navigate = useNavigate();
-  const { encCustomerMaster, encCustomerCreation } = getEncryptedRoute();
+  // Add/Edit open in the right-hand sheet; Edit uses the record's own
+  // company/project.
+  const { drawer, openDrawer, closeDrawer } = useFormDrawerState();
+  const [drawerScope, setDrawerScope] = useState<{ companyId?: string; projectId?: string } | null>(null);
+  const openCustomerDrawer = (id: string | null, scope?: { companyId?: string; projectId?: string }) => {
+    setDrawerScope(scope ?? null);
+    openDrawer(id);
+  };
 
   const location = useLocation();
   const restoredState = location.state as {
@@ -275,8 +295,6 @@ const qrFilter = useOptionFilter({
   onAppliedChange: resetPage,
 });
 
-  const { newPath: ENC_NEW_PATH, editPath: ENC_EDIT_PATH } =
-    createCrudRoutePaths(encCustomerMaster, encCustomerCreation);
 
   const mappedSortField =
     sortField && SORTABLE_FIELDS.has(sortField) ? sortField : undefined;
@@ -595,32 +613,20 @@ const qrFilter = useOptionFilter({
   };
 
   const header = (
-    <div className="flex flex-wrap items-center gap-3">
-      <Can action="add">
-        <Button
-          label={t("admin.customer_creation.add")}
-          icon="pi pi-plus"
-          className="p-button-success"
-          onClick={() =>
-            navigate(ENC_NEW_PATH, { state: { companyUniqueId, projectId } })
-          }
-        />
-      </Can>
-      <div className="min-w-0 flex-1">
-        <FilterBar
-          searchValue={globalFilterValue}
-          onSearchChange={onSearchValueChange}
-          searchPlaceholder={t("admin.customer_creation.search_placeholder")}
-        />
-        <input
-          ref={fileInputRef}
-          id="excelUpload"
-          type="file"
-          accept=".xlsx,.xls"
-          hidden
-          onChange={handleFileUpload}
-        />
-      </div>
+    <div className="min-w-0 flex-1">
+      <FilterBar
+        searchValue={globalFilterValue}
+        onSearchChange={onSearchValueChange}
+        searchPlaceholder={t("admin.customer_creation.search_placeholder")}
+      />
+      <input
+        ref={fileInputRef}
+        id="excelUpload"
+        type="file"
+        accept=".xlsx,.xls"
+        hidden
+        onChange={handleFileUpload}
+      />
     </div>
   );
 
@@ -723,6 +729,12 @@ const qrFilter = useOptionFilter({
               : item,
           ),
         );
+        Swal.fire({
+          icon: "success",
+          title: t("common.updated_success"),
+          timer: 1500,
+          showConfirmButton: false,
+        });
       } catch (err) {
         console.error("Status update failed:", err);
         Swal.fire("Error", "Failed to update status", "error");
@@ -767,12 +779,9 @@ const qrFilter = useOptionFilter({
     <div className="flex justify-center">
       <ActionMenu
         onEdit={() =>
-          navigate(ENC_EDIT_PATH(customer.unique_id), {
-            state: {
-              companyUniqueId:
-                customer.company_unique_id ?? customer.company_id,
-              projectId: customer.project_unique_id ?? customer.project_id,
-            },
+          openCustomerDrawer(String(customer.unique_id), {
+            companyId: (customer.company_unique_id ?? customer.company_id) as string | undefined,
+            projectId: (customer.project_unique_id ?? customer.project_id) as string | undefined,
           })
         }
         onDelete={() => void handleDelete(customer.unique_id)}
@@ -783,19 +792,150 @@ const qrFilter = useOptionFilter({
   const indexTemplate = (_: Customer, options: { rowIndex: number }) =>
     options.rowIndex + 1;
 
+  // Optional columns (Columns menu); hidden ones move into the expand panel.
+  const columnState = useColumnVisibility(
+    "customer-creations",
+    useMemo(
+      () => [
+        { key: "customer_name", label: t("admin.customer_creation.customer"), locked: true },
+        { key: "location", label: t("common.location") },
+        { key: "waste_types", label: t("common.waste_type") },
+        { key: "qr_code", label: t("admin.customer_creation.qr_label"), defaultVisible: false },
+        { key: "is_active", label: t("common.status"), locked: true },
+      ],
+      [t],
+    ),
+  );
+  const [exportSlot, setExportSlot] = useState<HTMLDivElement | null>(null);
+
+  const locationShown = columnState.isVisible("location");
+  const textOf = (value: unknown) =>
+    value === null || value === undefined ? "" : String(value);
+  const detailGroup = {
+    contact: t("admin.customer_creation.group_contact", "Contact & login"),
+    address: t("admin.customer_creation.group_address", "Address"),
+    property: t("admin.customer_creation.group_property", "Property & waste"),
+    org: t("admin.customer_creation.group_organisation", "Organisation"),
+  };
+  const detailFields: DetailField<Customer>[] = [
+    { key: "unique_id", label: "Unique ID", group: detailGroup.contact, value: (row) => row.unique_id },
+    { key: "contact_no", label: "Contact", group: detailGroup.contact, value: (row) => row.contact_no, hidden: !showCol("contact_no") },
+    { key: "username", label: "Username", group: detailGroup.contact, value: (row) => row.username },
+    { key: "email", label: "Email", group: detailGroup.contact, value: (row) => row.email },
+    { key: "app_module", label: "App module", group: detailGroup.contact, value: (row) => row.app_module },
+    { key: "id_proof", label: "ID proof", group: detailGroup.contact, value: (row) => [row.id_proof_type, row.id_no].filter(Boolean).join(" · ") },
+    {
+      key: "address",
+      label: "Address",
+      group: detailGroup.address,
+      value: (row) => [row.building_no, row.street, row.area, row.pincode].filter(Boolean).join(", "),
+      full: true,
+    },
+    { key: "state", label: t("common.state"), group: detailGroup.address, value: (row) => row.state_name, hidden: !showCol("state_name") || locationShown },
+    { key: "city", label: t("common.city"), group: detailGroup.address, value: (row) => row.city_name, hidden: !showCol("city_name") || locationShown },
+    { key: "district", label: t("common.district"), group: detailGroup.address, value: (row) => row.district_name },
+    { key: "panchayat", label: t("common.panchayat"), group: detailGroup.address, value: (row) => row.panchayat_name, hidden: !showCol("panchayat_name") || locationShown },
+    { key: "zone", label: t("common.zone"), group: detailGroup.address, value: (row) => row.zone_name, hidden: !showCol("zone_name") || locationShown },
+    { key: "ward", label: t("common.ward"), group: detailGroup.address, value: (row) => row.ward_name, hidden: !showCol("ward_name") || locationShown },
+    {
+      key: "coordinates",
+      label: `${t("common.latitude")} / ${t("common.longitude")}`,
+      group: detailGroup.address,
+      value: (row) =>
+        row.latitude || row.longitude ? `${textOf(row.latitude)}, ${textOf(row.longitude)}` : "",
+    },
+    { key: "property", label: t("admin.nav.property"), group: detailGroup.property, value: (row) => row.property_name },
+    { key: "sub_property", label: t("admin.nav.sub_property"), group: detailGroup.property, value: (row) => row.sub_property_name },
+    {
+      key: "waste_types",
+      label: t("common.waste_type"),
+      group: detailGroup.property,
+      value: (row) => row.waste_types?.map((wasteType) => wasteType.waste_type_name).join(", "),
+      hidden: !showCol("waste_types") || columnState.isVisible("waste_types"),
+    },
+    { key: "sqm", label: "Sq. m", group: detailGroup.property, value: (row) => textOf(row.sqm) },
+    { key: "water", label: "Water (LPD)", group: detailGroup.property, value: (row) => textOf(row.water_consumption_lpd) },
+    { key: "waste_kg", label: "Waste (kg/day)", group: detailGroup.property, value: (row) => textOf(row.waste_collection_kg_per_day) },
+    { key: "members", label: "Members", group: detailGroup.property, value: (row) => textOf(row.member_count) },
+    {
+      key: "bulk",
+      label: "Bulk waste generator",
+      group: detailGroup.property,
+      value: (row) =>
+        row.is_bulkwaste_generator ? <StatusBadge tone="info">{t("common.yes", "Yes")}</StatusBadge> : "",
+    },
+    {
+      key: "qr_code",
+      label: t("admin.customer_creation.qr_label"),
+      group: detailGroup.property,
+      value: (row) => qrTemplate(row),
+      hidden: !showCol("qr_code") || columnState.isVisible("qr_code"),
+    },
+    { key: "company", label: t("common.company"), group: detailGroup.org, value: (row) => row.company_name },
+    { key: "project", label: t("common.project"), group: detailGroup.org, value: (row) => row.project_name },
+  ];
+
+  const activeOnPage = customers.filter((row) => row.is_active).length;
+  const withQrOnPage = customers.filter((row) => Boolean(row.qr_code)).length;
+
   return (
     <>
-      <div className="p-3 ">
-        <div className="flex min-w-0 flex-wrap items-start justify-between gap-3 mb-4">
-          <div className="min-w-0 flex-1">
-            <h1 className="text-2xl font-semibold text-gray-800 mb-1">
-              {t("admin.customer_creation.title")}
-            </h1>
-            <p className="text-sm text-gray-500">
-              {t("admin.customer_creation.subtitle")}
-            </p>
-          </div>
-        </div>
+      <div className="p-3 sm:p-4">
+        <PageHeader
+          title={t("admin.customer_creation.title")}
+          subtitle={t("admin.customer_creation.subtitle")}
+          actions={
+            <>
+              <ExportSlot slotRef={setExportSlot} />
+              <Can action="add">
+                <AddButton
+                  label={t("admin.customer_creation.add")}
+                  onClick={() => openCustomerDrawer(null)}
+                />
+              </Can>
+            </>
+          }
+        />
+
+        <StatGrid>
+          <StatCard
+            index={0}
+            icon={Users}
+            tone="primary"
+            label={`${t("common.ui_kit.total")} · ${t("admin.customer_creation.customer")}`}
+            value={totalRecords}
+            loading={isLoading && totalRecords === 0}
+            trend={t("common.ui_kit.across_all_pages")}
+          />
+          <StatCard
+            index={1}
+            icon={CheckCircle2}
+            tone="secondary"
+            label={t("common.ui_kit.active")}
+            value={activeOnPage}
+            loading={isLoading}
+            trend={t("common.ui_kit.on_this_page")}
+          />
+          <StatCard
+            index={2}
+            icon={CircleSlash}
+            tone="amber"
+            label={t("common.ui_kit.inactive")}
+            value={customers.length - activeOnPage}
+            loading={isLoading}
+            trend={t("common.ui_kit.on_this_page")}
+            trendTone={customers.length - activeOnPage > 0 ? "amber" : "neutral"}
+          />
+          <StatCard
+            index={3}
+            icon={QrCode}
+            tone="blue"
+            label={t("admin.customer_creation.with_qr", { defaultValue: "With QR" })}
+            value={withQrOnPage}
+            loading={isLoading}
+            trend={t("common.ui_kit.on_this_page")}
+          />
+        </StatGrid>
 
         {uploadResult && uploadResult.errors.length > 0 && (
           <BulkRejectedPanel
@@ -814,7 +954,7 @@ const qrFilter = useOptionFilter({
           />
         )}
 
-        <DataTable
+        <ExpandableDataTable<Customer>
           loadExportRows={loadAllExportRows}
           value={customers}
           bulkImportable={false}
@@ -864,25 +1004,26 @@ const qrFilter = useOptionFilter({
           emptyMessage={t("admin.customer_creation.empty_message")}
           stripedRows
           showGridlines
-          fitWidth
           className="p-datatable-sm"
+          detailFields={detailFields}
+          documentsSlot={exportSlot}
+          toolbarExtras={<ColumnVisibilityMenu state={columnState} compact />}
+          onRefresh={() => setRefetchTrigger((prev) => prev + 1)}
         >
           <Column
             header={t("common.s_no")}
             body={indexTemplate}
-            style={{ width: "5%" }}
+            style={{ width: "4.5rem" }}
           />
           <Column
             field="customer_name"
             header={t("admin.customer_creation.customer")}
             sortable={SORTABLE_FIELDS.has("customer_name")}
-            style={{ width: "25%" }}
             body={(row: Customer) => (
               <StackCell
                 primary={showCol("customer_name") && row.customer_name}
                 lines={[
                   { label: "Customer ID", value: row.customer_id },
-                  { label: "Unique ID", value: row.unique_id },
                   showCol("contact_no") && {
                     icon: "pi-phone",
                     value: row.contact_no,
@@ -891,9 +1032,8 @@ const qrFilter = useOptionFilter({
               />
             )}
           />
-          {locationColumn<Customer>({
+          {locationShown && locationColumn<Customer>({
             header: t("common.location"),
-            style: { width: "16%" },
             levels: [
               showCol("state_name") && {
                 label: t("common.state"),
@@ -917,11 +1057,10 @@ const qrFilter = useOptionFilter({
               },
             ],
           })}
-          {showCol("waste_types") && (
+          {showCol("waste_types") && columnState.isVisible("waste_types") && (
             <Column
               field="waste_types"
               header={t("common.waste_type")}
-              style={{ width: "14%" }}
               body={(row: Customer) =>
                 row.waste_types?.length
                   ? row.waste_types
@@ -931,11 +1070,11 @@ const qrFilter = useOptionFilter({
               }
             />
           )}
-          {showCol("qr_code") && (
+          {showCol("qr_code") && columnState.isVisible("qr_code") && (
             <Column
               header={t("admin.customer_creation.qr_label")}
               body={qrTemplate}
-              style={{ width: "9%" }}
+              style={{ width: "6rem", textAlign: "center" }}
             />
           )}
           {showCol("is_active") && (
@@ -943,15 +1082,33 @@ const qrFilter = useOptionFilter({
               field="is_active"
               header={t("common.status")}
               body={statusTemplate}
-              style={{ width: "8%" }}
+              style={{ width: "7.5rem" }}
             />
           )}
           <Column
             header={t("common.actions")}
             body={actionTemplate}
-            style={{ textAlign: "center", width: "7%" }}
+            style={{ textAlign: "center", width: "6.5rem" }}
           />
-        </DataTable>
+        </ExpandableDataTable>
+
+        {drawer.key > 0 && (
+          <Suspense fallback={null}>
+            <CustomerCreationForm
+              key={drawer.key}
+              variant="drawer"
+              open={drawer.open}
+              recordId={drawer.id}
+              initialCompanyId={drawerScope?.companyId ?? companyUniqueId}
+              initialProjectId={drawerScope?.projectId ?? projectId}
+              onCancel={closeDrawer}
+              onSaved={() => {
+                closeDrawer();
+                setRefetchTrigger((n) => n + 1);
+              }}
+            />
+          </Suspense>
+        )}
       </div>
       <BulkUploadResultDialog
         visible={resultOpen}

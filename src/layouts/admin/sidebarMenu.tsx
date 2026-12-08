@@ -127,6 +127,7 @@ const {
   encDailyWasteComparison,
   encVehicleBreakdown,
   encTripRetripRequest,
+  encExtraCollectionRequest,
   encTripDelayReport,
   encTripWeighment,
   encTripFirstCollectionDelay,
@@ -708,6 +709,11 @@ export const scheduleOperationsItems: NavItem[] = [
         nameKey: "admin.nav.trip_retrip_request",
         path: `/${encScheduleOperations}/${encTripRetripRequest}`,
         ...permissionFor("schedule-operations", "retrip-requests"),
+      },
+      {
+        nameKey: "Extra Collection Requests",
+        path: `/${encScheduleOperations}/${encExtraCollectionRequest}`,
+        ...permissionFor("schedule-operations", "extra-collection-requests"),
       },
       {
         nameKey: "Trip Delays",

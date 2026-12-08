@@ -5,14 +5,15 @@ import type {
   VerifyPreview,
 } from "./types";
 import { breakdownReasonLabel, stopStatusLabel } from "./types";
-import { useEffect, useRef, useState } from "react";
-import { useNavigate, useLocation } from "react-router-dom";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { useLocation } from "react-router-dom";
+import { useFocusRecord } from "@/hooks/useFocusRecord";
+import { FocusRecordBanner } from "@/components/common/FocusRecordBanner";
 import Swal from "@/lib/notify";
 import i18n from "i18next";
 import { confirmDeleteWithReason, withDeleteReason } from "@/utils/deleteReason";
 import { useTranslation } from "react-i18next";
 
-import { DataTable } from "@/components/common/SafeDataTable";
 import { Column } from "primereact/column";
 import { Button } from "primereact/button";
 import { InputTextarea } from "primereact/inputtextarea";
@@ -27,13 +28,28 @@ import { ActionMenu, type ActionMenuItem } from "@/components/ui/ActionMenu";
 import { useScreenAccess } from "@/contexts/screenPermission";
 import { useCompanyProjectFilter } from "@/components/filters/useCompanyProjectFilter";
 import { combineFilters } from "@/components/filters/useOptionFilter";
-import { getEncryptedRoute } from "@/utils/routeCache";
-import { createCrudRoutePaths } from "@/utils/routePaths";
 import { api } from "@/api";
 import { vehicleBreakdownApi } from "@/helpers/admin";
 import { FilterBar } from "@/components/common/FilterBar";
 import { locationColumn } from "@/components/common/LocationColumn";
 import { StackCell } from "@/components/common/TableCells";
+import {
+  AddButton,
+  ColumnVisibilityMenu,
+  ExpandableDataTable,
+  ExportSlot,
+  PageHeader,
+  StatCard,
+  StatGrid,
+  StatusBadge as KitStatusBadge,
+  useColumnVisibility,
+  type DetailField,
+  type StatusBadgeTone,
+} from "@/components/common/kit";
+import { AlertTriangle, ArrowRightLeft, Clock, Truck } from "lucide-react";
+
+// Report/Edit open in a slide-over; loaded on first open only.
+const VehicleBreakdownForm = lazy(() => import("./vehicleBreakdownForm"));
 import {
   exportRecordsToExcel,
   getAdminScreenExcelFilename,
@@ -57,15 +73,15 @@ const SORTABLE_FIELDS = new Set(["status", "approval_status"]);
 
 /* ── Badge helpers ─────────────────────────────────────────────── */
 
-const STATUS_STYLES: Record<BreakdownStatus, string> = {
-  REPORTED: "bg-amber-100 text-amber-800",
-  REPLACEMENT_ARRANGED: "bg-blue-100 text-blue-800",
-  REJECTED: "bg-red-100 text-red-800",
+const STATUS_TONES: Record<BreakdownStatus, StatusBadgeTone> = {
+  REPORTED: "warning",
+  REPLACEMENT_ARRANGED: "info",
+  REJECTED: "danger",
 };
-const APPROVAL_STYLES: Record<ApprovalStatus, string> = {
-  PENDING: "bg-yellow-100 text-yellow-800",
-  APPROVED: "bg-green-100 text-green-800",
-  REJECTED: "bg-red-100 text-red-800",
+const APPROVAL_TONES: Record<ApprovalStatus, StatusBadgeTone> = {
+  PENDING: "warning",
+  APPROVED: "success",
+  REJECTED: "danger",
 };
 
 const statusLabel = (t: (k: string, o?: any) => string, value: string) =>
@@ -75,23 +91,20 @@ const approvalLabel = (t: (k: string, o?: any) => string, value: string) =>
 
 const StatusBadge = ({ value }: { value: BreakdownStatus }) => {
   const { t } = useTranslation();
+  // A reported breakdown is live until a replacement is arranged.
   return (
-    <span
-      className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold ${STATUS_STYLES[value] ?? "bg-gray-100 text-gray-600"}`}
-    >
+    <KitStatusBadge tone={STATUS_TONES[value] ?? "neutral"} pulse={value === "REPORTED"}>
       {statusLabel(t, value)}
-    </span>
+    </KitStatusBadge>
   );
 };
 
 const ApprovalBadge = ({ value }: { value: ApprovalStatus }) => {
   const { t } = useTranslation();
   return (
-    <span
-      className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold ${APPROVAL_STYLES[value] ?? "bg-gray-100 text-gray-600"}`}
-    >
+    <KitStatusBadge tone={APPROVAL_TONES[value] ?? "neutral"}>
       {approvalLabel(t, value)}
-    </span>
+    </KitStatusBadge>
   );
 };
 
@@ -1038,9 +1051,10 @@ function MarkRepairedDialog({
 /* ── Main Component ─────────────────────────────────────────────── */
 export default function VehicleBreakdownList() {
   const { t } = useTranslation();
-  const navigate = useNavigate();
   const { canAdd, canEdit } = useScreenAccess();
   const location = useLocation();
+  // Opened from a notification: show just that breakdown.
+  const { focusId, clearFocus } = useFocusRecord();
   const restoredState = location.state as {
     companyUniqueId?: string;
     projectId?: string;
@@ -1056,12 +1070,16 @@ export default function VehicleBreakdownList() {
   const { companyId: companyUniqueId, projectId } = companyProject;
   const { companies, isSuperAdmin } = companyProject.selection;
 
-  const { encScheduleOperations, encVehicleBreakdown } = getEncryptedRoute();
-  const { newPath, editPath } = createCrudRoutePaths(
-    encScheduleOperations,
-    encVehicleBreakdown,
-  );
-  const selectedContext = { companyUniqueId, projectId };
+  // Report/Edit drawer. `key` bumps on every open so the form starts fresh,
+  // and the form stays mounted after closing so its slide-out can play.
+  const [formDrawer, setFormDrawer] = useState<{ open: boolean; id: string | null; key: number }>({
+    open: false,
+    id: null,
+    key: 0,
+  });
+  const openFormDrawer = (id: string | null) =>
+    setFormDrawer((current) => ({ open: true, id, key: current.key + 1 }));
+  const closeFormDrawer = () => setFormDrawer((current) => ({ ...current, open: false }));
 
   const [rawRows, setRawRows] = useState<VehicleBreakdownRecord[]>([]);
   const [loading, setLoading] = useState(false);
@@ -1103,7 +1121,8 @@ export default function VehicleBreakdownList() {
       if (projectId) params.project_id = projectId;
       // Backend has NO DRF SearchFilter — it manually ORs across 6 fields
       // via `?search=` (see get_queryset() in vehicle_breakdown_viewset.py).
-      if (searchTerm.trim()) params.search = searchTerm.trim();
+      if (focusId) params.unique_id = focusId;
+      else if (searchTerm.trim()) params.search = searchTerm.trim();
       if (ordering) params.ordering = ordering;
 
       const response = await vehicleBreakdownApi.readAllwithPaginated(
@@ -1152,6 +1171,7 @@ export default function VehicleBreakdownList() {
     rowsPerPage,
     searchTerm,
     ordering,
+    focusId,
     t,
   ]);
 
@@ -1427,14 +1447,7 @@ export default function VehicleBreakdownList() {
     return (
       <div className="flex justify-center">
         <ActionMenu
-          onEdit={
-            isPending
-              ? () =>
-                  navigate(editPath(row.unique_id), {
-                    state: { record: row, ...selectedContext },
-                  })
-              : undefined
-          }
+          onEdit={isPending ? () => openFormDrawer(row.unique_id) : undefined}
           actions={extraActions}
           onDelete={
             row.approval_status !== "APPROVED"
@@ -1460,35 +1473,163 @@ export default function VehicleBreakdownList() {
     />
   );
 
+  /* ── Optional columns + Export slot in the page header ───────────── */
+  const columnState = useColumnVisibility(
+    "vehicle_breakdowns",
+    useMemo(
+      () => [
+        { key: "breakdown", label: t("admin.vehicle_breakdown.breakdown"), locked: true },
+        { key: "vehicle", label: t("admin.vehicle_breakdown.vehicle_crew"), locked: true },
+        { key: "location", label: t("common.location") },
+        { key: "reason", label: t("admin.vehicle_breakdown.reason") },
+        { key: "status", label: t("common.status"), locked: true },
+      ],
+      [t],
+    ),
+  );
+  const [exportSlot, setExportSlot] = useState<HTMLDivElement | null>(null);
+
+  type Row = (typeof rows)[number];
+  const breakdownGroup = t("admin.vehicle_breakdown.breakdown");
+  const replacementGroup = t("admin.vehicle_breakdown.replacement");
+  const approvalGroup = t("admin.vehicle_breakdown.approval_label");
+
+  /* ── Expand panel: everything not in the main row ────────────────── */
+  const detailFields: DetailField<Row>[] = [
+    { key: "trip", label: t("admin.vehicle_breakdown.trip"), group: breakdownGroup, value: (r) => r.trip_assignment_id },
+    { key: "trip_date", label: t("admin.vehicle_breakdown.trip_date"), group: breakdownGroup, value: (r) => r._trip_date },
+    { key: "panchayat", label: t("common.panchayat"), group: breakdownGroup, value: (r) => r._panchayat, hidden: columnState.isVisible("location") },
+    { key: "reason", label: t("admin.vehicle_breakdown.reason"), group: breakdownGroup, value: (r) => r._breakdown_reason, hidden: columnState.isVisible("reason") },
+    { key: "time", label: t("admin.vehicle_breakdown.view.time"), group: breakdownGroup, value: (r) => r.breakdown_time },
+    { key: "breakdown_location", label: t("common.location"), group: breakdownGroup, value: (r) => r.breakdown_location },
+    {
+      key: "coordinates",
+      label: t("admin.vehicle_breakdown.view.coordinates"),
+      group: breakdownGroup,
+      value: (r) => (r.breakdown_lat && r.breakdown_lng ? `${r.breakdown_lat}, ${r.breakdown_lng}` : null),
+    },
+    {
+      key: "weight_before",
+      label: t("admin.vehicle_breakdown.view.weight_before"),
+      group: breakdownGroup,
+      value: (r) => (r.collected_weight_before_breakdown_kg ? `${r.collected_weight_before_breakdown_kg} kg` : null),
+    },
+    {
+      key: "original_driver",
+      label: `${t("admin.vehicle_breakdown.view.original")} · ${t("admin.vehicle_breakdown.driver")}`,
+      group: breakdownGroup,
+      value: (r) => r.original_driver_detail?.name ?? r.original_driver_detail?.unique_id,
+    },
+    {
+      key: "original_operator",
+      label: `${t("admin.vehicle_breakdown.view.original")} · ${t("admin.vehicle_breakdown.operator")}`,
+      group: breakdownGroup,
+      value: (r) => r.original_operator_detail?.name ?? r.original_operator_detail?.unique_id,
+    },
+    {
+      key: "pending",
+      label: t("admin.vehicle_breakdown.view.pending_work"),
+      group: breakdownGroup,
+      value: (r) =>
+        r.pending_stops
+          ? t("admin.vehicle_breakdown.pending_counts", {
+              points: r.pending_stops.collection_points.length,
+              households: r.pending_stops.households.length,
+            })
+          : null,
+    },
+    { key: "remarks", label: t("admin.vehicle_breakdown.remarks"), group: breakdownGroup, value: (r) => r.breakdown_remarks, full: true },
+    {
+      key: "replacement_vehicle",
+      label: t("admin.vehicle_breakdown.replacement_vehicle"),
+      group: replacementGroup,
+      value: (r) => r._replacement_vehicle && <span className="text-green-700 dark:text-green-300">{r._replacement_vehicle}</span>,
+    },
+    { key: "repl_driver", label: t("admin.vehicle_breakdown.repl_driver"), group: replacementGroup, value: (r) => r._repl_driver },
+    { key: "repl_operator", label: t("admin.vehicle_breakdown.repl_operator"), group: replacementGroup, value: (r) => r._repl_operator },
+    {
+      key: "new_trip",
+      label: t("admin.vehicle_breakdown.new_trip"),
+      group: replacementGroup,
+      value: (r) => r.new_assignment_id && <span className="font-mono text-green-700 dark:text-green-300">{r.new_assignment_id}</span>,
+    },
+    { key: "approval", label: approvalGroup, group: approvalGroup, value: (r) => <ApprovalBadge value={r.approval_status} /> },
+    { key: "approved_by", label: t("admin.vehicle_breakdown.view.approved_by"), group: approvalGroup, value: (r) => r.approved_by_detail?.name ?? r.approved_by },
+    { key: "approved_at", label: t("admin.vehicle_breakdown.view.approved_at"), group: approvalGroup, value: (r) => r.approved_at },
+    { key: "rejected_reason", label: t("admin.vehicle_breakdown.view.rejected_reason"), group: approvalGroup, value: (r) => r.rejection_remarks, tone: "danger" },
+    { key: "created_at", label: t("common.created_at"), group: approvalGroup, value: (r) => r.created_at },
+  ];
+
+  /* ── Stats (page-only counts are labelled "On this page") ────────── */
+  const pendingOnPage = rawRows.filter((r) => r.approval_status === "PENDING").length;
+  const arrangedOnPage = rawRows.filter((r) => r.status === "REPLACEMENT_ARRANGED").length;
+  const underBreakdownOnPage = rawRows.filter((r) => r.status !== "REJECTED" && !r.repaired_at).length;
+
   /* ════════════════════════════════════════════════════════════════
       RENDER
   ════════════════════════════════════════════════════════════════ */
   return (
-    <div className="p-3">
-      {/* Title row */}
-      <div className="mb-6 flex min-w-0 flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0 flex-1">
-          <h1 className="text-2xl font-semibold text-gray-800">
-            {t("admin.vehicle_breakdown.title")}
-          </h1>
-          <p className="text-sm text-gray-500">
-            {t("admin.vehicle_breakdown.subtitle")}
-          </p>
-        </div>
-        <div className="flex flex-shrink-0 flex-wrap items-center gap-2">
-          {canAdd && (
-            <Button
-              label={t("admin.vehicle_breakdown.report_breakdown")}
-              icon="pi pi-plus"
-              className="p-button-success p-button-sm"
-              onClick={() => navigate(newPath, { state: selectedContext })}
-            />
-          )}
-        </div>
-      </div>
+    <div className="p-3 sm:p-4">
+      <PageHeader
+        title={t("admin.vehicle_breakdown.title")}
+        subtitle={t("admin.vehicle_breakdown.subtitle")}
+        actions={
+          <>
+            <ExportSlot slotRef={setExportSlot} />
+            {canAdd && (
+              <AddButton
+                label={t("admin.vehicle_breakdown.report_breakdown")}
+                onClick={() => openFormDrawer(null)}
+              />
+            )}
+          </>
+        }
+      />
 
-      {/* DataTable */}
-      <DataTable
+      <FocusRecordBanner recordId={focusId} onClear={clearFocus} />
+
+      <StatGrid>
+        <StatCard
+          index={0}
+          icon={Truck}
+          tone="primary"
+          label={`${t("common.ui_kit.total")} · ${t("admin.vehicle_breakdown.title")}`}
+          value={totalRecords}
+          loading={loading && totalRecords === 0}
+          trend={t("common.ui_kit.across_all_pages")}
+        />
+        <StatCard
+          index={1}
+          icon={Clock}
+          tone="amber"
+          label={t("admin.vehicle_breakdown.stats.awaiting_approval", "Awaiting approval")}
+          value={pendingOnPage}
+          loading={loading}
+          trend={t("common.ui_kit.on_this_page")}
+          trendTone={pendingOnPage > 0 ? "amber" : "neutral"}
+        />
+        <StatCard
+          index={2}
+          icon={ArrowRightLeft}
+          tone="blue"
+          label={t("admin.vehicle_breakdown.status.REPLACEMENT_ARRANGED", { defaultValue: "Replacement arranged" })}
+          value={arrangedOnPage}
+          loading={loading}
+          trend={t("common.ui_kit.on_this_page")}
+        />
+        <StatCard
+          index={3}
+          icon={AlertTriangle}
+          tone="red"
+          label={t("admin.vehicle_breakdown.under_breakdown")}
+          value={underBreakdownOnPage}
+          loading={loading}
+          trend={t("common.ui_kit.on_this_page")}
+          trendTone={underBreakdownOnPage > 0 ? "red" : "neutral"}
+        />
+      </StatGrid>
+
+      <ExpandableDataTable<Row>
         loadExportRows={loadAllExportRows}
         value={rows}
         dataKey="unique_id"
@@ -1507,52 +1648,40 @@ export default function VehicleBreakdownList() {
         filterPanel={combineFilters(companyProject)}
         stripedRows
         showGridlines
-        fitWidth
         className="p-datatable-sm"
         emptyMessage={t("admin.vehicle_breakdown.empty")}
+        detailFields={detailFields}
+        documentsSlot={exportSlot}
+        toolbarExtras={<ColumnVisibilityMenu state={columnState} compact />}
+        onRefresh={() => loadRows(first / rowsPerPage + 1, rowsPerPage)}
       >
         <Column
           header={t("common.s_no")}
-          body={(_: any, { rowIndex }: any) => rowIndex + 1}
-          style={{ width: "4%" }}
+          body={(_: Row, { rowIndex }: { rowIndex: number }) => rowIndex + 1}
+          style={{ width: "4.5rem" }}
         />
         <Column
           field="unique_id"
           header={t("admin.vehicle_breakdown.breakdown")}
-          style={{ width: "19%" }}
-          body={(r: any) => (
+          body={(r: Row) => (
             <StackCell
-              primary={r.unique_id}
-              lines={[
-                { label: t("admin.vehicle_breakdown.trip"), value: r.trip_assignment_id },
-                { icon: "pi-calendar", value: r._trip_date },
-                r.new_assignment_id
-                  ? {
-                      label: t("admin.vehicle_breakdown.new_trip"),
-                      value: (
-                        <span className="font-mono text-green-700">
-                          {r.new_assignment_id}
-                        </span>
-                      ),
-                    }
-                  : null,
-              ]}
+              primary={<span className="font-semibold">{r.unique_id}</span>}
+              lines={[{ icon: "pi-calendar", value: r._trip_date }]}
             />
           )}
         />
-        {locationColumn<(typeof rows)[number]>({
-          header: t("common.location"),
-          style: { width: "14%" },
-          levels: [{ label: t("common.panchayat"), value: (r) => r._panchayat }],
-        })}
+        {columnState.isVisible("location") &&
+          locationColumn<Row>({
+            header: t("common.location"),
+            levels: [{ label: t("common.panchayat"), value: (r) => r._panchayat }],
+          })}
         <Column
           field="_breakdown_vehicle"
           header={t("admin.vehicle_breakdown.vehicle_crew")}
-          style={{ width: "21%" }}
-          body={(r: any) => (
+          body={(r: Row) => (
             <StackCell
               primary={
-                <span className="text-red-700" title={t("admin.vehicle_breakdown.broken_vehicle")}>
+                <span className="text-red-700 dark:text-red-400" title={t("admin.vehicle_breakdown.broken_vehicle")}>
                   {r._breakdown_vehicle}
                 </span>
               }
@@ -1560,40 +1689,34 @@ export default function VehicleBreakdownList() {
                 {
                   label: t("admin.vehicle_breakdown.replacement"),
                   value: r._replacement_vehicle && (
-                    <span className="font-semibold text-green-700">
+                    <span className="font-semibold text-green-700 dark:text-green-300">
                       {r._replacement_vehicle}
                     </span>
                   ),
                 },
-                { label: t("admin.vehicle_breakdown.repl_driver"), value: r._repl_driver },
-                { label: t("admin.vehicle_breakdown.repl_operator"), value: r._repl_operator },
               ]}
             />
           )}
         />
-        <Column
-          field="_breakdown_reason"
-          header={t("admin.vehicle_breakdown.reason")}
-          style={{ width: "18%" }}
-          body={(r: any) => r._breakdown_reason}
-        />
+        {columnState.isVisible("reason") && (
+          <Column
+            field="_breakdown_reason"
+            header={t("admin.vehicle_breakdown.reason")}
+            body={(r: Row) => r._breakdown_reason}
+          />
+        )}
         <Column
           field="status"
           header={t("common.status")}
           sortable
-          style={{ width: "17%" }}
-          body={(r: VehicleBreakdownRecord) => (
+          style={{ width: "11rem" }}
+          body={(r: Row) => (
             <div className="flex flex-col items-start gap-1">
               <StatusBadge value={r.status} />
-              <ApprovalBadge value={r.approval_status} />
               {r.status === "REJECTED" ? null : r.repaired_at ? (
-                <span className="rounded-full bg-green-100 px-2 py-0.5 text-xs font-medium text-green-800">
-                  {t("admin.vehicle_breakdown.repaired")}
-                </span>
+                <KitStatusBadge tone="success">{t("admin.vehicle_breakdown.repaired")}</KitStatusBadge>
               ) : (
-                <span className="rounded-full bg-red-100 px-2 py-0.5 text-xs font-medium text-red-800">
-                  {t("admin.vehicle_breakdown.under_breakdown")}
-                </span>
+                <KitStatusBadge tone="danger">{t("admin.vehicle_breakdown.under_breakdown")}</KitStatusBadge>
               )}
             </div>
           )}
@@ -1601,9 +1724,27 @@ export default function VehicleBreakdownList() {
         <Column
           header={t("common.actions")}
           body={actionTemplate}
-          style={{ width: "7%" }}
+          style={{ width: "6.5rem", textAlign: "center" }}
         />
-      </DataTable>
+      </ExpandableDataTable>
+
+      {formDrawer.key > 0 && (
+        <Suspense fallback={null}>
+          <VehicleBreakdownForm
+            key={formDrawer.key}
+            variant="drawer"
+            open={formDrawer.open}
+            recordId={formDrawer.id}
+            initialCompanyId={companyUniqueId}
+            initialProjectId={projectId}
+            onCancel={closeFormDrawer}
+            onSaved={() => {
+              closeFormDrawer();
+              void loadRows(first / rowsPerPage + 1, rowsPerPage);
+            }}
+          />
+        </Suspense>
+      )}
 
       {/* View Dialog */}
       {viewTarget && (

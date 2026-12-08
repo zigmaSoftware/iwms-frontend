@@ -6,7 +6,15 @@ import Swal from "@/lib/notify";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 
-import { Button } from "primereact/button";
+import { ArrowLeft, Building2, Home, MapPin, Scale } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import {
+  PageHeader,
+  StatCard,
+  StatGrid,
+  StatusBadge,
+  type StatusBadgeTone,
+} from "@/components/common/kit";
 import { DataTable } from "@/components/common/SafeDataTable";
 import { Column } from "primereact/column";
 
@@ -14,6 +22,7 @@ import { dailyTripHouseholdCollectionApi, dailyTripLogApi } from "@/helpers/admi
 import { normalizeList } from "@/utils/forms";
 import { formatCollectionTime } from "./collectionTime";
 import { formatTimeOnly } from "@/utils/formatTime";
+import { FilterBar } from "@/components/common/FilterBar";
 
 const extractError = (error: any): string | null => {
   const data = error?.response?.data;
@@ -96,15 +105,18 @@ const normalizeHouseholdRows = (rows: any[]): NonNullable<DailyTripLogRecord["ho
     .filter((row) => row.unique_id || row.customer_name || row.customer_unique_id);
 
 const SectionLabel = ({ children }: { children: React.ReactNode }) => (
-  <p className="text-xs font-semibold uppercase tracking-wide text-gray-400 mb-2">{children}</p>
+  <p className="mb-2 text-[10.5px] font-bold uppercase tracking-[0.08em] text-green-700 dark:text-green-300">{children}</p>
 );
 
 const InfoRow = ({ label, value }: { label: string; value?: string | number | null }) => (
-  <div className="flex gap-2 text-sm">
-    <span className="text-gray-500 w-40 shrink-0">{label}</span>
-    <span className="font-medium text-gray-800">{value ?? "-"}</span>
+  <div className="flex min-w-0 gap-2 text-[13px]">
+    <span className="w-36 shrink-0 text-gray-500 dark:text-gray-400">{label}</span>
+    <span className="min-w-0 break-words font-semibold text-gray-900 dark:text-gray-100">{value ?? "-"}</span>
   </div>
 );
+
+/* Card shell shared by the summary blocks and the stop tables. */
+const CARD_CLASS = "rounded-xl border border-border bg-card p-4";
 
 const WasteChips = ({ items }: { items?: WasteTypeBreakdownItem[] }) => {
   if (!items || items.length === 0) return <span className="text-xs text-gray-400">—</span>;
@@ -128,6 +140,9 @@ const WasteChips = ({ items }: { items?: WasteTypeBreakdownItem[] }) => {
 // Name each photo by its waste type ("Wet Waste"), or "Evidence" for a
 // Not Available / Collect Later photo; otherwise fall back to a number.
 const imageLabel = (image: TripLogCaptureImage, index: number, total: number, t: TFunction): string => {
+  // Secondary-bin stops: before / after photos of the bin.
+  if (image.image_type === "before") return t("admin.daily_trip_log.before");
+  if (image.image_type === "after") return t("admin.daily_trip_log.after");
   if (image.waste_type_name) return String(image.waste_type_name);
   if (image.image_type === "status_evidence") return t("admin.daily_trip_log.evidence");
   return total === 1 ? t("admin.daily_trip_log.view_image") : t("admin.daily_trip_log.image_number", { number: index + 1 });
@@ -255,16 +270,17 @@ const mapImagesToCollections = (
   return result;
 };
 
-const STATUS_STYLES: Record<string, string> = {
-  Draft: "bg-gray-100 text-gray-700",
-  Submitted: "bg-blue-100 text-blue-800",
-  Verified: "bg-green-100 text-green-800",
+const STATUS_TONES: Record<string, StatusBadgeTone> = {
+  Draft: "neutral",
+  Submitted: "info",
+  Unverified: "warning",
+  Verified: "success",
 };
 
-const COLLECTION_STATUS_STYLES: Record<string, string> = {
-  "Not Started": "bg-red-50 text-red-600",
-  "In Progress": "bg-yellow-50 text-yellow-700",
-  "Completed": "bg-green-100 text-green-700",
+const COLLECTION_STATUS_TONES: Record<string, StatusBadgeTone> = {
+  "Not Started": "danger",
+  "In Progress": "info",
+  Completed: "success",
 };
 
 const TripStatusText = ({ value }: { value?: string }) => {
@@ -275,48 +291,42 @@ const TripStatusText = ({ value }: { value?: string }) => {
 };
 
 const Badge = ({ value }: { value?: string }) => (
-  <span
-    className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-      STATUS_STYLES[value ?? ""] ?? "bg-gray-100 text-gray-600"
-    }`}
-  >
+  <StatusBadge tone={STATUS_TONES[value ?? ""] ?? "neutral"}>
     <TripStatusText value={value} />
-  </span>
+  </StatusBadge>
 );
 
-const CollectionStatusBadge = ({ value }: { value?: string }) => (
-  <span
-    className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-      COLLECTION_STATUS_STYLES[value ?? ""] ?? "bg-gray-100 text-gray-500"
-    }`}
-  >
+const CollectionStatusBadge = ({ value, live = false }: { value?: string; live?: boolean }) => (
+  <StatusBadge tone={COLLECTION_STATUS_TONES[value ?? ""] ?? "neutral"} pulse={live}>
     <TripStatusText value={value} />
-  </span>
+  </StatusBadge>
 );
 
-const STOP_STATUS_STYLES: Record<string, string> = {
-  Pending: "bg-gray-100 text-gray-700",
-  Collected: "bg-green-100 text-green-800",
-  Skipped: "bg-red-100 text-red-800",
-  "In Progress": "bg-yellow-100 text-yellow-800",
-  Missed: "bg-red-100 text-red-800",
-  "Not Available": "bg-red-100 text-red-800",
-  "Collect Later": "bg-orange-100 text-orange-800",
+const STOP_STATUS_TONES: Record<string, StatusBadgeTone> = {
+  Pending: "neutral",
+  Collected: "success",
+  Skipped: "warning",
+  "In Progress": "info",
+  Missed: "danger",
+  "Not Available": "danger",
+  "Collect Later": "warning",
 };
 
 const StopStatusBadge = ({ value }: { value?: string }) => (
-  <span
-    className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-      STOP_STATUS_STYLES[value ?? ""] ?? "bg-gray-100 text-gray-600"
-    }`}
-  >
+  <StatusBadge tone={STOP_STATUS_TONES[value ?? ""] ?? "neutral"} pulse={value === "In Progress"}>
     <TripStatusText value={value} />
-  </span>
+  </StatusBadge>
 );
 
 /* ─────────────────────────────────────────────────────
    Daily Trip Log — detailed report page (single trip)
 ───────────────────────────────────────────────────── */
+/** Case-insensitive "contains" over a few text values of a row. */
+const rowMatches = (term: string, ...values: unknown[]) => {
+  const needle = term.trim().toLowerCase();
+  return !needle || values.some((value) => String(value ?? "").toLowerCase().includes(needle));
+};
+
 export default function DailyTripLogReportPage() {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -328,6 +338,10 @@ export default function DailyTripLogReportPage() {
 
   const [row, setRow] = useState<DailyTripLogRecord | null>(null);
   const [loading, setLoading] = useState(true);
+  // Per-table search boxes (rows are already loaded; filtered in the browser).
+  const [hhQuery, setHhQuery] = useState("");
+  const [bulkQuery, setBulkQuery] = useState("");
+  const [cpQuery, setCpQuery] = useState("");
 
   useEffect(() => {
     if (!id) return;
@@ -368,14 +382,17 @@ export default function DailyTripLogReportPage() {
   }, [id, t]);
 
   if (loading) {
-    return <div className="p-6 text-sm text-gray-500">{t("admin.daily_trip_log.loading_report")}</div>;
+    return <div className="p-6 text-sm text-gray-500 dark:text-gray-400">{t("admin.daily_trip_log.loading_report")}</div>;
   }
 
   if (!row) {
     return (
-      <div className="p-3">
-        <p className="text-sm text-gray-500 mb-4">{t("admin.daily_trip_log.not_found")}</p>
-        <Button label={t("admin.daily_trip_log.back_to_list")} icon="pi pi-arrow-left" onClick={() => navigate(listPath)} />
+      <div className="p-3 sm:p-4">
+        <p className="mb-4 text-sm text-gray-500 dark:text-gray-400">{t("admin.daily_trip_log.not_found")}</p>
+        <Button type="button" variant="outline" className="rounded-lg" onClick={() => navigate(listPath)}>
+          <ArrowLeft className="h-4 w-4" aria-hidden />
+          {t("admin.daily_trip_log.back_to_list")}
+        </Button>
       </div>
     );
   }
@@ -411,28 +428,79 @@ export default function DailyTripLogReportPage() {
         : [];
   const wardNames = wardSource.map((ward: any) => ward?.ward_name).filter(Boolean).join(", ");
   const householdImages = mapImagesToCollections(hhCollections, row.capture_images);
+  // Trip is live while collection is in progress, or started but not ended.
+  const isLive =
+    row.collection_status === "In Progress" ||
+    (Boolean(row.actual_start_time) && !row.actual_end_time);
+  const householdCollected = householdCollections.filter((hh) => hh.is_collected).length;
+  const bulkCollected = bulkWasteGeneratorCollections.filter((hh) => hh.is_collected).length;
+  const cpCollected = cps.filter((cp) => cp.is_collected).length;
   const collectionPointImages = mapImagesToCollections(
     cps.map((cp) => ({ ...cp, unique_id: cp._row_key })),
     row.capture_images,
   );
 
   return (
-    <div className="p-3">
-      {/* Header */}
-      <div className="mb-6 flex items-start justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-semibold text-gray-800">{t("admin.daily_trip_log.report_title")}</h1>
-          <p className="text-sm text-gray-500">{row.unique_id}</p>
-        </div>
-        <div className="flex items-center gap-2">
-          <Badge value={row.log_status} />
-          <CollectionStatusBadge value={row.collection_status} />
-        </div>
-      </div>
+    <div className="p-3 sm:p-4">
+      <PageHeader
+        title={t("admin.daily_trip_log.report_title")}
+        subtitle={
+          <span className="inline-flex flex-wrap items-center gap-2">
+            <span>{row.unique_id}</span>
+            <Badge value={row.log_status} />
+            <CollectionStatusBadge value={row.collection_status} live={isLive} />
+          </span>
+        }
+        actions={
+          <Button type="button" variant="outline" className="h-9 rounded-lg" onClick={() => navigate(listPath)}>
+            <ArrowLeft className="h-4 w-4" aria-hidden />
+            {t("admin.daily_trip_log.back_to_list")}
+          </Button>
+        }
+      />
+
+      <StatGrid>
+        <StatCard
+          index={0}
+          icon={Scale}
+          tone="primary"
+          label={t("admin.daily_trip_log.total_weight")}
+          value={overallTotal}
+          decimals={2}
+          suffix=" kg"
+        />
+        <StatCard
+          index={1}
+          icon={MapPin}
+          tone="blue"
+          label={t("admin.daily_trip_log.collection_points")}
+          value={cpCollected}
+          trend={t("admin.daily_trip_log.report_stat_of_total", "of {{total}} collected", { total: cps.length })}
+          trendTone={cps.length > 0 && cpCollected < cps.length ? "amber" : "neutral"}
+        />
+        <StatCard
+          index={2}
+          icon={Home}
+          tone="secondary"
+          label={t("admin.daily_trip_log.household_collections")}
+          value={householdCollected}
+          trend={t("admin.daily_trip_log.report_stat_of_total", "of {{total}} collected", { total: householdCollections.length })}
+          trendTone={householdCollections.length > 0 && householdCollected < householdCollections.length ? "amber" : "neutral"}
+        />
+        <StatCard
+          index={3}
+          icon={Building2}
+          tone="amber"
+          label={t("admin.daily_trip_log.bulk_waste_generator")}
+          value={bulkCollected}
+          trend={t("admin.daily_trip_log.report_stat_of_total", "of {{total}} collected", { total: bulkWasteGeneratorCollections.length })}
+          trendTone={bulkWasteGeneratorCollections.length > 0 && bulkCollected < bulkWasteGeneratorCollections.length ? "amber" : "neutral"}
+        />
+      </StatGrid>
 
       {/* Trip / Location / Staff summary */}
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-3 mb-6">
-        <div className="rounded-xl border p-4">
+      <div className="mb-4 grid grid-cols-1 gap-3.5 sm:mb-5 lg:grid-cols-3">
+        <div className={CARD_CLASS}>
           <SectionLabel>{t("admin.daily_trip_log.trip_details")}</SectionLabel>
           <div className="flex flex-col gap-1.5">
             <InfoRow label={t("admin.daily_trip_log.trip_assignment")} value={row.trip_assignment?.display_code ?? row.trip_assignment_id} />
@@ -445,7 +513,7 @@ export default function DailyTripLogReportPage() {
           </div>
         </div>
 
-        <div className="rounded-xl border p-4">
+        <div className={CARD_CLASS}>
           <SectionLabel>{t("common.location")}</SectionLabel>
           <div className="flex flex-col gap-1.5">
             <InfoRow label={t("common.district")} value={row.location?.district} />
@@ -456,7 +524,7 @@ export default function DailyTripLogReportPage() {
           </div>
         </div>
 
-        <div className="rounded-xl border p-4">
+        <div className={CARD_CLASS}>
           <SectionLabel>{t("admin.daily_trip_log.staff")}</SectionLabel>
           {st?.base ? (
             <div className="flex flex-col gap-1.5">
@@ -464,7 +532,7 @@ export default function DailyTripLogReportPage() {
               <InfoRow label={t("admin.daily_trip_log.operator")} value={st.base.operator?.employee_name} />
               {st.alt && (
                 <>
-                  <p className="text-xs text-orange-500 mt-1">{t("admin.daily_trip_log.alt_template")}: {st.alt.display_code}</p>
+                  <p className="mt-1 text-xs font-semibold text-amber-700 dark:text-amber-300">{t("admin.daily_trip_log.alt_template")}: {st.alt.display_code}</p>
                   <InfoRow label={t("admin.daily_trip_log.driver")} value={st.alt.driver?.employee_name} />
                   <InfoRow label={t("admin.daily_trip_log.operator")} value={st.alt.operator?.employee_name} />
                 </>
@@ -480,31 +548,33 @@ export default function DailyTripLogReportPage() {
       </div>
 
       {/* Totals */}
-      <div className="rounded-xl border p-4 mb-6 flex flex-wrap items-center gap-6">
-        <div>
-          <p className="text-xs text-gray-400 uppercase tracking-wide">{t("admin.daily_trip_log.total_weight")}</p>
-          <p className="text-xl font-bold text-gray-900">{overallTotal.toFixed(2)} kg</p>
+      {wasteTypeBreakdown.length > 0 && (
+        <div className={`${CARD_CLASS} mb-4 sm:mb-5`}>
+          <SectionLabel>{t("admin.daily_trip_log.waste_breakdown")}</SectionLabel>
+          <WasteChips items={wasteTypeBreakdown} />
         </div>
-        {wasteTypeBreakdown.length > 0 && (
-          <div>
-            <p className="text-xs text-gray-400 uppercase tracking-wide mb-1">{t("admin.daily_trip_log.waste_breakdown")}</p>
-            <WasteChips items={wasteTypeBreakdown} />
-          </div>
-        )}
-      </div>
+      )}
 
       {/* Collection Points AND Household/Bulk Collections — displayed when data exists */}
       {/* Household Collections */}
       {householdCollections.length > 0 && (
-        <div className="mb-6">
+        <div className={`${CARD_CLASS} mb-4 sm:mb-5`}>
           <SectionLabel>
             {t("admin.daily_trip_log.household_collections")}
-            <span className="ml-1 normal-case font-normal text-gray-400">
+            <span className="ml-1 font-medium normal-case tracking-normal text-gray-400">
               — {t("admin.daily_trip_log.collected_of_total", { collected: householdCollections.filter((hh) => hh.is_collected).length, total: householdCollections.length })}
             </span>
           </SectionLabel>
           <DataTable
-            value={householdCollections}
+            value={householdCollections.filter((item: any) => rowMatches(hhQuery, item.customer_name, item.customer_unique_id, item.status, item.sequence))}
+            toolbar="modern"
+            header={
+              <FilterBar
+                searchValue={hhQuery}
+                onSearchChange={setHhQuery}
+                searchPlaceholder={t("common.search_placeholder")}
+              />
+            }
             dataKey="unique_id"
             className="p-datatable-sm"
             fitWidth
@@ -549,15 +619,23 @@ export default function DailyTripLogReportPage() {
       )}
       {/* Bulk Waste Generator Collections */}
       {bulkWasteGeneratorCollections.length > 0 && (
-        <div className="mb-6">
+        <div className={`${CARD_CLASS} mb-4 sm:mb-5`}>
           <SectionLabel>
             {t("admin.daily_trip_log.bulk_waste_generator")}
-            <span className="ml-1 normal-case font-normal text-gray-400">
+            <span className="ml-1 font-medium normal-case tracking-normal text-gray-400">
               — {t("admin.daily_trip_log.collected_of_total", { collected: bulkWasteGeneratorCollections.filter((hh) => hh.is_collected).length, total: bulkWasteGeneratorCollections.length })}
             </span>
           </SectionLabel>
           <DataTable
-            value={bulkWasteGeneratorCollections}
+            value={bulkWasteGeneratorCollections.filter((item: any) => rowMatches(bulkQuery, item.customer_name, item.customer_unique_id, item.status, item.sequence))}
+            toolbar="modern"
+            header={
+              <FilterBar
+                searchValue={bulkQuery}
+                onSearchChange={setBulkQuery}
+                searchPlaceholder={t("common.search_placeholder")}
+              />
+            }
             dataKey="unique_id"
             className="p-datatable-sm"
             fitWidth
@@ -602,17 +680,25 @@ export default function DailyTripLogReportPage() {
       )}
       {/* Collection Points */}
       {cps.length > 0 && (
-        <div className="mb-6">
+        <div className={`${CARD_CLASS} mb-4 sm:mb-5`}>
           <SectionLabel>
             {t("admin.daily_trip_log.collection_points")}
             {cps.length > 0 && (
-              <span className="ml-1 normal-case font-normal text-gray-400">
+              <span className="ml-1 font-medium normal-case tracking-normal text-gray-400">
                 — {t("admin.daily_trip_log.collected_of_total", { collected: cps.filter((cp) => cp.is_collected).length, total: cps.length })}
               </span>
             )}
           </SectionLabel>
           <DataTable
-            value={cps}
+            value={cps.filter((item: any) => rowMatches(cpQuery, item.cp_name, item.status, item.sequence))}
+            toolbar="modern"
+            header={
+              <FilterBar
+                searchValue={cpQuery}
+                onSearchChange={setCpQuery}
+                searchPlaceholder={t("common.search_placeholder")}
+              />
+            }
             dataKey="_row_key"
             className="p-datatable-sm"
             fitWidth
@@ -670,14 +756,6 @@ export default function DailyTripLogReportPage() {
         </div>
       )}
 
-      <div className="mt-6">
-        <Button
-          label={t("admin.daily_trip_log.back_to_list")}
-          icon="pi pi-arrow-left"
-          className="p-button-outlined p-button-sm"
-          onClick={() => navigate(listPath)}
-        />
-      </div>
     </div>
   );
 }

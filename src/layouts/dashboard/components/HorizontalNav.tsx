@@ -11,10 +11,10 @@ export function HorizontalNav() {
   const isItemActive = useDashboardActiveNav();
   const { items } = useDashboardMenuItems();
 
-  // Rendered inside the header's glass capsule: flat items, the active one a
-  // teal pill.
+  // Flat tabs in the top bar; the active one gets tinted text and an
+  // underline along the bar's bottom edge.
   return (
-    <nav className="hidden items-center gap-1 lg:flex">
+    <nav className="hidden h-full items-stretch gap-1 lg:flex" aria-label="Dashboard">
       {items.map((item) => {
         const isActive = isItemActive(item);
 
@@ -22,11 +22,14 @@ export function HorizontalNav() {
           <Link
             key={item.url}
             to={item.url}
+            aria-current={isActive ? "page" : undefined}
             className={cn(
-              "group flex h-8 items-center gap-2 rounded-lg px-3 text-sm font-medium transition-colors duration-200",
+              "group relative flex items-center gap-2 px-3 text-sm font-medium transition-colors duration-200",
+              "after:absolute after:inset-x-2 after:bottom-0 after:h-0.5 after:rounded-full after:transition-colors",
+              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
               isActive
-                ? "bg-linear-to-r from-green-500 to-green-600 font-semibold text-white shadow-[0_6px_16px_-6px_rgba(13,148,136,0.6)] dark:from-green-400 dark:to-green-500 dark:text-green-950"
-                : "text-gray-600 hover:bg-white/80 hover:text-green-700 dark:text-gray-300 dark:hover:bg-white/[0.06] dark:hover:text-green-300",
+                ? "font-semibold text-green-700 after:bg-green-600 dark:text-green-300 dark:after:bg-green-400"
+                : "text-gray-600 after:bg-transparent hover:text-gray-900 hover:after:bg-gray-200 dark:text-gray-300 dark:hover:text-white dark:hover:after:bg-white/15",
             )}
           >
             <item.icon

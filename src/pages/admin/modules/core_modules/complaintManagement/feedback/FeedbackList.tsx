@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { CheckCircle2, MessageSquareText, Star, XCircle } from "lucide-react";
 import Swal from "@/lib/notify";
-import { DataTable } from "@/components/common/SafeDataTable";
 import { Column } from "primereact/column";
 import type {
   DataTablePageEvent,
@@ -13,10 +14,21 @@ import { combineFilters } from "@/components/filters/useOptionFilter";
 import { complaintFeedbackApi } from "@/features/complaintTicketing/api";
 import type { ComplaintFeedback } from "@/features/complaintTicketing/types";
 import { asArray, errorText, formatDateTime, yesNo } from "../utils";
+import { StackCell } from "@/components/common/TableCells";
+import {
+  ExpandableDataTable,
+  ExportSlot,
+  PageHeader,
+  StatCard,
+  StatGrid,
+  StatusBadge,
+  type DetailField,
+} from "@/components/common/kit";
 
 const SORTABLE_FIELDS = new Set(["rating", "submitted_at"]);
 
 export default function FeedbackList() {
+  const { t } = useTranslation();
   const [rows, setRows] = useState<ComplaintFeedback[]>([]);
   const [totalRecords, setTotalRecords] = useState(0);
   const [first, setFirst] = useState(0);
@@ -107,17 +119,70 @@ export default function FeedbackList() {
       sheetName,
     );
 
+  const [exportSlot, setExportSlot] = useState<HTMLDivElement | null>(null);
+
+  const detailGroup = t("common.ui_kit.details");
+  const detailFields: DetailField<ComplaintFeedback>[] = [
+    { key: "feedback_text", label: "Feedback", group: detailGroup, full: true, value: (row) => row.feedback_text },
+    { key: "submitted_at", label: "Submitted", group: detailGroup, value: (row) => formatDateTime(row.submitted_at) },
+  ];
+
+  const rated = rows.filter((row) => typeof row.rating === "number");
+  const averageRating = rated.length
+    ? rated.reduce((sum, row) => sum + Number(row.rating), 0) / rated.length
+    : 0;
+  const solvedOnPage = rows.filter((row) => row.is_issue_solved).length;
+
   return (
-    <div className="p-3">
-      <div className="mb-6">
-        <h1 className="text-2xl font-semibold text-gray-800">
-          Complaint Feedback
-        </h1>
-        <p className="text-sm text-gray-500">
-          Citizen feedback captured after resolution
-        </p>
-      </div>
-      <DataTable
+    <div className="p-3 sm:p-4">
+      <PageHeader
+        title={t("admin.complaint.feedback.title", "Complaint Feedback")}
+        subtitle={t("admin.complaint.feedback.subtitle", "Citizen feedback captured after resolution")}
+        actions={<ExportSlot slotRef={setExportSlot} />}
+      />
+
+      <StatGrid>
+        <StatCard
+          index={0}
+          icon={MessageSquareText}
+          tone="primary"
+          label={`${t("common.ui_kit.total")} · ${t("admin.nav.feedback")}`}
+          value={totalRecords}
+          loading={isLoading && totalRecords === 0}
+          trend={t("common.ui_kit.across_all_pages")}
+        />
+        <StatCard
+          index={1}
+          icon={Star}
+          tone="amber"
+          label={t("admin.complaint.feedback.avg_rating", "Average rating")}
+          value={averageRating}
+          decimals={1}
+          loading={isLoading}
+          trend={t("common.ui_kit.on_this_page")}
+        />
+        <StatCard
+          index={2}
+          icon={CheckCircle2}
+          tone="secondary"
+          label={t("admin.complaint.feedback.solved", "Issue solved")}
+          value={solvedOnPage}
+          loading={isLoading}
+          trend={t("common.ui_kit.on_this_page")}
+        />
+        <StatCard
+          index={3}
+          icon={XCircle}
+          tone="red"
+          label={t("admin.complaint.feedback.not_solved", "Not solved")}
+          value={rows.length - solvedOnPage}
+          loading={isLoading}
+          trend={t("common.ui_kit.on_this_page")}
+          trendTone={rows.length - solvedOnPage > 0 ? "red" : "neutral"}
+        />
+      </StatGrid>
+
+      <ExpandableDataTable<ComplaintFeedback>
         onServerExport={serverExport}
         value={rows}
         dataKey="unique_id"
@@ -135,57 +200,69 @@ export default function FeedbackList() {
           <FilterBar
             searchValue={globalFilterValue}
             onSearchChange={(value) => setGlobalFilterValue(value)}
-            searchPlaceholder="Search Feedback..."
+            searchPlaceholder={t("admin.complaint.feedback.search", "Search Feedback...")}
           />
         }
         filterPanel={combineFilters(companyProject)}
         stripedRows
         showGridlines
-        fitWidth
-        emptyMessage="No feedback found"
+        emptyMessage={t("admin.complaint.feedback.empty", "No feedback found")}
         className="p-datatable-sm"
+        detailFields={detailFields}
+        documentsSlot={exportSlot}
+        onRefresh={() => loadRows(first / rowsPerPage + 1, rowsPerPage, searchTerm, ordering)}
       >
         <Column
-          header="S.No"
+          header={t("common.s_no")}
           body={(_, options) => options.rowIndex + 1}
-          style={{ width: "5%" }}
+          style={{ width: "4.5rem" }}
         />
         <Column
-          field="ticket_no"
+          field="submitted_at"
           header="Ticket"
-          body={(row) => row.ticket_no || row.ticket || "-"}
-          style={{ width: "14%" }}
+          sortable={SORTABLE_FIELDS.has("submitted_at")}
+          body={(row: ComplaintFeedback) => (
+            <StackCell
+              primary={<span className="font-semibold">{row.ticket_no || row.ticket || "-"}</span>}
+              lines={[{ icon: "pi-calendar", value: formatDateTime(row.submitted_at) }]}
+            />
+          )}
         />
         <Column
           field="customer_name"
           header="Customer"
           body={(row) => row.customer_name || row.customer || "-"}
-          style={{ width: "16%" }}
         />
         <Column
           field="rating"
           header="Rating"
           sortable
-          style={{ width: "8%" }}
+          style={{ width: "7rem" }}
+          body={(row: ComplaintFeedback) =>
+            typeof row.rating === "number" ? (
+              <span className="whitespace-nowrap font-semibold text-amber-600 dark:text-amber-400">★ {row.rating}</span>
+            ) : (
+              "-"
+            )
+          }
         />
         <Column
           header="Issue Solved"
-          body={(row) => yesNo(row.is_issue_solved)}
-          style={{ width: "10%" }}
+          style={{ width: "8.5rem" }}
+          body={(row: ComplaintFeedback) => (
+            <StatusBadge tone={row.is_issue_solved ? "success" : "warning"}>{yesNo(row.is_issue_solved)}</StatusBadge>
+          )}
         />
         <Column
           field="feedback_text"
           header="Feedback"
-          style={{ width: "31%" }}
+          body={(row: ComplaintFeedback) => (
+            <span className="line-clamp-2" title={row.feedback_text ?? undefined}>
+              {row.feedback_text || "-"}
+            </span>
+          )}
         />
-        <Column
-          field="submitted_at"
-          header="Submitted"
-          sortable={SORTABLE_FIELDS.has("submitted_at")}
-          body={(row) => formatDateTime(row.submitted_at)}
-          style={{ width: "16%" }}
-        />
-      </DataTable>
+      </ExpandableDataTable>
     </div>
   );
 }

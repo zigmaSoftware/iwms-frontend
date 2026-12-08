@@ -4,7 +4,6 @@ import { useTranslation } from "react-i18next";
 import {
   motion,
   useMotionValue,
-  useReducedMotion,
   useSpring,
   useTransform,
   type MotionValue,
@@ -22,6 +21,8 @@ import { useSidebar } from "@/contexts/SideBarContext";
 import { startRouteProgress } from "@/components/common/routeProgressStore";
 import { useSidebarNav } from "@/layouts/admin/useSidebarNav";
 import type { NavItem, SidebarSectionKey } from "@/layouts/admin/sidebarMenu";
+import { useAnimationOn } from "@/utils/accessibilityPrefs";
+import { holdScreen } from "@/lib/screenSwitch";
 
 // One entry per top-level menu; the selected menu's submenu is shown as
 // horizontal tabs at the top of the page (AdminSubNav). Closed, the sidebar is
@@ -35,9 +36,9 @@ const railButtonClosedClasses = "items-center justify-center p-1.5";
 const railButtonOpenClasses =
   "flex-row items-center gap-3 px-2 py-1.5 text-left";
 const railCardRestClasses =
-  "border-transparent hover:border-green-100 hover:bg-white hover:shadow-[0_6px_18px_-6px_rgba(13,148,136,0.35)] dark:hover:border-white/10 dark:hover:bg-white/5 dark:hover:shadow-none";
+  "border-transparent hover:border-green-100 hover:bg-white hover:shadow-[0_6px_18px_-6px_rgba(91,78,224,0.35)] dark:hover:border-white/10 dark:hover:bg-white/5 dark:hover:shadow-none";
 const railCardSelectedClasses =
-  "border-green-100 bg-white shadow-[0_4px_14px_-6px_rgba(13,148,136,0.4)] dark:border-green-400/20 dark:bg-white/5 dark:shadow-none";
+  "border-green-100 bg-white shadow-[0_4px_14px_-6px_rgba(91,78,224,0.4)] dark:border-green-400/20 dark:bg-white/5 dark:shadow-none";
 // No transform transition here: DockIcon drives the scale every frame.
 const railIconBase =
   "flex shrink-0 items-center justify-center rounded-xl transition-[background-color,color,box-shadow] duration-200";
@@ -92,7 +93,7 @@ const AppSidebar: React.FC = () => {
   const isOpen = isExpanded || isMobileOpen;
   // Pointer's viewport Y over the rail; Infinity when it is elsewhere.
   const pointerY = useMotionValue(Infinity);
-  const reduceMotion = useReducedMotion();
+  const reduceMotion = !useAnimationOn("sidebarMagnify");
   // One tooltip at a time: Radix keeps a focused (just-clicked) icon's
   // tooltip open while another is hovered, so several could stack up.
   const [tooltipKey, setTooltipKey] = useState<string | null>(null);
@@ -107,6 +108,7 @@ const AppSidebar: React.FC = () => {
     // of its pages is already open.
     const firstPage = item.subItems?.[0]?.path;
     if (firstPage && !isItemCurrent(item)) {
+      holdScreen(); // freeze the old screen until the diamond opens
       startRouteProgress(firstPage);
       navigate(firstPage);
     }

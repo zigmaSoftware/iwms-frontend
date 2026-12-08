@@ -1,5 +1,5 @@
 import { useEffect, useState, type ChangeEvent, type FormEvent } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
+import { useLocation } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { districtApi } from "@/api";
 import { Input } from "@/components/ui/input";
@@ -8,6 +8,7 @@ import { clearDistrictSession, persistDistrictSession } from "@/utils/authStorag
 import { ArrowRight, Building2, Eye, EyeOff, Lock, User } from "lucide-react";
 import ZigmaLogo from "../images/logo.png";
 import LoginBg from "../images/bgSignin.jpg";
+import { loadWelcomeSplash, startWelcomeSplash } from "@/components/auth/welcomeSplashStore";
 
 export default function DistrictAuth() {
   const [username, setUsername] = useState("");
@@ -15,7 +16,11 @@ export default function DistrictAuth() {
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
 
-  const navigate = useNavigate();
+  // Fetch the post-login splash now so it plays instantly after sign-in.
+  useEffect(() => {
+    void loadWelcomeSplash();
+  }, []);
+
   const location = useLocation();
   const { toast } = useToast();
   const { t } = useTranslation();
@@ -50,7 +55,7 @@ export default function DistrictAuth() {
       // is kept, in memory.
       persistDistrictSession(res.data);
 
-      navigate("/district", { replace: true });
+      startWelcomeSplash("/district");
     } catch (error: any) {
       const message =
         error?.response?.data?.non_field_errors?.[0] ||

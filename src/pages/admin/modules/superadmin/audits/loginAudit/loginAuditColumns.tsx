@@ -8,25 +8,26 @@ import SessionTimeCell from "./SessionTimeCell";
 type Options = {
   t: TFunction;
   onView: (row: LoginAuditRecord) => void;
+  /** Optional columns (Columns menu); hidden ones move to the expand panel. */
+  isVisible?: (key: string) => boolean;
 };
 
 /**
  * The table's <Column> list. Returned as an array (not a component) because
  * DataTable only reads Column elements that are its direct children.
  */
-export const renderLoginAuditColumns = ({ t, onView }: Options) => [
+export const renderLoginAuditColumns = ({ t, onView, isVisible = () => true }: Options) => [
   <Column
     key="s_no"
     header={t("common.s_no")}
     body={(_: LoginAuditRecord, { rowIndex }: { rowIndex: number }) => rowIndex + 1}
-    style={{ width: "4%" }}
+    style={{ width: "4.5rem" }}
   />,
   <Column
     key="user"
     field="username"
     header="User"
     sortable
-    style={{ width: "18%" }}
     body={(row: LoginAuditRecord) => (
       <div className="min-w-0">
         <p className="break-words font-semibold text-gray-900">{row.username || "-"}</p>
@@ -34,11 +35,10 @@ export const renderLoginAuditColumns = ({ t, onView }: Options) => [
       </div>
     )}
   />,
-  <Column
+  isVisible("device") && <Column
     key="device"
     field="ip_address"
     header="Device"
-    style={{ width: "16%" }}
     body={(row: LoginAuditRecord) => (
       <div className="min-w-0" title={row.user_agent ?? undefined}>
         <p className="break-all font-medium text-gray-800">{row.ip_address || "-"}</p>
@@ -51,14 +51,13 @@ export const renderLoginAuditColumns = ({ t, onView }: Options) => [
     field="timestamp"
     header="Session Time"
     sortable
-    style={{ width: "22%" }}
     body={(row: LoginAuditRecord) => <SessionTimeCell row={row} />}
   />,
   <Column
     key="logout_type"
     field="session_state"
     header="Logout Type"
-    style={{ width: "13%" }}
+    style={{ width: "9.5rem" }}
     body={(row: LoginAuditRecord) => (
       <div className="min-w-0 space-y-1">
         <SessionBadge row={row} />
@@ -73,16 +72,15 @@ export const renderLoginAuditColumns = ({ t, onView }: Options) => [
     field="session_duration_seconds"
     header="Used Hours"
     sortable
-    style={{ width: "9%" }}
+    style={{ width: "7rem" }}
     body={(row: LoginAuditRecord) => (
       <span className="font-mono text-sm text-gray-800">{row.used_hours ?? "-"}</span>
     )}
   />,
-  <Column
+  isVisible("company_project") && <Column
     key="company_project"
     field="company_name"
     header="Company / Project"
-    style={{ width: "11%" }}
     body={(row: LoginAuditRecord) => (
       <div className="min-w-0">
         <p className="break-words font-medium text-gray-800">{row.company_name || "-"}</p>
@@ -93,7 +91,7 @@ export const renderLoginAuditColumns = ({ t, onView }: Options) => [
   <Column
     key="actions"
     header={t("common.actions")}
-    style={{ width: "7%" }}
+    style={{ width: "6.5rem", textAlign: "center" }}
     body={(row: LoginAuditRecord) => (
       <div className="flex justify-center">
         <button

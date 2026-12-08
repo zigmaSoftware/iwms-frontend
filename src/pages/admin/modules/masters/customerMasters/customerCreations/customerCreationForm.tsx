@@ -1,7 +1,6 @@
 import type { FormDataType, Option } from "./types";
 import { createCrudRoutePaths } from "@/utils/routePaths";
-import { useCallback, useEffect, useState, useMemo } from "react";
-import { useNavigate, useParams, useLocation } from "react-router-dom";
+import { createContext, useCallback, useContext, useEffect, useState, useMemo } from "react";
 import Swal from "@/lib/notify";
 import { api } from "@/api";
 import { adminEndpoints } from "@/helpers/admin/endpoints";
@@ -22,8 +21,9 @@ import {
 
 import { useZonePanchayatVisibility } from "@/hooks/useZonePanchayatVisibility";
 import ComponentCard from "@/components/common/ComponentCard";
+import { FormDrawer, useDrawerForm, type DrawerFormProps } from "@/components/common/kit";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import { Button } from "@/components/ui/button";
 import {
   Select,
   SelectTrigger,
@@ -44,8 +44,12 @@ import {
   parseWithSchema,
   type FieldErrors,
 } from "@/schemas/shared/parseFormErrors";
-import { FieldError } from "@/components/form/FieldError";
 import { FormSelect } from "@/components/common/FormSelect";
+import {
+  FormSection as KitFormSection,
+  ValidatedField,
+} from "@/components/common/kit";
+import { Check } from "lucide-react";
 
 /* ===============================
    TYPES
@@ -147,6 +151,12 @@ const CUSTOMER_CREATION_FIELDS: Record<string, string[]> = {
    REUSABLE COMPONENTS (OUTSIDE)
 ================================ */
 /**
+ * Failed-submit counter shared with every field below, so an unchanged error
+ * shakes again on the next failed Save (ValidatedField `shakeSignal`)
+ * without threading a prop through ~40 call sites.
+ */
+const ShakeSignalContext = createContext(0);
+/**
  * Thin adapter over the shared FormSelect so this form's dropdowns match the
  * rest of the admin UI (same 40px trigger, placeholder handling and
  * required/error styling) without touching all 19 call sites below.
@@ -169,35 +179,53 @@ const ShadcnSelect = ({
   isRequired?: boolean;
   disabled?: boolean;
   error?: string;
-}) => (
-  <FormSelect
-    label={label}
-    value={value}
-    onChange={onChange}
-    options={options.map((o) => ({
-      value: String(o.value),
-      label: String(o.label),
-    }))}
-    placeholder={placeholder}
-    required={isRequired}
-    disabled={disabled}
-    error={error}
-  />
-);
+}) => {
+  const shakeSignal = useContext(ShakeSignalContext);
+  return (
+    <ValidatedField
+      label={label}
+      required={isRequired}
+      error={error || undefined}
+      shakeSignal={shakeSignal}
+    >
+      <FormSelect
+        value={value}
+        onChange={onChange}
+        options={options.map((o) => ({
+          value: String(o.value),
+          label: String(o.label),
+        }))}
+        placeholder={placeholder}
+        required={isRequired}
+        disabled={disabled}
+      />
+    </ValidatedField>
+  );
+};
 
+/** Numbered, collapsible section (kit FormSection) with a 3-column grid. */
 const FormSection = ({
+  index,
   title,
+  description,
+  hasError,
   children,
 }: {
+  index?: number;
   title: string;
+  description?: string;
+  hasError?: boolean;
   children: React.ReactNode;
 }) => (
-  <div className="mb-8 bg-white rounded-lg">
-    <h3 className="text-lg font-semibold text-gray-800 mb-4 pb-3 border-b-2 border-blue-500">
-      {title}
-    </h3>
-    <div className="grid grid-cols-1 md:grid-cols-3 gap-6">{children}</div>
-  </div>
+  <KitFormSection
+    index={index}
+    title={title}
+    description={description}
+    hasError={hasError}
+    columns={3}
+  >
+    {children}
+  </KitFormSection>
 );
 
 const FormInput = ({
@@ -226,28 +254,31 @@ const FormInput = ({
   max?: number;
   isRequired?: boolean;
   error?: string;
-}) => (
-  <div className="space-y-2">
-    <Label className="text-sm font-medium text-gray-700">
-      {label}
-      {isRequired && <span className="text-red-500 ml-1">*</span>}
-    </Label>
-    <Input
-      type={type}
-      value={value}
-      onChange={onChange}
-      placeholder={placeholder}
-      maxLength={maxLength}
-      inputMode={inputMode}
-      step={step}
-      min={min}
-      max={max}
-      className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-      autoComplete="off"
-    />
-    <FieldError message={error} />
-  </div>
-);
+}) => {
+  const shakeSignal = useContext(ShakeSignalContext);
+  return (
+    <ValidatedField
+      label={label}
+      required={isRequired}
+      error={error || undefined}
+      shakeSignal={shakeSignal}
+    >
+      <Input
+        type={type}
+        value={value}
+        onChange={onChange}
+        placeholder={placeholder}
+        maxLength={maxLength}
+        inputMode={inputMode}
+        step={step}
+        min={min}
+        max={max}
+        className="w-full"
+        autoComplete="off"
+      />
+    </ValidatedField>
+  );
+};
 
 const PasswordInput = ({
   label,
@@ -264,18 +295,14 @@ const PasswordInput = ({
 }) => {
   const [show, setShow] = useState(false);
   return (
-    <div className="space-y-2">
-      <Label className="text-sm font-medium text-gray-700">
-        {label}
-        {isRequired && <span className="text-red-500 ml-1">*</span>}
-      </Label>
+    <ValidatedField label={label} required={isRequired}>
       <div className="relative">
         <Input
           type={show ? "text" : "password"}
           value={value}
           onChange={onChange}
           placeholder={placeholder}
-          className="w-full px-3 py-2 pr-10 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+          className="w-full pr-10"
           autoComplete="new-password"
         />
         <button
@@ -325,7 +352,7 @@ const PasswordInput = ({
           )}
         </button>
       </div>
-    </div>
+    </ValidatedField>
   );
 };
 
@@ -350,6 +377,8 @@ const PropertySelectionStep = ({
   t,
   isSuperAdmin,
   loggedInCompanyUniqueId,
+  onCancel,
+  bare = false,
 }: {
   companies: Option[];
   projects: Option[];
@@ -368,6 +397,10 @@ const PropertySelectionStep = ({
   t: any;
   isSuperAdmin: boolean;
   loggedInCompanyUniqueId?: string | null;
+  /** Cancel action; defaults to browser back (the routed page). */
+  onCancel?: () => void;
+  /** Render without the ComponentCard (inside the sheet). */
+  bare?: boolean;
 }) => {
   const filteredSubProps = subProperties.filter(
     (sp: any) =>
@@ -381,23 +414,20 @@ const PropertySelectionStep = ({
     (!showField("property_id") || selectedProperty) &&
     (!showField("sub_property_id") || selectedSubProperty);
 
-  return (
-    <ComponentCard
-      title={
-        t("admin.customer_creation.select_property_subproperty") ||
-        "Select Property & Sub-Property"
-      }
-    >
-      <div className="space-y-6">
-        <div className="bg-blue-50 border border-blue-200 rounded-lg p-4 mb-6">
-          <p className="text-sm text-blue-800">
-            📌{" "}
-            {t("admin.customer_creation.step_1_info") ||
-              "Step 1 of 2: Please select a Property and Sub-Property to proceed"}
-          </p>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+  const stepBody = (
+      <div className="space-y-3 sm:space-y-4">
+        <KitFormSection
+          index={1}
+          title={
+            t("admin.customer_creation.select_property_subproperty") ||
+            "Select Property & Sub-Property"
+          }
+          description={
+            t("admin.customer_creation.step_1_info") ||
+            "Step 1 of 2: Please select a Property and Sub-Property to proceed"
+          }
+          columns={2}
+        >
           <ShadcnSelect
             label={t("admin.nav.company") || "Company"}
             value={companyUniqueId}
@@ -452,26 +482,39 @@ const PropertySelectionStep = ({
               }
             />
           )}
-        </div>
+        </KitFormSection>
 
-        <div className="flex justify-end gap-3 mt-8 pt-6 border-t border-gray-200">
-          <button
+        {/* Sticky on phones so Next is always reachable */}
+        <div className="sticky bottom-0 z-10 -mx-4 mt-5 flex flex-col-reverse gap-2 border-t border-gray-100 bg-white/95 px-4 py-3 backdrop-blur sm:static sm:mx-0 sm:flex-row sm:justify-end sm:border-0 sm:bg-transparent sm:px-0 sm:py-0 dark:border-white/10 dark:bg-transparent [&>*]:w-full sm:[&>*]:w-auto">
+          <Button
             type="button"
-            onClick={() => window.history.back()}
-            className="bg-red-500 hover:bg-red-600 text-white px-6 py-2.5 rounded-md font-medium transition duration-200"
+            variant="outline"
+            onClick={() => (onCancel ? onCancel() : window.history.back())}
+            className="rounded-lg"
           >
             {t("common.cancel") || "Cancel"}
-          </button>
-          <button
+          </Button>
+          <Button
             type="button"
             disabled={!isStepComplete}
             onClick={onNext}
-            className="bg-blue-600 hover:bg-blue-700 disabled:bg-gray-400 text-white px-6 py-2.5 rounded-md font-medium transition duration-200"
+            className="rounded-lg"
           >
             {t("common.next") || "Next"}
-          </button>
+          </Button>
         </div>
       </div>
+  );
+
+  if (bare) return stepBody;
+  return (
+    <ComponentCard
+      title={
+        t("admin.customer_creation.select_property_subproperty") ||
+        "Select Property & Sub-Property"
+      }
+    >
+      {stepBody}
     </ComponentCard>
   );
 };
@@ -642,7 +685,7 @@ function CustomerChangePasswordModal({
 /* ===============================
    MAIN COMPONENT
 ================================ */
-export default function CustomerCreationForm() {
+export default function CustomerCreationForm(props: DrawerFormProps = {}) {
   const { t } = useTranslation();
   const { showField: originalShowField, filterPayload } = useFieldVisibility(
     "customer-master",
@@ -650,21 +693,14 @@ export default function CustomerCreationForm() {
     CUSTOMER_CREATION_FIELDS,
   );
 
-  const navigate = useNavigate();
-  const { id } = useParams();
-  const isEdit = Boolean(id);
-
   const { encCustomerMaster, encCustomerCreation } = getEncryptedRoute();
   const { listPath: ENC_LIST_PATH } = createCrudRoutePaths(
     encCustomerMaster,
     encCustomerCreation,
   );
-
-  const location = useLocation();
-  const routeState = location.state as {
-    companyUniqueId?: string;
-    projectId?: string;
-  } | null;
+  // Page (routed) or right-hand sheet (from the list): same two-step form.
+  const drawerForm = useDrawerForm(props, ENC_LIST_PATH);
+  const { id, isEdit, routeState } = drawerForm;
   const {
     companyUniqueId,
     projectId,
@@ -682,6 +718,8 @@ export default function CustomerCreationForm() {
   });
 
   const [step, setStep] = useState(isEdit ? 1 : 0); // 0 = property selection, 1 = form
+  // Bumped on every failed Save so unchanged field errors shake again.
+  const [submitAttempts, setSubmitAttempts] = useState(0);
   const tOrFallback = (key: string, fallback: string) => {
     const value = t(key);
     return value === key ? fallback : value;
@@ -1444,6 +1482,7 @@ export default function CustomerCreationForm() {
 
       if (Object.keys(errors).length > 0) {
         setFieldErrors(errors);
+        setSubmitAttempts((count) => count + 1);
         Swal.fire(
           t("common.warning") || "Warning",
           Object.values(errors)[0] ?? "Please fill in all required fields",
@@ -1543,7 +1582,7 @@ export default function CustomerCreationForm() {
         t("admin.customer_creation.save_success") || "Saved successfully",
         "success",
       );
-      navigate(ENC_LIST_PATH, { state: { companyUniqueId, projectId } });
+      drawerForm.finish({ companyUniqueId, projectId });
     } catch (err) {
       console.error("Submit error:", err);
       Swal.fire(
@@ -1562,7 +1601,7 @@ export default function CustomerCreationForm() {
 
   // Show property selection step first (unless in edit mode)
   if (step === 0) {
-    return (
+    const propertyStep = (
       <PropertySelectionStep
         companies={companies}
         projects={projects}
@@ -1584,41 +1623,68 @@ export default function CustomerCreationForm() {
         t={t}
         isSuperAdmin={isSuperAdmin}
         loggedInCompanyUniqueId={loggedInCompanyUniqueId}
+        onCancel={drawerForm.isDrawer ? () => drawerForm.cancel() : undefined}
+        bare={drawerForm.isDrawer}
       />
     );
+    if (drawerForm.isDrawer) {
+      return (
+        <FormDrawer
+          open={drawerForm.open}
+          onOpenChange={(next) => {
+            if (!next) drawerForm.cancel();
+          }}
+          title={t("admin.customer_creation.title_add") || "Add Customer"}
+          description={
+            t("admin.customer_creation.select_property_subproperty") ||
+            "Select Property & Sub-Property"
+          }
+          width="xl"
+        >
+          {propertyStep}
+        </FormDrawer>
+      );
+    }
+    return propertyStep;
   }
 
+  // Sections are numbered in render order; some are conditional.
+  let sectionNo = 0;
+  const nextSectionNo = () => {
+    sectionNo += 1;
+    return sectionNo;
+  };
+  const sectionHasError = (keys: string[]) =>
+    keys.some((key) => Boolean(fieldErrors[key]));
+
   // Show form step (step 1)
-  return (
+  const title = isEdit
+    ? t("admin.customer_creation.title_edit") || "Edit Customer"
+    : t("admin.customer_creation.title_add") || "Add Customer";
+
+  const changePassword =
+    showChangePassword && id ? (
+      <CustomerChangePasswordModal
+        customerId={id}
+        onClose={() => setShowChangePassword(false)}
+        onSuccess={(newDate) => setPasswordCrtDate(newDate)}
+      />
+    ) : null;
+
+  const formBody = (
     <>
-      {showChangePassword && id && (
-        <CustomerChangePasswordModal
-          customerId={id}
-          onClose={() => setShowChangePassword(false)}
-          onSuccess={(newDate) => setPasswordCrtDate(newDate)}
-        />
-      )}
-      <ComponentCard
-        title={
-          isEdit
-            ? t("admin.customer_creation.title_edit") || "Edit Customer"
-            : t("admin.customer_creation.title_add") || "Add Customer"
-        }
-      >
         {/* Step indicator for new records */}
         {!isEdit && (
-          <div className="mb-6 bg-blue-50 border border-blue-200 rounded-lg p-4">
-            <p className="text-sm text-blue-800">
-              📍{" "}
-              {t("admin.customer_creation.step_2_info") ||
-                "Step 2 of 2: Fill in the customer details"}
-            </p>
-          </div>
+          <p className="mb-3 text-[13px] text-gray-500 dark:text-gray-400">
+            {t("admin.customer_creation.step_2_info") ||
+              "Step 2 of 2: Fill in the customer details"}
+          </p>
         )}
 
-        <form onSubmit={handleSubmit} className="space-y-4">
+        <ShakeSignalContext.Provider value={submitAttempts}>
+        <form onSubmit={handleSubmit} noValidate className="space-y-3 sm:space-y-4">
           {isResidentialIndividualHouse && (
-          <div className="mb-4 grid grid-cols-1 gap-6 md:grid-cols-3">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
             <ShadcnSelect
               label={tOrFallback("admin.customer_creation.qr_option", "QR Option")}
               value={formData.is_without_qr ? "without" : "with"}
@@ -1668,13 +1734,14 @@ export default function CustomerCreationForm() {
           </div>
           )}
           <FormSection
+            index={nextSectionNo()}
             title={
               t("admin.customer_creation.company_project_info") ||
               "Company & Project Information"
             }
           >
             {!isEdit ? (
-              <div className="md:col-span-3 bg-gray-50 p-4 rounded-lg border border-gray-200 space-y-2">
+              <div className="col-span-full bg-gray-50 p-4 rounded-lg border border-gray-200 space-y-2">
                 <div className="flex items-center justify-between">
                   <div className="flex-1">
                     <p className="text-sm text-gray-600">
@@ -1739,10 +1806,12 @@ export default function CustomerCreationForm() {
           {/* Personal Information — hidden entirely for Without QR */}
           {!formData.is_without_qr && (
             <FormSection
+              index={nextSectionNo()}
               title={
                 t("admin.customer_creation.personal_info") ||
                 "Personal Information"
               }
+              hasError={sectionHasError(["customer_name", "contact_no", "username", "email", "password"])}
             >
               {showField("customer_name") && (
                 <FormInput
@@ -1785,10 +1854,10 @@ export default function CustomerCreationForm() {
                 />
               )}
               {showField("app_module") && (
-                <div>
-                  <label className="mb-1.5 block text-sm font-medium text-gray-700 dark:text-gray-300">
-                    Mobile App
-                  </label>
+                <ValidatedField
+                  label="Mobile App"
+                  hint="Which app opens after sign-in. Whether they may sign in, and which screens they see, is set in Customer Access Configuration."
+                >
                   <Select
                     value={formData.app_module || "citizen"}
                     onValueChange={(value) => update("app_module", value)}
@@ -1804,12 +1873,7 @@ export default function CustomerCreationForm() {
                       ))}
                     </SelectContent>
                   </Select>
-                  <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
-                    Which app opens after sign-in. Whether they may sign in,
-                    and which screens they see, is set in Customer Access
-                    Configuration.
-                  </p>
-                </div>
+                </ValidatedField>
               )}
               {showField("email") && (
                 <FormInput
@@ -1839,7 +1903,7 @@ export default function CustomerCreationForm() {
 
               {/* ── Password Security Info (edit mode only) ── */}
               {isEdit && (
-                <div className="md:col-span-3">
+                <div className="col-span-full">
                   <div className="rounded-lg border border-gray-200 bg-gray-50 p-4 dark:border-gray-700 dark:bg-gray-800/40">
                     <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                       <p className="text-sm font-semibold text-gray-700 dark:text-gray-200">
@@ -1891,10 +1955,15 @@ export default function CustomerCreationForm() {
           )}
 
           <FormSection
+            index={nextSectionNo()}
             title={
               t("admin.customer_creation.address_info") ||
               "Address & Location Information"
             }
+            hasError={sectionHasError([
+              "building_no", "street", "area", "pincode", "latitude", "longitude",
+              "country_id", "state_id", "district_id", "city_id", "zone_id", "ward_id", "panchayat_id",
+            ])}
           >
             {showField("building_no") && (
               <FormInput
@@ -2161,15 +2230,20 @@ export default function CustomerCreationForm() {
           </FormSection>
 
           <FormSection
+            index={nextSectionNo()}
             title={
               t("admin.customer_creation.property_info") ||
               "Property Information"
             }
+            hasError={sectionHasError([
+              "property_id", "sub_property_id", "sqm", "water_consumption_lpd",
+              "waste_collection_kg_per_day", "waste_type_ids",
+            ])}
           >
             {/* Display selected property and sub-property (read-only in form step) */}
             {!isEdit &&
               (showField("property_id") || showField("sub_property_id")) && (
-                <div className="md:col-span-3 bg-gray-50 p-4 rounded-lg border border-gray-200 space-y-2">
+                <div className="col-span-full bg-gray-50 p-4 rounded-lg border border-gray-200 space-y-2">
                   <div className="flex items-center justify-between">
                     <div className="flex-1">
                       {showField("property_id") && (
@@ -2301,10 +2375,17 @@ export default function CustomerCreationForm() {
               />
             )}
             {showField("waste_type_ids") && (
-              <div className="space-y-2 md:col-span-3">
-                <Label className="text-sm font-medium text-gray-700">
-                  Waste Types
-                </Label>
+              <ValidatedField
+                label="Waste Types"
+                full
+                error={fieldErrors.waste_type_ids || undefined}
+                shakeSignal={submitAttempts}
+                hint={
+                  isResidentialProperty && visibleWasteTypes.length > 0
+                    ? "Residential property allows only Dry, Wet, Mixed, and Sanitary Waste."
+                    : undefined
+                }
+              >
                 <div className="grid grid-cols-1 gap-2 rounded-md border border-gray-200 p-3 sm:grid-cols-2 lg:grid-cols-4">
                   {visibleWasteTypes.length > 0 ? (
                     visibleWasteTypes.map((wasteType: any) => {
@@ -2346,13 +2427,7 @@ export default function CustomerCreationForm() {
                     </span>
                   )}
                 </div>
-                {isResidentialProperty && visibleWasteTypes.length > 0 && (
-                  <p className="text-xs text-gray-500">
-                    Residential property allows only Dry, Wet, Mixed, and
-                    Sanitary Waste.
-                  </p>
-                )}
-              </div>
+              </ValidatedField>
             )}
             {showField("is_bulkwaste_generator") && (
               <ShadcnSelect
@@ -2376,7 +2451,7 @@ export default function CustomerCreationForm() {
               />
             )}
             {!formData.is_without_qr && (
-              <div className="md:col-span-3 rounded-md border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
+              <div className="col-span-full rounded-md border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
                 Bulk waste generator is auto-enabled when Area &gt; 20000 sq.m, water
                 consumption &gt; 40000 L/day, or waste collection &gt; 100
                 kg/day.
@@ -2387,9 +2462,11 @@ export default function CustomerCreationForm() {
           {/* Identification — hidden entirely for Without QR */}
           {!formData.is_without_qr && (
             <FormSection
+              index={nextSectionNo()}
               title={
                 t("admin.customer_creation.identification") || "Identification"
               }
+              hasError={sectionHasError(["id_proof_type", "id_no", "member_count", "family_members"])}
             >
               {showField("id_proof_type") && (
                 <ShadcnSelect
@@ -2439,7 +2516,7 @@ export default function CustomerCreationForm() {
                 />
               )}
               {showField("id_no") && (
-                <div className="md:col-span-2">
+                <div className="sm:col-span-2">
                   <FormInput
                     label={t("admin.customer_creation.id_no") || "ID Number"}
                     value={formData.id_no}
@@ -2475,11 +2552,11 @@ export default function CustomerCreationForm() {
                   const atLimit =
                     hasMaxCount && formData.family_members.length >= maxCount;
                   return (
-                    <div className="md:col-span-3 space-y-3">
+                    <div className="col-span-full space-y-3">
                       <div className="flex items-center justify-between">
-                        <Label className="text-sm font-medium text-gray-700">
+                        <span className="text-xs font-semibold text-gray-600 dark:text-gray-300">
                           Family Members ID Proof
-                        </Label>
+                        </span>
                         <button
                           type="button"
                           onClick={addFamilyMember}
@@ -2564,7 +2641,7 @@ export default function CustomerCreationForm() {
           )}
 
           {showField("is_active") && (
-            <FormSection title={t("common.status") || "Status"}>
+            <FormSection index={nextSectionNo()} title={t("common.status") || "Status"}>
               <ShadcnSelect
                 label={t("common.status") || "Status"}
                 value={formData.is_active ? "true" : "false"}
@@ -2578,68 +2655,66 @@ export default function CustomerCreationForm() {
             </FormSection>
           )}
 
-          {/* ACTION BUTTONS */}
-          <div className="flex justify-between gap-3 mt-8 pt-6 border-t border-gray-200">
-            <div className="flex gap-3">
-              {!isEdit && (
-                <button
-                  type="button"
-                  onClick={() => setStep(0)}
-                  className="bg-gray-500 hover:bg-gray-600 text-white px-6 py-2.5 rounded-md font-medium transition duration-200"
-                >
-                  {t("common.back") || "Back"}
-                </button>
-              )}
-              <button
+          {/* ACTION BUTTONS — sticky on phones so Save is always reachable */}
+          <div className="sticky bottom-0 z-10 -mx-4 mt-5 flex flex-col-reverse gap-2 border-t border-gray-100 bg-white/95 px-4 py-3 backdrop-blur sm:static sm:mx-0 sm:flex-row sm:justify-end sm:border-0 sm:bg-transparent sm:px-0 sm:py-0 dark:border-white/10 dark:bg-transparent [&>*]:w-full sm:[&>*]:w-auto">
+            {!isEdit && (
+              <Button
                 type="button"
-                onClick={() =>
-                  navigate(ENC_LIST_PATH, {
-                    state: { companyUniqueId, projectId },
-                  })
-                }
-                className="bg-red-500 hover:bg-red-600 text-white px-6 py-2.5 rounded-md font-medium transition duration-200"
+                variant="outline"
+                onClick={() => setStep(0)}
+                className="rounded-lg sm:mr-auto"
               >
-                {t("common.cancel") || "Cancel"}
-              </button>
-            </div>
-            <button
-              type="submit"
-              disabled={isSubmitting}
-              className="bg-green-600 hover:bg-green-700 disabled:bg-gray-400 text-white px-6 py-2.5 rounded-md font-medium transition duration-200 flex items-center justify-center min-w-[120px]"
+                {t("common.back") || "Back"}
+              </Button>
+            )}
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => drawerForm.cancel({ companyUniqueId, projectId })}
+              className="rounded-lg"
             >
+              {t("common.cancel") || "Cancel"}
+            </Button>
+            <Button type="submit" disabled={isSubmitting} className="rounded-lg">
               {isSubmitting ? (
-                <>
-                  <svg
-                    className="animate-spin h-4 w-4 mr-2"
-                    xmlns="http://www.w3.org/2000/svg"
-                    fill="none"
-                    viewBox="0 0 24 24"
-                  >
-                    <circle
-                      className="opacity-25"
-                      cx="12"
-                      cy="12"
-                      r="10"
-                      stroke="currentColor"
-                      strokeWidth="4"
-                    ></circle>
-                    <path
-                      className="opacity-75"
-                      fill="currentColor"
-                      d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
-                    ></path>
-                  </svg>
-                  {t("common.saving") || "Saving..."}
-                </>
-              ) : isEdit ? (
-                t("common.update") || "Update"
+                <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white" aria-hidden />
               ) : (
-                t("common.save") || "Save"
+                <Check className="h-4 w-4" aria-hidden />
               )}
-            </button>
+              {isSubmitting
+                ? t("common.saving") || "Saving..."
+                : isEdit
+                  ? t("common.update") || "Update"
+                  : t("common.save") || "Save"}
+            </Button>
           </div>
         </form>
-      </ComponentCard>
+        </ShakeSignalContext.Provider>
+    </>
+  );
+
+  if (drawerForm.isDrawer) {
+    return (
+      <>
+        {changePassword}
+        <FormDrawer
+          open={drawerForm.open}
+          onOpenChange={(next) => {
+            if (!next) drawerForm.cancel({ companyUniqueId, projectId });
+          }}
+          title={title}
+          width="full"
+        >
+          {formBody}
+        </FormDrawer>
+      </>
+    );
+  }
+
+  return (
+    <>
+      {changePassword}
+      <ComponentCard title={title}>{formBody}</ComponentCard>
     </>
   );
 }

@@ -5,7 +5,6 @@ import { useNavigate, useParams } from "react-router-dom";
 import Swal from "@/lib/notify";
 import { Input } from "@/components/ui/input";
 import ComponentCard from "@/components/common/ComponentCard";
-import Label from "@/components/form/Label";
 import Select from "@/components/form/Select";
 import { getEncryptedRoute } from "@/utils/routeCache";
 import { useTranslation } from "react-i18next";
@@ -14,7 +13,9 @@ import { adminApi } from "@/helpers/admin/registry";
 import { fuelSchema } from "@/schemas/masters/transportMasters/fuel.schema";
 import { requireWhenVisible } from "@/schemas/shared/visibility";
 import { parseWithSchema, type FieldErrors } from "@/schemas/shared/parseFormErrors";
-import { FieldError } from "@/components/form/FieldError";
+import { Button } from "@/components/ui/button";
+import { Check } from "lucide-react";
+import { FormDrawer, FormSection, ValidatedField } from "@/components/common/kit";
 
 
 const { encTransportMaster, encFuel } = getEncryptedRoute();
@@ -26,10 +27,32 @@ const FUEL_FIELDS: Record<string, string[]> = {
   is_active: ["is_active", "active_status", "status"],
 };
 
-function FuelForm() {
+export type FuelFormProps = {
+  /** "page" (default) = the routed /new and /:id/edit screens;
+   *  "drawer" = the slide-over opened from the Fuel list. */
+  variant?: "page" | "drawer";
+  /** Drawer only: whether the panel is open. */
+  open?: boolean;
+  /** Drawer only: the record to edit; omit to add a new one. */
+  recordId?: string | null;
+  /** Drawer only: close without saving. */
+  onCancel?: () => void;
+  /** Drawer only: called after a successful create/update. */
+  onSaved?: () => void;
+};
+
+function FuelForm({
+  variant = "page",
+  open = true,
+  recordId,
+  onCancel,
+  onSaved,
+}: FuelFormProps = {}) {
+  const isDrawer = variant === "drawer";
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const { id } = useParams();
+  const params = useParams();
+  const id = isDrawer ? (recordId ?? undefined) : params.id;
   const isEdit = Boolean(id);
   const { showField, filterPayload } = useFieldVisibility(
     "transport-master",
@@ -70,6 +93,7 @@ function FuelForm() {
   const [description, setDescription] = useState("");
   const [isActive, setIsActive] = useState(true);
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
+  const [submitAttempts, setSubmitAttempts] = useState(0);
 
   // ── Populate form in edit mode ────────────────────────────────────────────
   useEffect(() => {
@@ -92,6 +116,7 @@ function FuelForm() {
     const validation = parseWithSchema(schema, fieldValues);
     if (!validation.success) {
       setFieldErrors(validation.errors);
+      setSubmitAttempts((count) => count + 1);
       Swal.fire({
         icon: "warning",
         title: t("common.warning"),
@@ -128,7 +153,8 @@ function FuelForm() {
           showConfirmButton: false,
         });
       }
-      navigate(ENC_LIST_PATH);
+      if (onSaved) onSaved();
+      else navigate(ENC_LIST_PATH);
     } catch (error: any) {
       const data = error?.response?.data;
       let message = "Something went wrong while saving.";
@@ -152,102 +178,138 @@ function FuelForm() {
   };
 
   // ── Render ────────────────────────────────────────────────────────────────
-  return (
-    <ComponentCard
-      title={isEdit ? t("admin.fuel.title_edit") : t("admin.fuel.title_add")}
+  const closeForm = () => {
+    if (onCancel) onCancel();
+    else navigate(ENC_LIST_PATH);
+  };
+
+  const sections = (
+    <FormSection
+      index={1}
+      title={t("admin.fuel.section_details", "Fuel details")}
+      description={t("admin.fuel.section_details_desc", "Fuel type name, description and status.")}
+      columns={2}
+      hasError={Boolean(fieldErrors.fuel_type || fieldErrors.description)}
     >
+      {/* Fuel Type */}
+      {showField("fuel_type") && (
+        <ValidatedField
+          htmlFor="fuelType"
+          label={t("admin.fuel.fuel_type")}
+          required
+          error={fieldErrors.fuel_type || undefined}
+          valid={!fieldErrors.fuel_type && fuelType.trim().length > 0}
+          shakeSignal={submitAttempts}
+        >
+          <Input
+            id="fuelType"
+            type="text"
+            value={fuelType}
+            onChange={(e) => {
+              setFuelType(e.target.value);
+              setFieldErrors((prev) => ({ ...prev, fuel_type: "" }));
+            }}
+            placeholder={t("admin.fuel.fuel_type_placeholder")}
+            className="input-validate w-full"
+            required
+          />
+        </ValidatedField>
+      )}
+
+      {/* Active Status */}
+      {showField("is_active") && (
+        <ValidatedField htmlFor="isActive" label={t("admin.fuel.active_status")} required>
+          <Select
+            id="isActive"
+            value={isActive ? "true" : "false"}
+            onChange={(val) => setIsActive(val === "true")}
+            options={[
+              { value: "true", label: t("common.active") },
+              { value: "false", label: t("common.inactive") },
+            ]}
+            className="input-validate w-full"
+            required
+          />
+        </ValidatedField>
+      )}
+
+      {/* Description */}
+      {showField("description") && (
+        <ValidatedField
+          htmlFor="fuelDescription"
+          label={t("common.description")}
+          required
+          full
+          error={fieldErrors.description || undefined}
+          valid={!fieldErrors.description && description.trim().length > 0}
+          shakeSignal={submitAttempts}
+        >
+          <Input
+            id="fuelDescription"
+            type="text"
+            value={description}
+            onChange={(e) => {
+              setDescription(e.target.value);
+              setFieldErrors((prev) => ({ ...prev, description: "" }));
+            }}
+            placeholder={t("admin.fuel.description_placeholder")}
+            className="input-validate w-full"
+            required
+          />
+        </ValidatedField>
+      )}
+    </FormSection>
+  );
+
+  const actions = (
+    <>
+      <Button type="button" variant="outline" onClick={closeForm} className="rounded-lg">
+        {t("common.cancel")}
+      </Button>
+      <Button type="submit" disabled={isSubmitting || loadingRecord} className="rounded-lg">
+        {isSubmitting ? (
+          <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white" aria-hidden />
+        ) : (
+          <Check className="h-4 w-4" aria-hidden />
+        )}
+        {isSubmitting
+          ? isEdit
+            ? t("common.updating")
+            : t("common.saving")
+          : isEdit
+            ? t("common.update")
+            : t("common.save")}
+      </Button>
+    </>
+  );
+
+  const title = isEdit ? t("admin.fuel.title_edit") : t("admin.fuel.title_add");
+
+  if (isDrawer) {
+    return (
+      <FormDrawer
+        open={open}
+        onOpenChange={(next) => {
+          if (!next) closeForm();
+        }}
+        title={title}
+        description={t("admin.fuel.drawer_desc", "Fuel types used by vehicles.")}
+        width="md"
+        onSubmit={handleSubmit}
+        footer={actions}
+      >
+        {sections}
+      </FormDrawer>
+    );
+  }
+
+  return (
+    <ComponentCard title={title}>
       <form onSubmit={handleSubmit} noValidate>
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-          {/* Fuel Type */}
-          {showField("fuel_type") && (
-          <div>
-            <Label htmlFor="fuelType">
-              {t("admin.fuel.fuel_type")}{" "}
-              <span className="text-red-500">*</span>
-            </Label>
-            <Input
-              id="fuelType"
-              type="text"
-              value={fuelType}
-              onChange={(e) => {
-                setFuelType(e.target.value);
-                setFieldErrors((prev) => ({ ...prev, fuel_type: "" }));
-              }}
-              placeholder={t("admin.fuel.fuel_type_placeholder")}
-              className="input-validate w-full"
-              required
-            />
-            <FieldError message={fieldErrors.fuel_type} />
-          </div>
-          )}
-
-          {/* Description */}
-          {showField("description") && (
-          <div>
-            <Label htmlFor="fuelDescription">
-              {t("common.description")}{" "}
-              <span className="text-red-500">*</span>
-            </Label>
-            <Input
-              id="fuelDescription"
-              type="text"
-              value={description}
-              onChange={(e) => {
-                setDescription(e.target.value);
-                setFieldErrors((prev) => ({ ...prev, description: "" }));
-              }}
-              placeholder={t("admin.fuel.description_placeholder")}
-              className="input-validate w-full"
-              required
-            />
-            <FieldError message={fieldErrors.description} />
-          </div>
-          )}
-
-          {/* Active Status */}
-          {showField("is_active") && (
-          <div>
-            <Label htmlFor="isActive">
-              {t("admin.fuel.active_status")}{" "}
-              <span className="text-red-500">*</span>
-            </Label>
-            <Select
-              id="isActive"
-              value={isActive ? "true" : "false"}
-              onChange={(val) => setIsActive(val === "true")}
-              options={[
-                { value: "true", label: t("common.active") },
-                { value: "false", label: t("common.inactive") },
-              ]}
-              className="input-validate w-full"
-              required
-            />
-          </div>
-          )}
-        </div>
-
-        {/* Buttons */}
-        <div className="flex justify-end gap-3 mt-6">
-          <button
-            type="submit"
-            disabled={isSubmitting || loadingRecord}
-            className="bg-green-custom text-white px-4 py-2 rounded disabled:opacity-50 transition-colors"
-          >
-            {isSubmitting
-              ? isEdit
-                ? t("common.updating")
-                : t("common.saving")
-              : isEdit
-                ? t("common.update")
-                : t("common.save")}
-          </button>
-          <button
-            type="button"
-            onClick={() => navigate(ENC_LIST_PATH)}
-            className="bg-red-400 text-white px-4 py-2 rounded hover:bg-red-500"
-          >
-            {t("common.cancel")}
-          </button>
+        {sections}
+        {/* Sticky on phones so Save is always reachable */}
+        <div className="sticky bottom-0 z-10 -mx-4 mt-5 flex flex-col-reverse gap-2 border-t border-gray-100 bg-white/95 px-4 py-3 backdrop-blur sm:static sm:mx-0 sm:flex-row sm:justify-end sm:border-0 sm:bg-transparent sm:px-0 sm:py-0 dark:border-white/10 dark:bg-transparent [&>*]:w-full sm:[&>*]:w-auto">
+          {actions}
         </div>
       </form>
     </ComponentCard>

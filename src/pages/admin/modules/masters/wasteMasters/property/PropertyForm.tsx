@@ -1,10 +1,10 @@
 import { createCrudRoutePaths } from "@/utils/routePaths";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams, useLocation} from "react-router-dom";
 import Swal from "@/lib/notify";
 import { Input } from "@/components/ui/input";
 import ComponentCard from "@/components/common/ComponentCard";
-import { Label } from "@/components/ui/label";
+import { Button } from "@/components/ui/button";
 import {
   Select,
   SelectTrigger,
@@ -21,7 +21,8 @@ import type { PropertyEditorProps, PropertyPayload } from "./types";
 import { propertySchema } from "@/schemas/masters/wasteMasters/property.schema";
 import { requireWhenVisible } from "@/schemas/shared/visibility";
 import { parseWithSchema, type FieldErrors } from "@/schemas/shared/parseFormErrors";
-import { FieldError } from "@/components/form/FieldError";
+import { FormDrawer, FormSection, ValidatedField } from "@/components/common/kit";
+import { Check } from "lucide-react";
 
 const { encMasters, encProperties } = getEncryptedRoute();
 
@@ -68,7 +69,12 @@ function PropertyEditor({
   loggedInCompanyUniqueId,
   onCompanyChange,
   setProjectId,
+  formId,
 }: PropertyEditorProps & {
+  /** Drawer mode: render only the <form> (the drawer around it lives in the
+   *  parent, so re-keying this editor doesn't replay the slide-in) and let
+   *  the drawer footer submit it via `form={formId}`. */
+  formId?: string;
   companyUniqueId: string;
   projectId: string;
   companies: { value: string; label: string }[];
@@ -84,6 +90,7 @@ function PropertyEditor({
   const [propertyName, setPropertyName] = useState(initialPayload.property_name ?? "");
   const [isActive, setIsActive] = useState(initialPayload.is_active);
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
+  const [submitAttempts, setSubmitAttempts] = useState(0);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -98,6 +105,7 @@ function PropertyEditor({
     const validation = parseWithSchema(schema, fieldValues);
     if (!validation.success) {
       setFieldErrors(validation.errors);
+      setSubmitAttempts((count) => count + 1);
       Swal.fire({
         icon: "warning",
         title: t("common.warning"),
@@ -134,11 +142,15 @@ function PropertyEditor({
     await onSubmit(filterPayload(rawPayload, ["company_id", "project_id"]) as PropertyPayload);
   };
 
-  return (
-    <form onSubmit={handleSubmit} noValidate>
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        <div>
-          <Label>Company *</Label>
+  const sections = (
+    <div className="space-y-3 sm:space-y-4">
+      <FormSection
+        index={1}
+        title={t("admin.property_form.section_organisation", "Organisation")}
+        description={t("admin.property_form.section_organisation_desc", "Company and project this property belongs to")}
+        columns={2}
+      >
+        <ValidatedField label="Company" required>
           <Select
             value={companyUniqueId}
             onValueChange={onCompanyChange}
@@ -175,10 +187,9 @@ function PropertyEditor({
           {isSuperAdmin && !loggedInCompanyUniqueId && companies.length === 0 && (
             <p className="mt-1 text-xs text-red-500">No companies found.</p>
           )}
-        </div>
+        </ValidatedField>
 
-        <div>
-          <Label>Project *</Label>
+        <ValidatedField label="Project" required>
           <Select
             value={projectId}
             onValueChange={setProjectId}
@@ -200,14 +211,25 @@ function PropertyEditor({
               No projects found for this company.
             </p>
           )}
-        </div>
+        </ValidatedField>
+      </FormSection>
 
+      <FormSection
+        index={2}
+        title={t("admin.property_form.section_details", "Property details")}
+        description={t("admin.property_form.section_details_desc", "Name and status")}
+        columns={2}
+        hasError={Boolean(fieldErrors.property_name)}
+      >
         {showField("property_name") && (
-          <div>
-            <Label htmlFor="propertyName">
-              {t("common.item_name", { item: t("admin.nav.property") })}{" "}
-              <span className="text-red-500">*</span>
-            </Label>
+          <ValidatedField
+            label={t("common.item_name", { item: t("admin.nav.property") })}
+            htmlFor="propertyName"
+            required
+            error={fieldErrors.property_name || undefined}
+            valid={!fieldErrors.property_name && propertyName.trim().length > 0}
+            shakeSignal={submitAttempts}
+          >
             <Input
               id="propertyName"
               type="text"
@@ -223,15 +245,11 @@ function PropertyEditor({
               disabled={isSubmitting}
               required
             />
-            <FieldError message={fieldErrors.property_name} />
-          </div>
+          </ValidatedField>
         )}
 
         {showField("is_active") && (
-          <div>
-            <Label htmlFor="isActive">
-              {t("common.status")} <span className="text-red-500">*</span>
-            </Label>
+          <ValidatedField label={t("common.status")} htmlFor="isActive" required>
             <Select
               value={isActive ? "true" : "false"}
               onValueChange={(val) => setIsActive(val === "true")}
@@ -245,45 +263,117 @@ function PropertyEditor({
                 <SelectItem value="false">{t("common.inactive")}</SelectItem>
               </SelectContent>
             </Select>
-          </div>
+          </ValidatedField>
         )}
-      </div>
+      </FormSection>
+    </div>
+  );
 
-      {/* Buttons */}
-      <div className="flex justify-end gap-3 mt-6">
-        <button
-          type="submit"
-          disabled={isSubmitting}
-          className="bg-green-custom text-white px-4 py-2 rounded disabled:opacity-50 transition-colors"
-        >
-          {isSubmitting
-            ? isEdit
-              ? t("common.updating")
-              : t("common.saving")
-            : isEdit
-              ? t("common.update")
-              : t("common.save")}
-        </button>
-        <button
-          type="button"
-          onClick={onCancel}
-          className="bg-red-400 text-white px-4 py-2 rounded hover:bg-red-500"
-        >
-          {t("common.cancel")}
-        </button>
+  if (formId) {
+    return (
+      <form id={formId} onSubmit={handleSubmit} noValidate>
+        {sections}
+      </form>
+    );
+  }
+
+  const actions = (
+    <FormActions isEdit={isEdit} isSubmitting={isSubmitting} onCancel={onCancel} />
+  );
+
+  return (
+    <form onSubmit={handleSubmit} noValidate>
+      {sections}
+      {/* Sticky on phones so Save is always reachable */}
+      <div className="sticky bottom-0 z-10 -mx-4 mt-5 flex flex-col-reverse gap-2 border-t border-gray-100 bg-white/95 px-4 py-3 backdrop-blur sm:static sm:mx-0 sm:flex-row sm:justify-end sm:border-0 sm:bg-transparent sm:px-0 sm:py-0 dark:border-white/10 dark:bg-transparent [&>*]:w-full sm:[&>*]:w-auto">
+        {actions}
       </div>
     </form>
   );
 }
 
-function PropertyForm() {
+/** Cancel (outline) + Save (primary, spinner while saving). `formId` makes
+ *  Save submit a form rendered elsewhere (the drawer body). */
+function FormActions({
+  isEdit,
+  isSubmitting,
+  onCancel,
+  formId,
+}: {
+  isEdit: boolean;
+  isSubmitting: boolean;
+  onCancel: () => void;
+  formId?: string;
+}) {
+  const { t } = useTranslation();
+  return (
+    <>
+      <Button type="button" variant="outline" onClick={onCancel} className="rounded-lg">
+        {t("common.cancel")}
+      </Button>
+      <Button type="submit" form={formId} disabled={isSubmitting} className="rounded-lg">
+        {isSubmitting ? (
+          <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white" aria-hidden />
+        ) : (
+          <Check className="h-4 w-4" aria-hidden />
+        )}
+        {isSubmitting
+          ? isEdit
+            ? t("common.updating")
+            : t("common.saving")
+          : isEdit
+            ? t("common.update")
+            : t("common.save")}
+      </Button>
+    </>
+  );
+}
+
+const PROPERTY_DRAWER_FORM_ID = "property-drawer-form";
+
+export type PropertyFormProps = {
+  /** "page" (default) = the routed new/edit screens; "drawer" = the
+   *  slide-over opened from the Property list. */
+  variant?: "page" | "drawer";
+  /** Drawer only: whether the panel is open (kept mounted for the close animation). */
+  open?: boolean;
+  /** Drawer only: the record to edit; omit to add a new one. */
+  recordId?: string | null;
+  /** Drawer only: company/project the list is currently filtered to. */
+  initialCompanyId?: string | null;
+  initialProjectId?: string | null;
+  /** Drawer only: close without saving. */
+  onCancel?: () => void;
+  /** Drawer only: called after a successful create/update. */
+  onSaved?: () => void;
+};
+
+function PropertyForm({
+  variant = "page",
+  open = true,
+  recordId,
+  initialCompanyId,
+  initialProjectId,
+  onCancel,
+  onSaved,
+}: PropertyFormProps = {}) {
+  const isDrawer = variant === "drawer";
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const { id } = useParams();
+  const params = useParams();
+  const id = isDrawer ? (recordId ?? undefined) : params.id;
   const isEdit = Boolean(id);
 
   const location = useLocation();
-  const routeState = location.state as { companyUniqueId?: string; projectId?: string } | null;
+  const pageRouteState = location.state as { companyUniqueId?: string; projectId?: string } | null;
+  // Memoised so the selection hook sees stable initial values.
+  const routeState = useMemo(
+    () =>
+      isDrawer
+        ? { companyUniqueId: initialCompanyId ?? undefined, projectId: initialProjectId ?? undefined }
+        : pageRouteState,
+    [isDrawer, initialCompanyId, initialProjectId, pageRouteState],
+  );
   const {
     companyUniqueId,
     projectId,
@@ -352,7 +442,8 @@ function PropertyForm() {
         });
       }
 
-      navigate(ENC_LIST_PATH, { state: { companyUniqueId, projectId } });
+      if (onSaved) onSaved();
+      else navigate(ENC_LIST_PATH, { state: { companyUniqueId, projectId } });
     } catch (error) {
       Swal.fire({
         icon: "error",
@@ -364,7 +455,14 @@ function PropertyForm() {
     }
   };
 
-  if (isEdit && loadingRecord && !recordData) {
+  const closeForm = () => {
+    if (onCancel) onCancel();
+    else navigate(ENC_LIST_PATH, { state: { companyUniqueId, projectId } });
+  };
+
+  const recordLoading = isEdit && loadingRecord && !recordData;
+
+  if (recordLoading && !isDrawer) {
     return (
       <ComponentCard title={title}>
         <div className="p-6 text-sm text-gray-500">{t("common.loading")}</div>
@@ -386,8 +484,7 @@ function PropertyForm() {
     ? String(recordData?.unique_id ?? id)
     : "new-property";
 
-  return (
-    <ComponentCard title={title}>
+  const editor = (
       <PropertyEditor
         key={formKey}
         initialPayload={initialPayload}
@@ -401,11 +498,41 @@ function PropertyForm() {
         loggedInCompanyUniqueId={loggedInCompanyUniqueId}
         onCompanyChange={onCompanyChange}
         setProjectId={setProjectId}
-        onCancel={() => navigate(ENC_LIST_PATH, { state: { companyUniqueId, projectId } })}
+        onCancel={closeForm}
         onSubmit={submitProperty}
+        formId={isDrawer ? PROPERTY_DRAWER_FORM_ID : undefined}
       />
-    </ComponentCard>
   );
+
+  if (isDrawer) {
+    return (
+      <FormDrawer
+        open={open}
+        onOpenChange={(next) => {
+          if (!next) closeForm();
+        }}
+        title={title}
+        description={t("admin.ward_form.drawer_desc")}
+        width="md"
+        footer={
+          <FormActions
+            isEdit={isEdit}
+            isSubmitting={isSubmitting || recordLoading}
+            onCancel={closeForm}
+            formId={PROPERTY_DRAWER_FORM_ID}
+          />
+        }
+      >
+        {recordLoading ? (
+          <div className="p-6 text-sm text-gray-500">{t("common.loading")}</div>
+        ) : (
+          editor
+        )}
+      </FormDrawer>
+    );
+  }
+
+  return <ComponentCard title={title}>{editor}</ComponentCard>;
 }
 
 export default PropertyForm;

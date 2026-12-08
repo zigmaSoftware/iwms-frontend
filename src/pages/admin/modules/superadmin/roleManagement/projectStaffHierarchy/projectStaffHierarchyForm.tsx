@@ -16,6 +16,9 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { projectApi, projectStaffHierarchyApi, staffUserTypeApi } from "@/helpers/admin";
+import ComponentCard from "@/components/common/ComponentCard";
+import { FormDrawer, FormSection, ValidatedField } from "@/components/common/kit";
+import { Check } from "lucide-react";
 
 const { encAdmins, encProjectStaffHierarchy } = getEncryptedRoute();
 const { listPath: ENC_LIST_PATH } = createCrudRoutePaths(
@@ -42,10 +45,31 @@ const normalizeIdValue = (value: unknown): string => {
   return String(value).trim();
 };
 
-export default function ProjectStaffHierarchyForm() {
+export type ProjectStaffHierarchyFormProps = {
+  /** "page" (default) = routed /new and /:id/edit; "drawer" = slide-over from the list. */
+  variant?: "page" | "drawer";
+  /** Drawer only: whether the panel is open (stays mounted so it can animate out). */
+  open?: boolean;
+  /** Drawer only: record to edit; omit to add. */
+  recordId?: string | null;
+  /** Drawer only: close without saving. */
+  onCancel?: () => void;
+  /** Drawer only: called after a successful create/update. */
+  onSaved?: () => void;
+};
+
+export default function ProjectStaffHierarchyForm({
+  variant = "page",
+  open = true,
+  recordId,
+  onCancel,
+  onSaved,
+}: ProjectStaffHierarchyFormProps = {}) {
+  const isDrawer = variant === "drawer";
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const { id } = useParams();
+  const params = useParams();
+  const id = isDrawer ? (recordId ?? undefined) : params.id;
   const isEdit = Boolean(id);
 
   const [projects, setProjects] = useState<ProjectOption[]>([]);
@@ -60,6 +84,8 @@ export default function ProjectStaffHierarchyForm() {
 
   const [pageReady, setPageReady] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [fieldErrors, setFieldErrors] = useState<{ project_id?: string; staffusertype_id?: string }>({});
+  const [submitAttempts, setSubmitAttempts] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -106,9 +132,16 @@ export default function ProjectStaffHierarchyForm() {
     e.preventDefault();
 
     if (!projectId || !staffUserTypeId) {
+      const required = t("admin.project_staff_hierarchy.field_required", "This field is required");
+      setFieldErrors({
+        project_id: projectId ? undefined : required,
+        staffusertype_id: staffUserTypeId ? undefined : required,
+      });
+      setSubmitAttempts((count) => count + 1);
       Swal.fire(t("common.error"), t("common.all_fields_required"), "error");
       return;
     }
+    setFieldErrors({});
 
     const payload = {
       project_id: projectId,
@@ -132,7 +165,8 @@ export default function ProjectStaffHierarchyForm() {
         isEdit ? t("common.updated_success") : t("common.added_success"),
         "success",
       );
-      navigate(ENC_LIST_PATH);
+      if (onSaved) onSaved();
+      else navigate(ENC_LIST_PATH);
     } catch (error: any) {
       const data = error?.response?.data;
       const message =
@@ -147,170 +181,215 @@ export default function ProjectStaffHierarchyForm() {
     }
   };
 
-  if (!pageReady) return null;
+  // The routed page renders nothing until ready (as before); the drawer opens
+  // straight away and shows a loading line instead.
+  if (!pageReady && !isDrawer) return null;
+
+  const closeForm = () => {
+    if (onCancel) onCancel();
+    else navigate(ENC_LIST_PATH);
+  };
+
+  const sections = !pageReady ? (
+    <div className="p-2 text-sm text-gray-500">{t("common.loading")}</div>
+  ) : (
+    <div className="space-y-3 sm:space-y-4">
+      <FormSection
+        index={1}
+        title={t("admin.project_staff_hierarchy.section_chain", "Reporting chain")}
+        description={t("admin.project_staff_hierarchy.section_chain_desc", "Project, role, who it reports to and its level")}
+        columns={2}
+        hasError={Boolean(fieldErrors.project_id || fieldErrors.staffusertype_id)}
+      >
+        <ValidatedField
+          label={t("admin.nav.project")}
+          required
+          error={fieldErrors.project_id}
+          shakeSignal={submitAttempts}
+        >
+          <Select
+            value={projectId}
+            onValueChange={(val) => {
+              setProjectId(val);
+              setFieldErrors((prev) => ({ ...prev, project_id: undefined }));
+            }}
+          >
+            <SelectTrigger className="w-full">
+              <SelectValue
+                placeholder={t("common.select_item_placeholder", {
+                  item: t("admin.nav.project"),
+                })}
+              />
+            </SelectTrigger>
+            <SelectContent>
+              {projects.map((project) => (
+                <SelectItem key={project.unique_id} value={project.unique_id}>
+                  {project.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </ValidatedField>
+
+        {/* STAFF USER TYPE (FROM) */}
+        <ValidatedField
+          label={t("admin.nav.staff_user_type")}
+          required
+          error={fieldErrors.staffusertype_id}
+          shakeSignal={submitAttempts}
+        >
+          <Select
+            value={staffUserTypeId}
+            onValueChange={(val) => {
+              setStaffUserTypeId(val);
+              if (val === reportsToId) setReportsToId("");
+              setFieldErrors((prev) => ({ ...prev, staffusertype_id: undefined }));
+            }}
+          >
+            <SelectTrigger className="w-full">
+              <SelectValue
+                placeholder={t("common.select_item_placeholder", {
+                  item: t("admin.nav.staff_user_type"),
+                })}
+              />
+            </SelectTrigger>
+            <SelectContent>
+              {staffUserTypes.map((type) => (
+                <SelectItem key={type.unique_id} value={type.unique_id}>
+                  {type.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </ValidatedField>
+
+        <ValidatedField label={t("admin.project_staff_hierarchy.reports_to")}>
+          <Select
+            value={reportsToId || "__none__"}
+            onValueChange={(val) => setReportsToId(val === "__none__" ? "" : val)}
+          >
+            <SelectTrigger className="w-full">
+              <SelectValue
+                placeholder={t("common.select_item_placeholder", {
+                  item: t("admin.project_staff_hierarchy.reports_to"),
+                })}
+              />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="__none__">
+                {t("admin.project_staff_hierarchy.top_of_chain")}
+              </SelectItem>
+              {reportsToOptions.map((type) => (
+                <SelectItem key={type.unique_id} value={type.unique_id}>
+                  {type.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </ValidatedField>
+
+        <ValidatedField label={t("admin.project_staff_hierarchy.level")} required>
+          <Input
+            type="number"
+            min={1}
+            value={level}
+            onChange={(e) => setLevel(e.target.value)}
+          />
+        </ValidatedField>
+      </FormSection>
+
+      <FormSection
+        index={2}
+        title={t("admin.project_staff_hierarchy.section_settings", "Escalation & status")}
+        description={t("admin.project_staff_hierarchy.section_settings_desc", "Whether this level takes part in complaint escalation")}
+        columns={2}
+      >
+        {/* COMPLAINT ESCALATION — off for field roles (Driver, Operator):
+            complaints start at the next enabled level and escalate past
+            this one. Only enabled levels show on the SLA rule screen. */}
+        <ValidatedField label={t("admin.project_staff_hierarchy.escalation")}>
+          <Select
+            value={escalationEnabled ? "true" : "false"}
+            onValueChange={(v) => setEscalationEnabled(v === "true")}
+          >
+            <SelectTrigger className="w-full">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="true">{t("admin.project_staff_hierarchy.escalation_yes")}</SelectItem>
+              <SelectItem value="false">{t("admin.project_staff_hierarchy.escalation_no")}</SelectItem>
+            </SelectContent>
+          </Select>
+        </ValidatedField>
+
+        <ValidatedField label={t("common.status")} required>
+          <Select value={isActive ? "true" : "false"} onValueChange={(v) => setIsActive(v === "true")}>
+            <SelectTrigger className="w-full">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="true">{t("common.active")}</SelectItem>
+              <SelectItem value="false">{t("common.inactive")}</SelectItem>
+            </SelectContent>
+          </Select>
+        </ValidatedField>
+      </FormSection>
+    </div>
+  );
+
+  const actions = (
+    <>
+      <Button type="button" variant="outline" onClick={closeForm} className="rounded-lg">
+        {t("common.cancel")}
+      </Button>
+      <Button type="submit" disabled={isSubmitting || !pageReady} className="rounded-lg">
+        {isSubmitting ? (
+          <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white" aria-hidden />
+        ) : (
+          <Check className="h-4 w-4" aria-hidden />
+        )}
+        {isSubmitting
+          ? isEdit
+            ? t("common.updating")
+            : t("common.saving")
+          : isEdit
+            ? t("common.update")
+            : t("common.save")}
+      </Button>
+    </>
+  );
+
+  const title = isEdit
+    ? t("common.edit_item", { item: t("admin.nav.project_staff_hierarchy") })
+    : t("common.add_item", { item: t("admin.nav.project_staff_hierarchy") });
+
+  if (isDrawer) {
+    return (
+      <FormDrawer
+        open={open}
+        onOpenChange={(next) => {
+          if (!next) closeForm();
+        }}
+        title={title}
+        description={t("admin.project_staff_hierarchy.drawer_desc", "Required fields are marked *.")}
+        width="lg"
+        onSubmit={(e) => void handleSubmit(e)}
+        footer={actions}
+      >
+        {sections}
+      </FormDrawer>
+    );
+  }
 
   return (
-    <div className="p-8">
-      <div className="mx-auto bg-white rounded-xl shadow-md border">
-        <div className="px-6 py-4 border-b">
-          <h2 className="text-xl font-semibold">
-            {isEdit
-              ? t("common.edit_item", { item: t("admin.nav.project_staff_hierarchy") })
-              : t("common.add_item", { item: t("admin.nav.project_staff_hierarchy") })}
-          </h2>
+    <ComponentCard title={title}>
+      <form onSubmit={handleSubmit} noValidate>
+        {sections}
+        {/* Sticky on phones so Save is always reachable */}
+        <div className="sticky bottom-0 z-10 -mx-4 mt-5 flex flex-col-reverse gap-2 border-t border-gray-100 bg-white/95 px-4 py-3 backdrop-blur sm:static sm:mx-0 sm:flex-row sm:justify-end sm:border-0 sm:bg-transparent sm:px-0 sm:py-0 dark:border-white/10 dark:bg-transparent [&>*]:w-full sm:[&>*]:w-auto">
+          {actions}
         </div>
-
-        <form onSubmit={handleSubmit} className="px-6 py-6 space-y-6">
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            {/* PROJECT */}
-            <div>
-              <label className="block text-sm font-medium mb-1">
-                {t("admin.nav.project")} <span className="text-red-500">*</span>
-              </label>
-              <Select value={projectId} onValueChange={setProjectId}>
-                <SelectTrigger>
-                  <SelectValue
-                    placeholder={t("common.select_item_placeholder", {
-                      item: t("admin.nav.project"),
-                    })}
-                  />
-                </SelectTrigger>
-                <SelectContent>
-                  {projects.map((project) => (
-                    <SelectItem key={project.unique_id} value={project.unique_id}>
-                      {project.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-
-            {/* STAFF USER TYPE (FROM) */}
-            <div>
-              <label className="block text-sm font-medium mb-1">
-                {t("admin.nav.staff_user_type")} <span className="text-red-500">*</span>
-              </label>
-              <Select
-                value={staffUserTypeId}
-                onValueChange={(val) => {
-                  setStaffUserTypeId(val);
-                  if (val === reportsToId) setReportsToId("");
-                }}
-              >
-                <SelectTrigger>
-                  <SelectValue
-                    placeholder={t("common.select_item_placeholder", {
-                      item: t("admin.nav.staff_user_type"),
-                    })}
-                  />
-                </SelectTrigger>
-                <SelectContent>
-                  {staffUserTypes.map((type) => (
-                    <SelectItem key={type.unique_id} value={type.unique_id}>
-                      {type.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-
-            {/* REPORTS TO */}
-            <div>
-              <label className="block text-sm font-medium mb-1">
-                {t("admin.project_staff_hierarchy.reports_to")}
-              </label>
-              <Select
-                value={reportsToId || "__none__"}
-                onValueChange={(val) => setReportsToId(val === "__none__" ? "" : val)}
-              >
-                <SelectTrigger>
-                  <SelectValue
-                    placeholder={t("common.select_item_placeholder", {
-                      item: t("admin.project_staff_hierarchy.reports_to"),
-                    })}
-                  />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="__none__">
-                    {t("admin.project_staff_hierarchy.top_of_chain")}
-                  </SelectItem>
-                  {reportsToOptions.map((type) => (
-                    <SelectItem key={type.unique_id} value={type.unique_id}>
-                      {type.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-
-            {/* LEVEL */}
-            <div>
-              <label className="block text-sm font-medium mb-1">
-                {t("admin.project_staff_hierarchy.level")} <span className="text-red-500">*</span>
-              </label>
-              <Input
-                type="number"
-                min={1}
-                value={level}
-                onChange={(e) => setLevel(e.target.value)}
-              />
-            </div>
-
-            {/* COMPLAINT ESCALATION — off for field roles (Driver, Operator):
-                complaints start at the next enabled level and escalate past
-                this one. Only enabled levels show on the SLA rule screen. */}
-            <div>
-              <label className="block text-sm font-medium mb-1">
-                {t("admin.project_staff_hierarchy.escalation")}
-              </label>
-              <Select
-                value={escalationEnabled ? "true" : "false"}
-                onValueChange={(v) => setEscalationEnabled(v === "true")}
-              >
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="true">{t("admin.project_staff_hierarchy.escalation_yes")}</SelectItem>
-                  <SelectItem value="false">{t("admin.project_staff_hierarchy.escalation_no")}</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-          </div>
-
-          {/* STATUS */}
-          <div className="w-full md:w-1/3">
-            <label className="block text-sm font-medium mb-1">
-              {t("common.status")} <span className="text-red-500">*</span>
-            </label>
-            <Select value={isActive ? "true" : "false"} onValueChange={(v) => setIsActive(v === "true")}>
-              <SelectTrigger>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="true">{t("common.active")}</SelectItem>
-                <SelectItem value="false">{t("common.inactive")}</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-
-          <div className="flex justify-end gap-3 mt-6">
-            <Button type="submit" disabled={isSubmitting}>
-              {isSubmitting
-                ? isEdit
-                  ? t("common.updating")
-                  : t("common.saving")
-                : isEdit
-                ? t("common.update")
-                : t("common.save")}
-            </Button>
-
-            <Button type="button" variant="destructive" onClick={() => navigate(ENC_LIST_PATH)}>
-              {t("common.cancel")}
-            </Button>
-          </div>
-        </form>
-      </div>
-    </div>
+      </form>
+    </ComponentCard>
   );
 }

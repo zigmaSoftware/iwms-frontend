@@ -1,26 +1,36 @@
 import type { DailyTripHouseholdCollectionRecord, NamedRef } from "./types";
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Swal from "@/lib/notify";
 import { useTranslation } from "react-i18next";
 import { useLocation } from "react-router-dom";
 
-import { DataTable } from "@/components/common/SafeDataTable";
 import type { DataTablePageEvent, DataTableSortEvent, SortOrder } from "primereact/datatable";
 import { Column } from "primereact/column";
 
 import { customerCreationApi, dailyTripHouseholdCollectionApi } from "@/helpers/admin";
-import { KpiCard } from "../dailyTripLog/tripLogDisplay";
 import { formatKg } from "../dailyTripLog/tripLogSummary";
 import { FilterBar } from "@/components/common/FilterBar";
 import { locationColumn } from "@/components/common/LocationColumn";
 import { StackCell } from "@/components/common/TableCells";
 import { useCompanyProjectFilter } from "@/components/filters/useCompanyProjectFilter";
 import { combineFilters, useOptionFilter } from "@/components/filters/useOptionFilter";
-import { Button } from "primereact/button";
 import { downloadCustomerQrStickerPdf } from "@/pages/admin/modules/masters/customerMasters/customerCreations/customerQrStickerPdf";
 import type { Customer } from "@/pages/admin/modules/masters/customerMasters/customerCreations/types";
 import { EvidenceImagePreview } from "@/components/common/EvidenceImagePreview";
+import {
+  ColumnVisibilityMenu,
+  ExpandableDataTable,
+  ExportSlot,
+  PageHeader,
+  StatCard,
+  StatGrid,
+  StatusBadge,
+  useColumnVisibility,
+  type DetailField,
+  type StatusBadgeTone,
+} from "@/components/common/kit";
+import { CalendarCheck, Home, Scale, UserX } from "lucide-react";
 
 
 // A5: DailyTripHouseholdCollection.STATUS_CHOICES — Pending/Collected/Collect
@@ -33,15 +43,15 @@ const STATUS_OPTIONS = [
   { value: "Not Available", label: "Not Available" },
 ];
 
-const STATUS_STYLES: Record<string, string> = {
-  Pending: "bg-gray-100 text-gray-700",
-  Collected: "bg-green-100 text-green-800",
-  "Collect Later": "bg-amber-100 text-amber-800",
-  "Not Available": "bg-red-100 text-red-800",
+const STATUS_TONES: Record<string, StatusBadgeTone> = {
+  Pending: "neutral",
+  Collected: "success",
+  "Collect Later": "warning",
+  "Not Available": "danger",
   // legacy values, kept for old rows
-  Skipped: "bg-amber-100 text-amber-800",
-  Missed: "bg-red-100 text-red-800",
-  "Not Collected": "bg-red-100 text-red-800",
+  Skipped: "warning",
+  Missed: "danger",
+  "Not Collected": "danger",
 };
 
 const COLLECTION_TYPE_LABELS: Record<string, string> = {
@@ -63,13 +73,9 @@ type HouseholdSummary = {
 const SORTABLE_FIELDS = new Set(["sequence", "status", "collected_at"]);
 
 const Badge = ({ value }: { value?: string }) => (
-  <span
-    className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-      STATUS_STYLES[value ?? ""] ?? "bg-gray-100 text-gray-600"
-    }`}
-  >
+  <StatusBadge tone={STATUS_TONES[value ?? ""] ?? "neutral"} pulse={value === "Collect Later"}>
     {value ?? "-"}
-  </span>
+  </StatusBadge>
 );
 
 // "I'm home now" from the citizen app: green while the stop is still open,
@@ -406,47 +412,112 @@ export default function DailyTripHouseholdCollectionList() {
     setGlobalFilterValue(e.target.value);
   };
 
-  const renderHeader = () => (
-    <FilterBar
-      searchValue={globalFilterValue}
-      onSearchChange={(value) =>
-        onGlobalFilterChange({ target: { value } } as React.ChangeEvent<HTMLInputElement>)
-      }
-      searchPlaceholder="Search household collections..."
-    />
+  // ── Toolbar: optional columns + Export slot in the page header ────────────
+  const columnState = useColumnVisibility(
+    "household-collections",
+    useMemo(
+      () => [
+        { key: "_customer", label: "Customer", locked: true },
+        { key: "location", label: "Location" },
+        { key: "collected_at", label: "Collected At", defaultVisible: false },
+        { key: "status", label: "Status", locked: true },
+      ],
+      [],
+    ),
   );
+  const [exportSlot, setExportSlot] = useState<HTMLDivElement | null>(null);
+  const notAvailableOnPage = rawRows.filter((row) => row.status === "Not Available").length;
+
+  type Row = (typeof rows)[number];
+  const fmt = (v: unknown) => (v === null || v === undefined ? "0" : Number(v).toFixed(2));
+  const detailFields: DetailField<Row>[] = [
+    { key: "collection", label: "Collection ID", value: (row) => <span className="font-mono">{String(row.unique_id)}</span> },
+    {
+      key: "waste_collection",
+      label: "Waste Collection",
+      value: (row) => (row.waste_collection_id ? <span className="font-mono">{String(row.waste_collection_id)}</span> : null),
+    },
+    {
+      key: "plb",
+      label: "Panchayat",
+      value: (row) => (row.panchayat as { panchayat_name?: string } | null)?.panchayat_name,
+      hidden: columnState.isVisible("location"),
+    },
+    {
+      key: "ward",
+      label: "Ward",
+      value: (row) => (row.ward as { ward_name?: string } | null)?.ward_name,
+      hidden: columnState.isVisible("location"),
+    },
+    { key: "collected_at", label: "Collected At", value: (row) => text(row.collected_at), hidden: columnState.isVisible("collected_at") },
+    {
+      key: "breakdown",
+      label: "Waste breakdown (kg)",
+      full: true,
+      value: (row) => {
+        const wb = row.waste_breakdown;
+        if (!wb) return null;
+        return (
+          <span>
+            Wet {fmt(wb.wet_waste)} · Dry {fmt(wb.dry_waste)} · Mixed {fmt(wb.mixed_waste)} · Sanitary {fmt(wb.sanitary_waste)} · Total{" "}
+            <span className="font-bold">{fmt(wb.total_quantity)}</span>
+          </span>
+        );
+      },
+    },
+    { key: "company", label: "Company", value: (row) => row.company_name },
+    { key: "project", label: "Project", value: (row) => row.project_name },
+  ];
 
   return (
-    <div className="p-3">
-      <div className="mb-6 flex min-w-0 flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0 flex-1">
-          <h1 className="text-2xl font-semibold text-gray-800 mb-1">
-            Household Collection Points
-          </h1>
-          <p className="text-sm text-gray-500">
-            Per-household collection status within daily trip assignments
-          </p>
-        </div>
-      </div>
+    <div className="p-3 sm:p-4">
+      <PageHeader
+        title="Household Collection Points"
+        subtitle="Per-household collection status within daily trip assignments"
+        actions={<ExportSlot slotRef={setExportSlot} />}
+      />
 
-      <div className="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <KpiCard
-          icon="pi pi-box"
-          tone="bg-emerald-50 text-emerald-600"
+      <StatGrid>
+        <StatCard
+          index={0}
+          icon={Scale}
+          tone="primary"
           label="Overall weight"
-          value={summary ? formatKg(summary.total_weight_kg) : "…"}
-          hint={summary ? `${summary.total_count.toLocaleString()} collections` : undefined}
+          value={summary ? formatKg(summary.total_weight_kg) : null}
+          loading={!summary && isLoading}
+          trend={summary ? `${summary.total_count.toLocaleString()} collections` : undefined}
         />
-        <KpiCard
-          icon="pi pi-calendar"
-          tone="bg-cyan-50 text-cyan-600"
+        <StatCard
+          index={1}
+          icon={CalendarCheck}
+          tone="blue"
           label="Today's weight"
-          value={summary ? formatKg(summary.today_weight_kg) : "…"}
-          hint={summary ? `${summary.today_count.toLocaleString()} collections today` : undefined}
+          value={summary ? formatKg(summary.today_weight_kg) : null}
+          loading={!summary && isLoading}
+          trend={summary ? `${summary.today_count.toLocaleString()} collections today` : undefined}
         />
-      </div>
+        <StatCard
+          index={2}
+          icon={Home}
+          tone="secondary"
+          label="Records"
+          value={totalRecords}
+          loading={isLoading && totalRecords === 0}
+          trend={t("common.ui_kit.across_all_pages")}
+        />
+        <StatCard
+          index={3}
+          icon={UserX}
+          tone="red"
+          label="Not available"
+          value={notAvailableOnPage}
+          loading={isLoading}
+          trend={t("common.ui_kit.on_this_page")}
+          trendTone={notAvailableOnPage > 0 ? "red" : "neutral"}
+        />
+      </StatGrid>
 
-      <DataTable
+      <ExpandableDataTable<Row>
         value={rows}
         exportRows={filteredRows}
         onServerExport={serverExport}
@@ -463,53 +534,36 @@ export default function DailyTripHouseholdCollectionList() {
         onSort={onSort}
         rowsPerPageOptions={[5, 10, 25, 50]}
         loading={isLoading}
-        header={renderHeader()}
+        header={
+          <FilterBar
+            searchValue={globalFilterValue}
+            onSearchChange={(value) =>
+              onGlobalFilterChange({ target: { value } } as React.ChangeEvent<HTMLInputElement>)
+            }
+            searchPlaceholder="Search household collections..."
+          />
+        }
         filterPanel={combineFilters(companyProject, statusPart, collectionTypePart)}
+        documentsSlot={exportSlot}
+        toolbarExtras={<ColumnVisibilityMenu state={columnState} compact />}
+        onRefresh={() => loadRows(first / rowsPerPage + 1, rowsPerPage, searchTerm, ordering)}
+        detailFields={detailFields}
         stripedRows
         showGridlines
-        fitWidth
         emptyMessage="No household collection records found."
         className="p-datatable-sm"
       >
         <Column
           header={t("common.s_no")}
           body={(_: any, { rowIndex }: any) => rowIndex + 1}
-          style={{ width: "4%" }}
-        />
-        <Column
-          field="unique_id"
-          header="Collection"
-          style={{ width: "16%" }}
-          body={(row: DailyTripHouseholdCollectionRecord) => (
-            <StackCell
-              primary={row.unique_id}
-              lines={[
-                {
-                  label: "Trip",
-                  value: nestedText(row.trip_assignment as NamedRef, [
-                    "trip_plan_display_code",
-                    "unique_id",
-                  ]),
-                },
-                { icon: "pi-building", value: text(row.company_name), title: "Company" },
-                { icon: "pi-briefcase", value: text(row.project_name), title: "Project" },
-                row.waste_collection_id ? {
-                  label: "Waste Collection",
-                  value: (
-                    <span className="font-mono">{String(row.waste_collection_id)}</span>
-                  ),
-                } : null,
-              ]}
-            />
-          )}
+          style={{ width: "4.5rem" }}
         />
         <Column
           field="_customer"
           header="Customer"
-          style={{ width: "16%" }}
-          body={(row: DailyTripHouseholdCollectionRecord) => (
+          body={(row: Row) => (
             <StackCell
-              primary={nestedText(row.customer as NamedRef, ["customer_name"])}
+              primary={<span className="font-semibold">{nestedText(row.customer as NamedRef, ["customer_name"])}</span>}
               lines={[
                 {
                   label: "Type",
@@ -522,69 +576,55 @@ export default function DailyTripHouseholdCollectionList() {
             />
           )}
         />
-        {locationColumn<DailyTripHouseholdCollectionRecord>({
-          header: "Location",
-          style: { width: "12%" },
-          levels: [
-            {
-              label: "Panchayat",
-              value: (row) =>
-                (row.panchayat as { panchayat_name?: string } | null)
-                  ?.panchayat_name,
-            },
-            {
-              label: "Ward",
-              value: (row) =>
-                (row.ward as { ward_name?: string } | null)?.ward_name,
-            },
-          ],
-        })}
+        <Column
+          field="_assignment"
+          header="Trip"
+          style={{ width: "14%" }}
+          body={(row: Row) =>
+            nestedText(row.trip_assignment as NamedRef, ["trip_plan_display_code", "unique_id"])
+          }
+        />
+        {columnState.isVisible("location") &&
+          locationColumn<Row>({
+            header: "Location",
+            style: { width: "13%" },
+            levels: [
+              {
+                label: "Panchayat",
+                value: (row) =>
+                  (row.panchayat as { panchayat_name?: string } | null)?.panchayat_name,
+              },
+              {
+                label: "Ward",
+                value: (row) => (row.ward as { ward_name?: string } | null)?.ward_name,
+              },
+            ],
+          })}
         <Column
           field="sequence"
           header="Seq"
           sortable={SORTABLE_FIELDS.has("sequence")}
-          style={{ width: "5%" }}
+          style={{ width: "5rem" }}
           body={(row) => text(row.sequence)}
         />
         <Column
           field="collected_weight_kg"
           header="Weight (kg)"
-          style={{ width: "13%" }}
-          body={(row: DailyTripHouseholdCollectionRecord) => {
-            const wb = row.waste_breakdown;
-            const fmt = (v: unknown) => (v === null || v === undefined ? "0" : Number(v).toFixed(2));
-            return (
-              <StackCell
-                primary={
-                  row.collected_weight_kg != null
-                    ? Number(row.collected_weight_kg).toFixed(2)
-                    : null
-                }
-                lines={[
-                  wb ? {
-                    title: "Waste Breakdown (Wet/Dry/Mixed/Sanitary/Total)",
-                    value: (
-                      <span>
-                        W:{fmt(wb.wet_waste)} / D:{fmt(wb.dry_waste)} / M:{fmt(wb.mixed_waste)} / S:{fmt(wb.sanitary_waste)} / T:
-                        <span className="font-semibold">{fmt(wb.total_quantity)}</span>
-                      </span>
-                    ),
-                  } : null,
-                ]}
-              />
-            );
-          }}
+          style={{ width: "10%" }}
+          body={(row: Row) =>
+            row.collected_weight_kg != null ? Number(row.collected_weight_kg).toFixed(2) : "-"
+          }
         />
         <Column
           field="status"
           header="Status"
           sortable={SORTABLE_FIELDS.has("status")}
-          style={{ width: "13%" }}
-          body={(row: DailyTripHouseholdCollectionRecord) => (
+          style={{ width: "15%" }}
+          body={(row: Row) => (
             <StackCell
               primary={<Badge value={row.status} />}
               lines={[
-                { label: "Reason", value: text(row.status_reason) },
+                row.status_reason ? { label: "Reason", value: text(row.status_reason) } : null,
                 row.status_evidence_image_url ? (
                   <EvidenceImagePreview
                     url={row.status_evidence_image_url}
@@ -595,40 +635,40 @@ export default function DailyTripHouseholdCollectionList() {
             />
           )}
         />
-        <Column
-          field="collected_at"
-          header="Collected At"
-          sortable={SORTABLE_FIELDS.has("collected_at")}
-          style={{ width: "10%" }}
-          body={(row: DailyTripHouseholdCollectionRecord) =>
-            text(row.collected_at)
-          }
-        />
+        {columnState.isVisible("collected_at") && (
+          <Column
+            field="collected_at"
+            header="Collected At"
+            sortable={SORTABLE_FIELDS.has("collected_at")}
+            style={{ width: "12%" }}
+            body={(row: Row) => text(row.collected_at)}
+          />
+        )}
         <Column
           field="_qr"
-          header="Download QR"
+          header="QR"
           exportable={false}
-          style={{ width: "11%" }}
-          body={(row: DailyTripHouseholdCollectionRecord) => {
+          style={{ width: "4.5rem", textAlign: "center" }}
+          body={(row: Row) => {
             const isBusy = qrDownloadingId === String(row.unique_id);
             const hasCustomer = Boolean(
-              (row.customer as Record<string, unknown> | null)?.unique_id ??
-                row.customer_id,
+              (row.customer as Record<string, unknown> | null)?.unique_id ?? row.customer_id,
             );
             return (
-              <Button
+              <button
                 type="button"
-                label={isBusy ? "Preparing..." : "Download QR"}
-                icon={isBusy ? "pi pi-spin pi-spinner" : "pi pi-qrcode"}
-                className="p-button-sm p-button-outlined max-w-full whitespace-normal"
+                title={hasCustomer ? "Download QR sticker" : "No customer linked to this stop"}
+                aria-label="Download QR sticker"
                 disabled={isBusy || !hasCustomer}
-                tooltip={hasCustomer ? undefined : "No customer linked to this stop"}
                 onClick={() => void handleDownloadQr(row)}
-              />
+                className="grid h-8 w-8 place-items-center rounded-lg border border-border bg-card text-gray-600 transition-colors hover:border-green-300 hover:bg-green-50 hover:text-green-700 disabled:opacity-40 dark:text-gray-300"
+              >
+                <span className={isBusy ? "pi pi-spin pi-spinner" : "pi pi-qrcode"} aria-hidden />
+              </button>
             );
           }}
         />
-      </DataTable>
+      </ExpandableDataTable>
     </div>
   );
 }

@@ -6,7 +6,6 @@ import { useNavigate, useParams } from "react-router-dom";
 import Swal from "@/lib/notify";
 import ComponentCard from "@/components/common/ComponentCard";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import {
   Select,
@@ -26,7 +25,8 @@ import { continentApi, countryApi, stateApi } from "@/helpers/admin";
 import { stateSchema } from "@/schemas/superadmin/commonMasters/state.schema";
 import { requireWhenVisible } from "@/schemas/shared/visibility";
 import { parseWithSchema, type FieldErrors } from "@/schemas/shared/parseFormErrors";
-import { FieldError } from "@/components/form/FieldError";
+import { FormDrawer, FormSection, ValidatedField } from "@/components/common/kit";
+import { Check } from "lucide-react";
 
 const { encMasters, encStates } = getEncryptedRoute();
 const { listPath: ENC_LIST_PATH } = createCrudRoutePaths(encMasters, encStates);
@@ -55,12 +55,33 @@ const resolveId = (items: SelectOption[], id: string | null, name?: string | nul
   return items.find((x) => x.label.trim().toLowerCase() === n)?.value ?? id;
 };
 
-export default function StateForm() {
+export type StateFormProps = {
+  /** "page" (default) = routed /new and /:id/edit; "drawer" = slide-over from the list. */
+  variant?: "page" | "drawer";
+  /** Drawer only: whether the panel is open (stays mounted so it can animate out). */
+  open?: boolean;
+  /** Drawer only: record to edit; omit to add. */
+  recordId?: string | null;
+  /** Drawer only: close without saving. */
+  onCancel?: () => void;
+  /** Drawer only: called after a successful create/update. */
+  onSaved?: () => void;
+};
+
+export default function StateForm({
+  variant = "page",
+  open = true,
+  recordId,
+  onCancel,
+  onSaved,
+}: StateFormProps = {}) {
+  const isDrawer = variant === "drawer";
   const { t } = useTranslation();
   const { showField, filterPayload } =
     useFieldVisibility("masters", "states", STATE_FIELDS);
   const navigate = useNavigate();
-  const { id } = useParams<{ id: string }>();
+  const params = useParams<{ id: string }>();
+  const id = isDrawer ? (recordId ?? undefined) : params.id;
   const isEdit = Boolean(id);
   const { applyCompanyProjectFromRecord } = useCompanyProjectSelection({ isEdit });
 
@@ -86,6 +107,7 @@ export default function StateForm() {
   const [loadingRecord, setLoadingRecord] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
+  const [submitAttempts, setSubmitAttempts] = useState(0);
 
   /* ── load countries ── */
   useEffect(() => {
@@ -232,6 +254,7 @@ export default function StateForm() {
     const validation = parseWithSchema(schema, fieldValues);
     if (!validation.success) {
       setFieldErrors(validation.errors);
+      setSubmitAttempts((count) => count + 1);
       Swal.fire({ icon: "warning", title: t("common.warning"), text: t("common.missing_fields") });
       return;
     }
@@ -249,7 +272,8 @@ export default function StateForm() {
         await stateApi.create(payload);
         Swal.fire({ icon: "success", title: t("common.added_success") });
       }
-      navigate(ENC_LIST_PATH);
+      if (onSaved) onSaved();
+      else navigate(ENC_LIST_PATH);
     } catch (error: any) {
       const data = error?.response?.data;
       const msg = typeof data === "string" ? data :
@@ -261,122 +285,181 @@ export default function StateForm() {
     }
   };
 
-  return (
-    <ComponentCard
-      title={
-        isEdit
-          ? t("common.edit_item", { item: t("admin.nav.state") })
-          : t("common.add_item", { item: t("admin.nav.state") })
-      }
+  const closeForm = () => {
+    if (onCancel) onCancel();
+    else navigate(ENC_LIST_PATH);
+  };
+
+  const sections = (
+    <FormSection
+      index={1}
+      title={t("admin.state_form.section_details", "State details")}
+      description={t("admin.state_form.section_details_desc", "Continent, country, name, label and status")}
+      columns={2}
+      hasError={Boolean(
+        fieldErrors.continent_id || fieldErrors.country_id || fieldErrors.name || fieldErrors.label,
+      )}
     >
-      <form onSubmit={handleSubmit} className="grid grid-cols-1 md:grid-cols-2 gap-6" noValidate>
+      {showField("continent_id") && (
+        <ValidatedField
+          label={t("admin.nav.continent")}
+          htmlFor="continent"
+          required
+          error={fieldErrors.continent_id || undefined}
+          shakeSignal={submitAttempts}
+        >
+          <Select
+            value={continentId}
+            onValueChange={(val) => {
+              setContinentId(val);
+              setCountryId("");
+              setFilteredCountries([]);
+              setPendingCountryId("");
+              setFieldErrors((prev) => ({ ...prev, continent_id: "" }));
+            }}
+          >
+            <SelectTrigger id="continent" className="w-full">
+              <SelectValue placeholder={t("common.select_item_placeholder", { item: t("admin.nav.continent") })} />
+            </SelectTrigger>
+            <SelectContent>
+              {continents.map((c) => <SelectItem key={c.value} value={c.value}>{c.label}</SelectItem>)}
+            </SelectContent>
+          </Select>
+        </ValidatedField>
+      )}
 
-        {showField("continent_id") && (
-          <div>
-            <Label htmlFor="continent">
-              {t("admin.nav.continent")} <span className="text-red-500">*</span>
-            </Label>
-            <Select
-              value={continentId}
-              onValueChange={(val) => {
-                setContinentId(val);
-                setCountryId("");
-                setFilteredCountries([]);
-                setPendingCountryId("");
-                setFieldErrors((prev) => ({ ...prev, continent_id: "" }));
-              }}
-            >
-              <SelectTrigger id="continent">
-                <SelectValue placeholder={t("common.select_item_placeholder", { item: t("admin.nav.continent") })} />
-              </SelectTrigger>
-              <SelectContent>
-                {continents.map((c) => <SelectItem key={c.value} value={c.value}>{c.label}</SelectItem>)}
-              </SelectContent>
-            </Select>
-            <FieldError message={fieldErrors.continent_id} />
-          </div>
+      {showField("country_id") && (
+        <ValidatedField
+          label={t("admin.nav.country")}
+          htmlFor="country"
+          required
+          error={fieldErrors.country_id || undefined}
+          shakeSignal={submitAttempts}
+        >
+          <Select
+            value={countryId}
+            onValueChange={(val) => {
+              setCountryId(val);
+              setFieldErrors((prev) => ({ ...prev, country_id: "" }));
+            }}
+            disabled={!continentId || filteredCountries.length === 0}
+          >
+            <SelectTrigger id="country" className="w-full">
+              <SelectValue placeholder={t("common.select_item_placeholder", { item: t("admin.nav.country") })} />
+            </SelectTrigger>
+            <SelectContent>
+              {filteredCountries.map((c) => <SelectItem key={c.value} value={c.value}>{c.label}</SelectItem>)}
+            </SelectContent>
+          </Select>
+        </ValidatedField>
+      )}
+
+      {showField("name") && (
+        <ValidatedField
+          label={t("common.item_name", { item: t("admin.nav.state") })}
+          htmlFor="stateName"
+          required
+          error={fieldErrors.name || undefined}
+          valid={!fieldErrors.name && name.trim().length > 0}
+          shakeSignal={submitAttempts}
+        >
+          <Input
+            id="stateName"
+            value={name}
+            onChange={(e) => {
+              setName(e.target.value);
+              setFieldErrors((prev) => ({ ...prev, name: "" }));
+            }}
+            placeholder={t("common.enter_item_name", { item: t("admin.nav.state") })}
+          />
+        </ValidatedField>
+      )}
+
+      {showField("label") && (
+        <ValidatedField
+          label={t("common.label")}
+          htmlFor="stateLabel"
+          required
+          error={fieldErrors.label || undefined}
+          shakeSignal={submitAttempts}
+        >
+          <Input
+            id="stateLabel"
+            value={label}
+            onChange={(e) => {
+              setLabel(e.target.value);
+              setFieldErrors((prev) => ({ ...prev, label: "" }));
+            }}
+            placeholder={t("common.enter_label")}
+          />
+        </ValidatedField>
+      )}
+
+      {showField("is_active") && (
+        <ValidatedField label={t("common.status")} required>
+          <Select value={isActive ? "true" : "false"} onValueChange={(v) => setIsActive(v === "true")}>
+            <SelectTrigger className="w-full"><SelectValue placeholder={t("common.select_status")} /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="true">{t("common.active")}</SelectItem>
+              <SelectItem value="false">{t("common.inactive")}</SelectItem>
+            </SelectContent>
+          </Select>
+        </ValidatedField>
+      )}
+    </FormSection>
+  );
+
+  const actions = (
+    <>
+      <Button type="button" variant="outline" onClick={closeForm} className="rounded-lg">
+        {t("common.cancel")}
+      </Button>
+      <Button type="submit" disabled={isSubmitting || loadingRecord} className="rounded-lg">
+        {isSubmitting ? (
+          <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white" aria-hidden />
+        ) : (
+          <Check className="h-4 w-4" aria-hidden />
         )}
+        {isSubmitting
+          ? isEdit
+            ? t("common.updating")
+            : t("common.saving")
+          : isEdit
+            ? t("common.update")
+            : t("common.save")}
+      </Button>
+    </>
+  );
 
-        {showField("country_id") && (
-          <div>
-            <Label htmlFor="country">
-              {t("admin.nav.country")} <span className="text-red-500">*</span>
-            </Label>
-            <Select
-              value={countryId}
-              onValueChange={(val) => {
-                setCountryId(val);
-                setFieldErrors((prev) => ({ ...prev, country_id: "" }));
-              }}
-              disabled={!continentId || filteredCountries.length === 0}
-            >
-              <SelectTrigger id="country">
-                <SelectValue placeholder={t("common.select_item_placeholder", { item: t("admin.nav.country") })} />
-              </SelectTrigger>
-              <SelectContent>
-                {filteredCountries.map((c) => <SelectItem key={c.value} value={c.value}>{c.label}</SelectItem>)}
-              </SelectContent>
-            </Select>
-            <FieldError message={fieldErrors.country_id} />
-          </div>
-        )}
+  const title = isEdit
+    ? t("common.edit_item", { item: t("admin.nav.state") })
+    : t("common.add_item", { item: t("admin.nav.state") });
 
-        {showField("name") && (
-          <div>
-            <Label htmlFor="stateName">
-              {t("common.item_name", { item: t("admin.nav.state") })} <span className="text-red-500">*</span>
-            </Label>
-            <Input
-              id="stateName"
-              value={name}
-              onChange={(e) => {
-                setName(e.target.value);
-                setFieldErrors((prev) => ({ ...prev, name: "" }));
-              }}
-              placeholder={t("common.enter_item_name", { item: t("admin.nav.state") })}
-            />
-            <FieldError message={fieldErrors.name} />
-          </div>
-        )}
+  if (isDrawer) {
+    return (
+      <FormDrawer
+        open={open}
+        onOpenChange={(next) => {
+          if (!next) closeForm();
+        }}
+        title={title}
+        description={t("admin.state_form.drawer_desc", "Required fields are marked *.")}
+        width="lg"
+        onSubmit={(e) => void handleSubmit(e)}
+        footer={actions}
+      >
+        {sections}
+      </FormDrawer>
+    );
+  }
 
-        {showField("label") && (
-          <div>
-            <Label htmlFor="stateLabel">
-              {t("common.label")} <span className="text-red-500">*</span>
-            </Label>
-            <Input
-              id="stateLabel"
-              value={label}
-              onChange={(e) => {
-                setLabel(e.target.value);
-                setFieldErrors((prev) => ({ ...prev, label: "" }));
-              }}
-              placeholder={t("common.enter_label")}
-            />
-            <FieldError message={fieldErrors.label} />
-          </div>
-        )}
-
-        {showField("is_active") && (
-          <div>
-            <Label>{t("common.status")} <span className="text-red-500">*</span></Label>
-            <Select value={isActive ? "true" : "false"} onValueChange={(v) => setIsActive(v === "true")}>
-              <SelectTrigger><SelectValue placeholder={t("common.select_status")} /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="true">{t("common.active")}</SelectItem>
-                <SelectItem value="false">{t("common.inactive")}</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-        )}
-
-        <div className="md:col-span-2 flex justify-end gap-3 mt-2">
-          <Button type="submit" disabled={isSubmitting || loadingRecord}>
-            {isEdit ? t("common.update") : t("common.save")}
-          </Button>
-          <Button type="button" variant="destructive" onClick={() => navigate(ENC_LIST_PATH)}>
-            {t("common.cancel")}
-          </Button>
+  return (
+    <ComponentCard title={title}>
+      <form onSubmit={handleSubmit} noValidate>
+        {sections}
+        {/* Sticky on phones so Save is always reachable */}
+        <div className="sticky bottom-0 z-10 -mx-4 mt-5 flex flex-col-reverse gap-2 border-t border-gray-100 bg-white/95 px-4 py-3 backdrop-blur sm:static sm:mx-0 sm:flex-row sm:justify-end sm:border-0 sm:bg-transparent sm:px-0 sm:py-0 dark:border-white/10 dark:bg-transparent [&>*]:w-full sm:[&>*]:w-auto">
+          {actions}
         </div>
       </form>
     </ComponentCard>

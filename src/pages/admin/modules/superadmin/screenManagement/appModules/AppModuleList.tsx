@@ -1,18 +1,24 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Swal from "@/lib/notify";
 import { useTranslation } from "react-i18next";
 
-import ComponentCard from "@/components/common/ComponentCard";
-import { DataTable } from "@/components/common/SafeDataTable";
+import {
+  ExpandableDataTable,
+  ExportSlot,
+  PageHeader,
+  StatusBadge,
+  type DetailField,
+} from "@/components/common/kit";
 import { Column } from "primereact/column";
 import { Button } from "primereact/button";
 
-import "primereact/resources/themes/lara-light-cyan/theme.css";
+import "primereact/resources/themes/lara-light-indigo/theme.css";
 import "primereact/resources/primereact.min.css";
 import "primeicons/primeicons.css";
 
 import { appModuleApi } from "@/helpers/admin";
 import { useScreenAccess } from "@/contexts/screenPermission";
+import { FilterBar } from "@/components/common/FilterBar";
 
 /** One row of the mobile app module master. */
 type AppModuleRow = {
@@ -52,6 +58,16 @@ export default function AppModuleList() {
   const [rows, setRows] = useState<AppModuleRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [savingId, setSavingId] = useState<string | null>(null);
+  const [searchText, setSearchText] = useState("");
+  // Small, unpaged list: search filters the loaded rows in the browser.
+  const visibleRows = useMemo(() => {
+    const term = searchText.trim().toLowerCase();
+    if (!term) return rows;
+    return rows.filter((row) =>
+      [row.module_key, row.surface_key, row.label, row.route, row.description ?? ""]
+        .some((value) => value.toLowerCase().includes(term)),
+    );
+  }, [rows, searchText]);
   const [drafts, setDrafts] = useState<
     Record<string, { label: string; order_no: number }>
   >({});
@@ -100,6 +116,7 @@ export default function AppModuleList() {
     setSavingId(row.unique_id);
     try {
       await appModuleApi.update(row.unique_id, { is_active: !row.is_active });
+      Swal.fire({ icon: "success", title: t("common.updated_success"), timer: 1500, showConfirmButton: false });
       load();
     } catch {
       Swal.fire(t("common.error"), "Could not change the module.", "error");
@@ -108,30 +125,68 @@ export default function AppModuleList() {
     }
   };
 
+  const [exportSlot, setExportSlot] = useState<HTMLDivElement | null>(null);
+
+  const detailFields: DetailField<AppModuleRow>[] = [
+    { key: "surface", label: t("admin.app_modules.surface", "Surface"), group: t("common.ui_kit.details"), value: (row) => row.surface_key },
+    { key: "route", label: t("admin.app_modules.opens", "Opens"), group: t("common.ui_kit.details"), value: (row) => row.route },
+    { key: "description", label: t("common.description"), group: t("common.ui_kit.details"), value: (row) => row.description, full: true },
+  ];
+
   return (
-    <ComponentCard title="App Modules">
-      <p className="mb-4 text-sm text-gray-500 dark:text-gray-400">
-        One row per app in the mobile build. Grant a module to someone by
-        ticking it under <strong>Mobile App Access</strong> in Staff Access
-        Configuration (or Customer Access Configuration) — that is what lets
-        them sign into that app. What they can do inside comes from the ordinary
-        screen permissions, the same ticks that govern the web screens.
-      </p>
-      <p className="mb-4 rounded-md border-l-2 border-blue-500 bg-blue-50 px-3 py-2 text-xs text-blue-700 dark:bg-blue-950/40 dark:text-blue-200">
-        Modules cannot be added or deleted here. Each one is backed by screens
-        and a route that ship inside the app, so a module invented here would
-        appear in every dropdown and lead nowhere. Deactivate one instead to
-        stop new people being granted it.
+    <div className="p-3 sm:p-4">
+      <PageHeader
+        title={t("admin.app_modules.title", "App Modules")}
+        subtitle={t(
+          "admin.app_modules.subtitle",
+          "One row per app in the mobile build. Grant a module under Mobile App Access in Staff (or Customer) Access Configuration; what people can do inside it comes from the ordinary screen permissions.",
+        )}
+        actions={<ExportSlot slotRef={setExportSlot} />}
+      />
+      <p className="mb-4 rounded-lg border-l-2 border-blue-500 bg-blue-50 px-3 py-2 text-xs text-blue-700 dark:bg-blue-950/40 dark:text-blue-200">
+        {t(
+          "admin.app_modules.no_add_note",
+          "Modules cannot be added or deleted here. Each one is backed by screens and a route that ship inside the app, so a module invented here would appear in every dropdown and lead nowhere. Deactivate one instead to stop new people being granted it.",
+        )}
       </p>
 
-      <DataTable value={rows} loading={loading} dataKey="unique_id" stripedRows>
-        <Column field="module_key" header="Key" style={{ width: "14rem" }} />
+      <ExpandableDataTable<AppModuleRow>
+        value={visibleRows}
+        header={
+          <FilterBar
+            searchValue={searchText}
+            onSearchChange={setSearchText}
+            searchPlaceholder={t("common.search_placeholder", { item: t("admin.nav.app_modules") })}
+          />
+        }
+        loading={loading}
+        dataKey="unique_id"
+        stripedRows
+        showGridlines
+        className="p-datatable-sm"
+        emptyMessage={t("common.no_records")}
+        detailFields={detailFields}
+        documentsSlot={exportSlot}
+        onRefresh={load}
+      >
         <Column
-          header="Label"
+          field="module_key"
+          header={t("admin.app_modules.key", "Key")}
+          style={{ width: "12rem" }}
+          body={(row: AppModuleRow) => (
+            <div className="min-w-0 leading-tight">
+              <code className="break-all text-xs font-semibold text-gray-800 dark:text-gray-100">{row.module_key}</code>
+              <div className="truncate text-xs text-gray-500" title={row.route}>{row.route}</div>
+            </div>
+          )}
+        />
+        <Column
+          header={t("admin.app_modules.label", "Label")}
           body={(row: AppModuleRow) => (
             <input
-              className="w-full rounded border border-gray-300 px-2 py-1 text-sm dark:border-gray-600 dark:bg-gray-800"
+              className="h-9 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm outline-none transition-shadow focus:border-green-500 focus:ring-4 focus:ring-green-100 disabled:opacity-60 dark:focus:ring-green-500/20"
               disabled={!canEdit}
+              aria-label={t("admin.app_modules.label", "Label")}
               value={drafts[row.unique_id]?.label ?? row.label}
               onChange={(event) =>
                 setDrafts((current) => ({
@@ -146,13 +201,14 @@ export default function AppModuleList() {
           )}
         />
         <Column
-          header="Order"
-          style={{ width: "7rem" }}
+          header={t("common.order")}
+          style={{ width: "6.5rem" }}
           body={(row: AppModuleRow) => (
             <input
               type="number"
-              className="w-20 rounded border border-gray-300 px-2 py-1 text-sm dark:border-gray-600 dark:bg-gray-800"
+              className="h-9 w-20 rounded-lg border border-input bg-transparent px-2.5 text-sm outline-none transition-shadow focus:border-green-500 focus:ring-4 focus:ring-green-100 disabled:opacity-60 dark:focus:ring-green-500/20"
               disabled={!canEdit}
+              aria-label={t("common.order")}
               value={drafts[row.unique_id]?.order_no ?? row.order_no}
               onChange={(event) =>
                 setDrafts((current) => ({
@@ -166,37 +222,35 @@ export default function AppModuleList() {
             />
           )}
         />
-        <Column field="route" header="Opens" style={{ width: "12rem" }} />
         <Column
-          header="Screens"
-          style={{ width: "7rem" }}
+          header={t("admin.app_modules.screens", "Screens")}
+          style={{ width: "6rem" }}
           body={(row: AppModuleRow) => `${row.screen_count}`}
         />
         <Column
-          header="Active"
+          header={t("common.status")}
           style={{ width: "8rem" }}
           body={(row: AppModuleRow) => (
             <button
               type="button"
               onClick={() => toggleActive(row)}
               disabled={!canEdit || savingId === row.unique_id}
-              className={`rounded-full px-3 py-1 text-xs font-medium ${
-                row.is_active
-                  ? "bg-green-100 text-green-700 dark:bg-green-900/40 dark:text-green-300"
-                  : "bg-gray-100 text-gray-500 dark:bg-gray-800 dark:text-gray-400"
-              }`}
+              title={t("admin.app_modules.toggle_active", "Click to activate / deactivate")}
+              className="rounded-full disabled:cursor-not-allowed disabled:opacity-70"
             >
-              {row.is_active ? "Active" : "Inactive"}
+              <StatusBadge tone={row.is_active ? "success" : "neutral"}>
+                {row.is_active ? t("common.active") : t("common.inactive")}
+              </StatusBadge>
             </button>
           )}
         />
         <Column
-          header=""
-          style={{ width: "7rem" }}
+          header={t("common.actions")}
+          style={{ width: "6.5rem", textAlign: "center" }}
           body={(row: AppModuleRow) =>
             canEdit ? (
               <Button
-                label="Save"
+                label={t("common.save")}
                 size="small"
                 loading={savingId === row.unique_id}
                 onClick={() => save(row)}
@@ -204,7 +258,7 @@ export default function AppModuleList() {
             ) : null
           }
         />
-      </DataTable>
-    </ComponentCard>
+      </ExpandableDataTable>
+    </div>
   );
 }

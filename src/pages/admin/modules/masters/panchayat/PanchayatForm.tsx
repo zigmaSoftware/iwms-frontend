@@ -7,7 +7,6 @@ import Swal from "@/lib/notify";
 
 import ComponentCard from "@/components/common/ComponentCard";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import {
   Select,
@@ -25,7 +24,9 @@ import { AutoDetectLocationButton } from "@/components/common/AutoDetectLocation
 import { panchayatSchema } from "@/schemas/masters/panchayat.schema";
 import { requireWhenVisible } from "@/schemas/shared/visibility";
 import { parseWithSchema, type FieldErrors } from "@/schemas/shared/parseFormErrors";
-import { FieldError } from "@/components/form/FieldError";
+import { FormDrawer, FormSection, ValidatedField } from "@/components/common/kit";
+import { Check } from "lucide-react";
+import { useTranslation } from "react-i18next";
 
 const PANCHAYAT_FIELDS: Record<string, string[]> = {
   state_id: ["state_id", "state"],
@@ -93,7 +94,35 @@ const resolveId = (
   );
 };
 
-export default function PanchayatForm() {
+export type PanchayatFormProps = {
+  /** "page" (default) = the routed /panchayat/new and /panchayat/:id/edit
+   *  screens; "drawer" = the slide-over opened from the PLB list. */
+  variant?: "page" | "drawer";
+  /** Drawer only: whether the panel is open (keep the component mounted so
+   *  the close animation can play). */
+  open?: boolean;
+  /** Drawer only: the PLB to edit; omit to add a new one. */
+  recordId?: string | null;
+  /** Drawer only: company/project the list is currently filtered to. */
+  initialCompanyId?: string | null;
+  initialProjectId?: string | null;
+  /** Drawer only: close without saving. */
+  onCancel?: () => void;
+  /** Drawer only: called after a successful create/update. */
+  onSaved?: () => void;
+};
+
+export default function PanchayatForm({
+  variant = "page",
+  open = true,
+  recordId,
+  initialCompanyId,
+  initialProjectId,
+  onCancel,
+  onSaved,
+}: PanchayatFormProps = {}) {
+  const isDrawer = variant === "drawer";
+  const { t } = useTranslation();
   const { showField, filterPayload } = useFieldVisibility(
     "masters",
     "panchayats",
@@ -101,8 +130,15 @@ export default function PanchayatForm() {
   );
   const navigate = useNavigate();
   const location = useLocation();
-  const routeState = location.state as { companyUniqueId?: string; projectId?: string } | null;
-  const { id } = useParams<{ id: string }>();
+  const pageRouteState = location.state as { companyUniqueId?: string; projectId?: string } | null;
+  const routeState = isDrawer
+    ? {
+        companyUniqueId: initialCompanyId ?? undefined,
+        projectId: initialProjectId ?? undefined,
+      }
+    : pageRouteState;
+  const params = useParams<{ id: string }>();
+  const id = isDrawer ? (recordId ?? undefined) : params.id;
   const isEdit = Boolean(id);
 
   const {
@@ -330,6 +366,7 @@ export default function PanchayatForm() {
 
   /* ── submit ── */
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [submitAttempts, setSubmitAttempts] = useState(0);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -351,6 +388,7 @@ export default function PanchayatForm() {
     const validation = parseWithSchema(schema, fieldValues);
     if (!validation.success) {
       setFieldErrors(validation.errors);
+      setSubmitAttempts((count) => count + 1);
       return;
     }
     setFieldErrors({});
@@ -398,7 +436,8 @@ export default function PanchayatForm() {
         await panchayatApi.create(basePayload);
         Swal.fire("Success", "Created successfully", "success");
       }
-      navigate(LIST_PATH, { state: { companyUniqueId, projectId } });
+      if (onSaved) onSaved();
+      else navigate(LIST_PATH, { state: { companyUniqueId, projectId } });
     } catch {
       Swal.fire("Error", "Something went wrong", "error");
     } finally {
@@ -406,13 +445,21 @@ export default function PanchayatForm() {
     }
   };
 
-  return (
-    <ComponentCard title={isEdit ? "Edit PLB" : "Add PLB"}>
-      <form onSubmit={handleSubmit} className="grid md:grid-cols-2 gap-6">
+  const closeForm = () => {
+    if (onCancel) onCancel();
+    else navigate(LIST_PATH, { state: { companyUniqueId, projectId } });
+  };
 
+  const sections = (
+    <div className="space-y-3 sm:space-y-4">
+      <FormSection
+        index={1}
+        title={t("admin.panchayat_form.section_organisation", "Organisation")}
+        description={t("admin.panchayat_form.section_organisation_desc", "Company and project this PLB belongs to")}
+        columns={2}
+      >
         {/* Company */}
-        <div>
-          <Label>Company *</Label>
+        <ValidatedField label={"Company"} required>
           <Select
             value={companyUniqueId}
             onValueChange={(value) => {
@@ -429,7 +476,7 @@ export default function PanchayatForm() {
               companies.length === 0
             }
           >
-            <SelectTrigger>
+            <SelectTrigger className="w-full">
               <SelectValue
                 placeholder={
                   loggedInCompanyUniqueId
@@ -456,17 +503,16 @@ export default function PanchayatForm() {
           {isSuperAdmin && !loggedInCompanyUniqueId && companies.length === 0 && (
             <p className="mt-1 text-xs text-red-500">No companies found.</p>
           )}
-        </div>
+        </ValidatedField>
 
         {/* Project */}
-        <div>
-          <Label>Project *</Label>
+        <ValidatedField label={"Project"} required>
           <Select
             value={projectId}
             onValueChange={setProjectId}
             disabled={!companyUniqueId || projects.length === 0}
           >
-            <SelectTrigger>
+            <SelectTrigger className="w-full">
               <SelectValue placeholder="Select Project" />
             </SelectTrigger>
             <SelectContent>
@@ -480,12 +526,19 @@ export default function PanchayatForm() {
           {companyUniqueId && projects.length === 0 && (
             <p className="mt-1 text-xs text-red-500">No projects found for this company.</p>
           )}
-        </div>
+        </ValidatedField>
+      </FormSection>
 
+      <FormSection
+        index={2}
+        title={t("common.location")}
+        description={t("admin.panchayat_form.section_location_desc", "State, district and city this PLB is in")}
+        columns={2}
+        hasError={Boolean(fieldErrors.state_id || fieldErrors.district_id || fieldErrors.city_id)}
+      >
         {/* State */}
         {showField("state_id") && (
-          <div>
-            <Label>State *</Label>
+          <ValidatedField label="State" required error={fieldErrors.state_id || undefined} shakeSignal={submitAttempts}>
             <Select
               value={stateId}
               onValueChange={(value) => {
@@ -499,7 +552,7 @@ export default function PanchayatForm() {
                 setFieldErrors((prev) => ({ ...prev, state_id: "" }));
               }}
             >
-              <SelectTrigger>
+              <SelectTrigger className="w-full">
                 <SelectValue placeholder="Select State" />
               </SelectTrigger>
               <SelectContent>
@@ -510,14 +563,12 @@ export default function PanchayatForm() {
                 ))}
               </SelectContent>
             </Select>
-            <FieldError message={fieldErrors.state_id} />
-          </div>
+          </ValidatedField>
         )}
 
         {/* District */}
         {showField("district_id") && (
-          <div>
-            <Label>District *</Label>
+          <ValidatedField label="District" required error={fieldErrors.district_id || undefined} shakeSignal={submitAttempts}>
             <Select
               value={districtId}
               onValueChange={(value) => {
@@ -529,7 +580,7 @@ export default function PanchayatForm() {
               }}
               disabled={!stateId}
             >
-              <SelectTrigger>
+              <SelectTrigger className="w-full">
                 <SelectValue placeholder="Select District" />
               </SelectTrigger>
               <SelectContent>
@@ -540,14 +591,12 @@ export default function PanchayatForm() {
                 ))}
               </SelectContent>
             </Select>
-            <FieldError message={fieldErrors.district_id} />
-          </div>
+          </ValidatedField>
         )}
 
         {/* City */}
         {showField("city_id") && (
-          <div>
-            <Label>City *</Label>
+          <ValidatedField label="City" required error={fieldErrors.city_id || undefined} shakeSignal={submitAttempts}>
             <Select
               value={cityId}
               onValueChange={(value) => {
@@ -556,7 +605,7 @@ export default function PanchayatForm() {
               }}
               disabled={!districtId}
             >
-              <SelectTrigger>
+              <SelectTrigger className="w-full">
                 <SelectValue placeholder="Select City" />
               </SelectTrigger>
               <SelectContent>
@@ -567,15 +616,31 @@ export default function PanchayatForm() {
                 ))}
               </SelectContent>
             </Select>
-            <FieldError message={fieldErrors.city_id} />
-          </div>
+          </ValidatedField>
         )}
+      </FormSection>
 
-
+      <FormSection
+        index={3}
+        title={t("admin.panchayat_form.section_details", "PLB details")}
+        description={t("admin.panchayat_form.section_details_desc", "Name, agreed weight and status")}
+        columns={2}
+        hasError={Boolean(
+          fieldErrors.panchayat_name ||
+            fieldErrors.agreed_weight_kg ||
+            fieldErrors.weight_unit ||
+            fieldErrors.effective_from,
+        )}
+      >
         {/* Panchayat Name */}
         {showField("panchayat_name") && (
-          <div>
-            <Label>PLB Name *</Label>
+          <ValidatedField
+            label="PLB Name"
+            required
+            error={fieldErrors.panchayat_name || undefined}
+            valid={!fieldErrors.panchayat_name && panchayatName.trim().length > 0}
+            shakeSignal={submitAttempts}
+          >
             <Input
               value={panchayatName}
               onChange={(e) => {
@@ -584,14 +649,12 @@ export default function PanchayatForm() {
               }}
               required
             />
-            <FieldError message={fieldErrors.panchayat_name} />
-          </div>
+          </ValidatedField>
         )}
 
         {/* Agreed Weight */}
         {showField("agreed_weight_kg") && (
-          <div>
-            <Label>Agreed Weight *</Label>
+          <ValidatedField label="Agreed Weight" required error={fieldErrors.agreed_weight_kg || undefined} shakeSignal={submitAttempts}>
             <Input
               type="number"
               min="0"
@@ -603,16 +666,14 @@ export default function PanchayatForm() {
               }}
               required
             />
-            <FieldError message={fieldErrors.agreed_weight_kg} />
-          </div>
+          </ValidatedField>
         )}
 
         {/* Weight Unit */}
         {showField("weight_unit") && (
-          <div>
-            <Label>Weight Unit *</Label>
+          <ValidatedField label="Weight Unit" required error={fieldErrors.weight_unit || undefined} shakeSignal={submitAttempts}>
             <Select value={weightUnit} onValueChange={setWeightUnit}>
-              <SelectTrigger>
+              <SelectTrigger className="w-full">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -620,25 +681,49 @@ export default function PanchayatForm() {
                 <SelectItem value="tonne">Tonne</SelectItem>
               </SelectContent>
             </Select>
-          </div>
+          </ValidatedField>
         )}
 
         {/* Effective From */}
         {showField("effective_from") && (
-          <div>
-            <Label>Effective From</Label>
+          <ValidatedField label="Effective From" error={fieldErrors.effective_from || undefined} shakeSignal={submitAttempts}>
             <Input
               type="date"
               value={effectiveFrom}
               onChange={(e) => setEffectiveFrom(e.target.value)}
             />
-          </div>
+          </ValidatedField>
         )}
 
+        {/* Status */}
+        {showField("is_active") && (
+          <ValidatedField label="Status">
+            <Select
+              value={isActive ? "true" : "false"}
+              onValueChange={(v) => setIsActive(v === "true")}
+            >
+              <SelectTrigger className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="true">Active</SelectItem>
+                <SelectItem value="false">Inactive</SelectItem>
+              </SelectContent>
+            </Select>
+          </ValidatedField>
+        )}
+      </FormSection>
+
+      <FormSection
+        index={4}
+        title={t("admin.panchayat_form.section_geo", "Geolocation")}
+        description={t("admin.panchayat_form.section_geo_desc", "Centre point and geofence shape")}
+        columns={2}
+        hasError={Boolean(fieldErrors.latitude || fieldErrors.longitude || fieldErrors.geofencing_type)}
+      >
         {/* Latitude */}
         {showField("latitude") && (
-          <div>
-            <Label>Latitude *</Label>
+          <ValidatedField label="Latitude" required error={fieldErrors.latitude || undefined} shakeSignal={submitAttempts}>
             <Input
               value={latitude}
               onChange={(e) => {
@@ -647,14 +732,12 @@ export default function PanchayatForm() {
               }}
               required
             />
-            <FieldError message={fieldErrors.latitude} />
-          </div>
+          </ValidatedField>
         )}
 
         {/* Longitude */}
         {showField("longitude") && (
-          <div>
-            <Label>Longitude *</Label>
+          <ValidatedField label="Longitude" required error={fieldErrors.longitude || undefined} shakeSignal={submitAttempts}>
             <div className="flex items-center gap-2">
               <Input
                 value={longitude}
@@ -662,6 +745,7 @@ export default function PanchayatForm() {
                   setLongitude(e.target.value);
                   setFieldErrors((prev) => ({ ...prev, longitude: "" }));
                 }}
+                className="min-w-0 flex-1"
                 required
               />
               <AutoDetectLocationButton
@@ -672,16 +756,14 @@ export default function PanchayatForm() {
                 }}
               />
             </div>
-            <FieldError message={fieldErrors.longitude} />
-          </div>
+          </ValidatedField>
         )}
 
         {/* GeoFencing Type */}
         {showField("geofencing_type") && (
-          <div>
-            <Label>GeoFencing Type *</Label>
+          <ValidatedField label="GeoFencing Type" required error={fieldErrors.geofencing_type || undefined} shakeSignal={submitAttempts}>
             <Select value={geofencingType} onValueChange={setGeofencingType}>
-              <SelectTrigger>
+              <SelectTrigger className="w-full">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -689,42 +771,55 @@ export default function PanchayatForm() {
                 <SelectItem value="circle">Circle</SelectItem>
               </SelectContent>
             </Select>
-          </div>
+          </ValidatedField>
         )}
+      </FormSection>
+    </div>
+  );
 
-        {/* Status */}
-        {showField("is_active") && (
-          <div>
-            <Label>Status</Label>
-            <Select
-              value={isActive ? "true" : "false"}
-              onValueChange={(v) => setIsActive(v === "true")}
-            >
-              <SelectTrigger>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="true">Active</SelectItem>
-                <SelectItem value="false">Inactive</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
+  const actions = (
+    <>
+      <Button type="button" variant="outline" onClick={closeForm} className="rounded-lg">
+        Cancel
+      </Button>
+      <Button type="submit" disabled={isSubmitting || loadingRecord} className="rounded-lg">
+        {isSubmitting ? (
+          <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white" aria-hidden />
+        ) : (
+          <Check className="h-4 w-4" aria-hidden />
         )}
+        {isEdit ? "Update" : "Save"}
+      </Button>
+    </>
+  );
 
-        <div className="md:col-span-2 flex justify-end gap-3">
-          <Button
-            type="submit"
-            disabled={isSubmitting || loadingRecord}
-          >
-            {isEdit ? "Update" : "Save"}
-          </Button>
-          <Button
-            type="button"
-            variant="destructive"
-            onClick={() => navigate(LIST_PATH, { state: { companyUniqueId, projectId } })}
-          >
-            Cancel
-          </Button>
+  const title = isEdit ? "Edit PLB" : "Add PLB";
+
+  if (isDrawer) {
+    return (
+      <FormDrawer
+        open={open}
+        onOpenChange={(next) => {
+          if (!next) closeForm();
+        }}
+        title={title}
+        description={t("admin.panchayat_form.drawer_desc", "Fill in the steps below; required fields are marked *.")}
+        width="lg"
+        onSubmit={handleSubmit}
+        footer={actions}
+      >
+        {sections}
+      </FormDrawer>
+    );
+  }
+
+  return (
+    <ComponentCard title={title}>
+      <form onSubmit={handleSubmit} noValidate>
+        {sections}
+        {/* Sticky on phones so Save is always reachable */}
+        <div className="sticky bottom-0 z-10 -mx-4 mt-5 flex flex-col-reverse gap-2 border-t border-gray-100 bg-white/95 px-4 py-3 backdrop-blur sm:static sm:mx-0 sm:flex-row sm:justify-end sm:border-0 sm:bg-transparent sm:px-0 sm:py-0 dark:border-white/10 dark:bg-transparent [&>*]:w-full sm:[&>*]:w-auto">
+          {actions}
         </div>
       </form>
     </ComponentCard>

@@ -1,12 +1,14 @@
 import { DELAY_REASON_LABELS } from "./types";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { FormEvent } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import Swal from "@/lib/notify";
 import { useTranslation } from "react-i18next";
+import { Check } from "lucide-react";
 import ComponentCard from "@/components/common/ComponentCard";
-import Label from "@/components/form/Label";
 import Select from "@/components/form/Select";
+import { Button } from "@/components/ui/button";
+import { FormDrawer, FormSection, ValidatedField } from "@/components/common/kit";
 import { Input } from "@/components/ui/input";
 import { tripDelayReportApi, dailyTripAssignmentApi } from "@/helpers/admin";
 import { useCompanyProjectSelection } from "@/hooks/useCompanyProjectSelection";
@@ -16,7 +18,6 @@ import { normalizeList } from "@/utils/forms";
 import { AutoDetectLocationButton } from "@/components/common/AutoDetectLocationButton";
 import { tripDelayReportSchema } from "@/schemas/core_modules/dailyOperations/tripDelayReport.schema";
 import { parseWithSchema, type FieldErrors } from "@/schemas/shared/parseFormErrors";
-import { FieldError } from "@/components/form/FieldError";
 
 /**
  * Admin/supervisor counterpart of the driver app's "Report delay" action —
@@ -71,20 +72,53 @@ const EMPTY_FORM: FormState = {
 /* Info row for auto-filled read-only fields */
 function InfoRow({ label, value }: { label: string; value: string }) {
   return (
-    <div>
-      <Label>{label}</Label>
-      <div className="mt-1 px-3 py-2 bg-gray-50 border border-gray-200 rounded-lg text-sm text-gray-700 min-h-[38px]">
+    <ValidatedField label={label}>
+      <div className="px-3 py-2 bg-gray-50 border border-gray-200 rounded-lg text-sm text-gray-700 min-h-[38px] dark:border-white/10 dark:bg-white/[0.03] dark:text-gray-300">
         {value || <span className="text-gray-400 italic">—</span>}
       </div>
-    </div>
+    </ValidatedField>
   );
 }
 
-export default function TripDelayReportForm() {
+export type TripDelayReportFormProps = {
+  /** "page" (default) = the routed /new screen; "drawer" = the slide-over
+   *  opened from the Trip Delays list. */
+  variant?: "page" | "drawer";
+  /** Drawer only: whether the panel is open (stay mounted so the close
+   *  animation can play). */
+  open?: boolean;
+  /** Accepted for parity with other drawers; a delay is create-only, so
+   *  there is never a record to edit. */
+  recordId?: string | null;
+  /** Drawer only: company/project the list is currently filtered to. */
+  initialCompanyId?: string | null;
+  initialProjectId?: string | null;
+  /** Drawer only: close without saving. */
+  onCancel?: () => void;
+  /** Drawer only: called after a successful create. */
+  onSaved?: () => void;
+};
+
+export default function TripDelayReportForm({
+  variant = "page",
+  open = true,
+  initialCompanyId,
+  initialProjectId,
+  onCancel,
+  onSaved,
+}: TripDelayReportFormProps = {}) {
+  const isDrawer = variant === "drawer";
   const { t } = useTranslation();
   const navigate = useNavigate();
   const location = useLocation();
-  const routeState = location.state as { companyUniqueId?: string; projectId?: string } | null;
+  const pageRouteState = location.state as { companyUniqueId?: string; projectId?: string } | null;
+  const routeState = useMemo(
+    () =>
+      isDrawer
+        ? { companyUniqueId: initialCompanyId ?? undefined, projectId: initialProjectId ?? undefined }
+        : pageRouteState,
+    [isDrawer, initialCompanyId, initialProjectId, pageRouteState],
+  );
 
   const {
     companyUniqueId,
@@ -107,6 +141,7 @@ export default function TripDelayReportForm() {
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
+  const [submitAttempts, setSubmitAttempts] = useState(0);
   const [evidenceImage, setEvidenceImage] = useState<File | null>(null);
 
   /* ── dropdown data ── */
@@ -193,6 +228,7 @@ export default function TripDelayReportForm() {
     });
     if (!validation.success) {
       setFieldErrors(validation.errors);
+      setSubmitAttempts((count) => count + 1);
       Swal.fire(
         t("common.error"),
         Object.values(validation.errors)[0] ?? "Please complete all required fields.",
@@ -245,7 +281,8 @@ export default function TripDelayReportForm() {
         timer: 1800,
         showConfirmButton: false,
       });
-      navigate(LIST_PATH, { state: { companyUniqueId, projectId } });
+      if (onSaved) onSaved();
+      else navigate(LIST_PATH, { state: { companyUniqueId, projectId } });
     } catch (err: any) {
       Swal.fire(t("common.error"), extractError(err), "error");
     } finally {
@@ -253,218 +290,268 @@ export default function TripDelayReportForm() {
     }
   };
 
+  const closeForm = () => {
+    if (onCancel) onCancel();
+    else navigate(LIST_PATH);
+  };
+
+  const errorOf = (key: string) => fieldErrors[key] || undefined;
+
   /* ════════════════════════════════════════════════════════════
      RENDER
   ════════════════════════════════════════════════════════════ */
-  return (
-    <div className="p-3">
-    <form onSubmit={handleSubmit} className="space-y-6">
-
-      {/* ── Header ── */}
-      <div className="flex min-w-0 flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0 flex-1">
-          <h1 className="text-xl font-bold text-gray-800">Report Trip Delay</h1>
-          <p className="text-sm text-gray-500 mt-0.5">
-            Log a hold-up on a running trip. The vehicle stays on the trip — use Vehicle Breakdown if it needs replacing.
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={() => navigate(LIST_PATH)}
-          className="text-sm text-gray-500 hover:text-gray-700 border border-gray-200 rounded-lg px-4 py-2"
-        >
-          ← Back to List
-        </button>
-      </div>
-
-      {/* ── Company / Project ── */}
-      <ComponentCard title="Scope">
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {isSuperAdmin && (
-            <div>
-              <Label>Company <span className="text-red-500">*</span></Label>
-              <Select
-                options={companies}
-                value={companyUniqueId || ""}
-                onChange={(val) => onCompanyChange(val)}
-                placeholder="Select company"
-              />
-            </div>
-          )}
-          <div>
-            <Label>Project <span className="text-red-500">*</span></Label>
+  const sections = (
+    <div className="space-y-3 sm:space-y-4">
+      {/* ── 1. Company / Project ── */}
+      <FormSection
+        index={1}
+        title={t("admin.trip_delay_report.section_scope", "Scope")}
+        description={t("admin.trip_delay_report.section_scope_desc", "Company and project the trip belongs to.")}
+        columns={2}
+      >
+        {isSuperAdmin && (
+          <ValidatedField label={t("common.company")} required>
             <Select
-              options={projects}
-              value={projectId || ""}
-              onChange={(val) => setProjectId(val)}
-              placeholder="Select project"
-              disabled={(!companyUniqueId && !isSuperAdmin) || projects.length === 0}
+              options={companies}
+              value={companyUniqueId || ""}
+              onChange={(val) => onCompanyChange(val)}
+              placeholder="Select company"
             />
-          </div>
-        </div>
-      </ComponentCard>
+          </ValidatedField>
+        )}
+        <ValidatedField label={t("common.project")} required>
+          <Select
+            options={projects}
+            value={projectId || ""}
+            onChange={(val) => setProjectId(val)}
+            placeholder="Select project"
+            disabled={(!companyUniqueId && !isSuperAdmin) || projects.length === 0}
+          />
+        </ValidatedField>
+      </FormSection>
 
-      {/* ── Delay Details ── */}
-      <ComponentCard title="Delay Details">
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {/* Trip Assignment */}
-          <div className="md:col-span-2">
-            <Label>Trip Assignment <span className="text-red-500">*</span></Label>
-            <Select
-              options={assignmentOptions}
-              value={form.trip_assignment_id}
-              onChange={(val) => setField("trip_assignment_id", val)}
-              placeholder={
-                fetchingDropdowns
-                  ? "Loading trips…"
-                  : assignmentOptions.length === 0 && companyUniqueId && projectId
-                    ? "No open trips today"
-                    : "Select trip assignment"
-              }
-              disabled={fetchingDropdowns || !companyUniqueId || !projectId}
-            />
-            <FieldError message={fieldErrors.trip_assignment_id} />
-            {selectedTripDate && (
-              <p className="text-xs text-gray-400 mt-1">
+      {/* ── 2. Trip ── */}
+      <FormSection
+        index={2}
+        title={t("admin.trip_delay_report.section_trip", "Trip")}
+        description={t("admin.trip_delay_report.section_trip_desc", "Pick one of today's open trips; vehicle and crew fill in.")}
+        columns={2}
+        hasError={Boolean(fieldErrors.trip_assignment_id)}
+      >
+        <ValidatedField
+          label={t("admin.trip_delay_report.trip_assignment", "Trip Assignment")}
+          required
+          full
+          error={errorOf("trip_assignment_id")}
+          shakeSignal={submitAttempts}
+          hint={
+            selectedTripDate ? (
+              <>
                 Trip date: <strong>{selectedTripDate}</strong>
                 {selectedTripStatus && <> · Status: <strong>{selectedTripStatus}</strong></>}
-              </p>
-            )}
-          </div>
+              </>
+            ) : undefined
+          }
+        >
+          <Select
+            options={assignmentOptions}
+            value={form.trip_assignment_id}
+            onChange={(val) => setField("trip_assignment_id", val)}
+            placeholder={
+              fetchingDropdowns
+                ? "Loading trips…"
+                : assignmentOptions.length === 0 && companyUniqueId && projectId
+                  ? "No open trips today"
+                  : "Select trip assignment"
+            }
+            disabled={fetchingDropdowns || !companyUniqueId || !projectId}
+          />
+        </ValidatedField>
 
-          {/* Auto-filled trip context */}
-          <InfoRow label="Vehicle (auto-filled)" value={autoVehicleNo} />
-          <InfoRow label="Driver (auto-filled)" value={autoDriver} />
-          <InfoRow label="Operator (auto-filled)" value={autoOperator} />
+        {/* Auto-filled trip context */}
+        <InfoRow label="Vehicle (auto-filled)" value={autoVehicleNo} />
+        <InfoRow label="Driver (auto-filled)" value={autoDriver} />
+        <InfoRow label="Operator (auto-filled)" value={autoOperator} />
+      </FormSection>
 
-          {/* Delay Reason */}
-          <div>
-            <Label>Delay Reason <span className="text-red-500">*</span></Label>
-            <Select
-              options={REASON_OPTIONS}
-              value={form.delay_reason}
-              onChange={(val) => setField("delay_reason", val)}
-              placeholder="Select reason"
-            />
-            <FieldError message={fieldErrors.delay_reason} />
-          </div>
+      {/* ── 3. Delay ── */}
+      <FormSection
+        index={3}
+        title={t("admin.trip_delay_report.section_delay", "Delay Details")}
+        description={t("admin.trip_delay_report.section_delay_desc", "What held the trip up, where, and the photo evidence.")}
+        columns={2}
+        hasError={Boolean(
+          fieldErrors.delay_reason ||
+            fieldErrors.estimated_delay_minutes ||
+            fieldErrors.delay_lat ||
+            fieldErrors.delay_lng ||
+            fieldErrors.delay_remarks,
+        )}
+      >
+        <ValidatedField
+          label={t("admin.trip_delay_report.delay_reason", "Delay Reason")}
+          required
+          error={errorOf("delay_reason")}
+          shakeSignal={submitAttempts}
+        >
+          <Select
+            options={REASON_OPTIONS}
+            value={form.delay_reason}
+            onChange={(val) => setField("delay_reason", val)}
+            placeholder="Select reason"
+          />
+        </ValidatedField>
 
-          {/* Estimated Delay */}
-          <div>
-            <Label>Estimated Delay (minutes) — optional</Label>
-            <Input
-              type="number"
-              min="1"
-              step="1"
-              value={form.estimated_delay_minutes}
-              onChange={(e) => setField("estimated_delay_minutes", e.target.value)}
-              placeholder="e.g. 30"
-            />
-            <FieldError message={fieldErrors.estimated_delay_minutes} />
-          </div>
+        <ValidatedField
+          label={t("admin.trip_delay_report.estimated_delay", "Estimated Delay (minutes) — optional")}
+          error={errorOf("estimated_delay_minutes")}
+          shakeSignal={submitAttempts}
+        >
+          <Input
+            type="number"
+            min="1"
+            step="1"
+            value={form.estimated_delay_minutes}
+            onChange={(e) => setField("estimated_delay_minutes", e.target.value)}
+            placeholder="e.g. 30"
+          />
+        </ValidatedField>
 
-          {/* Delay Latitude */}
-          <div>
-            <Label>Latitude <span className="text-red-500">*</span></Label>
-            <div className="flex items-center gap-2">
-              <Input
-                type="number"
-                step="any"
-                value={form.delay_lat}
-                onChange={(e) => setField("delay_lat", e.target.value)}
-                placeholder="e.g. 28.6139"
-              />
-              <AutoDetectLocationButton
-                onDetected={({ latitude, longitude }) => {
-                  setField("delay_lat", String(latitude));
-                  setField("delay_lng", String(longitude));
-                }}
-                label="Detect"
-                className="shrink-0 whitespace-nowrap"
-                title="Auto-detect current GPS coordinates"
-              />
-            </div>
-            <FieldError message={fieldErrors.delay_lat} />
-          </div>
-
-          {/* Delay Longitude */}
-          <div>
-            <Label>Longitude <span className="text-red-500">*</span></Label>
+        <ValidatedField
+          label={t("admin.trip_delay_report.latitude", "Latitude")}
+          required
+          error={errorOf("delay_lat")}
+          shakeSignal={submitAttempts}
+        >
+          <div className="flex items-center gap-2">
             <Input
               type="number"
               step="any"
-              value={form.delay_lng}
-              onChange={(e) => setField("delay_lng", e.target.value)}
-              placeholder="e.g. 77.2090"
+              value={form.delay_lat}
+              onChange={(e) => setField("delay_lat", e.target.value)}
+              placeholder="e.g. 28.6139"
             />
-            <FieldError message={fieldErrors.delay_lng} />
+            <AutoDetectLocationButton
+              onDetected={({ latitude, longitude }) => {
+                setField("delay_lat", String(latitude));
+                setField("delay_lng", String(longitude));
+              }}
+              label="Detect"
+              className="shrink-0 whitespace-nowrap"
+              title="Auto-detect current GPS coordinates"
+            />
           </div>
+        </ValidatedField>
 
-          {/* Delay Location */}
-          <div className="md:col-span-2">
-            <Label>Location (optional)</Label>
-            <Input
-              type="text"
-              value={form.delay_location}
-              onChange={(e) => setField("delay_location", e.target.value)}
-              placeholder="e.g. Near Main Road Junction, Ward 5"
-            />
-          </div>
+        <ValidatedField
+          label={t("admin.trip_delay_report.longitude", "Longitude")}
+          required
+          error={errorOf("delay_lng")}
+          shakeSignal={submitAttempts}
+        >
+          <Input
+            type="number"
+            step="any"
+            value={form.delay_lng}
+            onChange={(e) => setField("delay_lng", e.target.value)}
+            placeholder="e.g. 77.2090"
+          />
+        </ValidatedField>
 
-          {/* Delay Remarks */}
-          <div className="md:col-span-2">
-            <Label>Remarks <span className="text-red-500">*</span></Label>
-            <textarea
-              rows={3}
-              value={form.delay_remarks}
-              onChange={(e) => setField("delay_remarks", e.target.value)}
-              placeholder="Describe what caused the delay…"
-              className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400 resize-none"
-            />
-            <FieldError message={fieldErrors.delay_remarks} />
-          </div>
+        <ValidatedField label={t("admin.trip_delay_report.location_optional", "Location (optional)")} full>
+          <Input
+            type="text"
+            value={form.delay_location}
+            onChange={(e) => setField("delay_location", e.target.value)}
+            placeholder="e.g. Near Main Road Junction, Ward 5"
+          />
+        </ValidatedField>
 
-          <div className="md:col-span-2">
-            <Label>Evidence image <span className="text-red-500">*</span></Label>
-            <input
-              type="file"
-              accept="image/jpeg,image/png,image/webp"
-              capture="environment"
-              onChange={(event) => setEvidenceImage(event.target.files?.[0] ?? null)}
-              className="block w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm text-gray-700 file:mr-3 file:rounded-md file:border-0 file:bg-green-50 file:px-3 file:py-1.5 file:font-semibold file:text-green-700"
-            />
-            {evidenceImage && (
-              <p className="mt-1 text-xs text-gray-500">{evidenceImage.name}</p>
-            )}
+        <ValidatedField
+          label={t("admin.trip_delay_report.remarks", "Remarks")}
+          required
+          full
+          error={errorOf("delay_remarks")}
+          shakeSignal={submitAttempts}
+        >
+          <textarea
+            rows={3}
+            value={form.delay_remarks}
+            onChange={(e) => setField("delay_remarks", e.target.value)}
+            placeholder="Describe what caused the delay…"
+            className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring resize-none dark:border-white/10 dark:bg-transparent"
+          />
+        </ValidatedField>
+
+        <ValidatedField
+          label={t("admin.trip_delay_report.evidence_image", "Evidence image")}
+          required
+          full
+          hint={evidenceImage ? evidenceImage.name : undefined}
+        >
+          <input
+            type="file"
+            accept="image/jpeg,image/png,image/webp"
+            capture="environment"
+            onChange={(event) => setEvidenceImage(event.target.files?.[0] ?? null)}
+            className="block w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm text-gray-700 file:mr-3 file:rounded-md file:border-0 file:bg-green-50 file:px-3 file:py-1.5 file:font-semibold file:text-green-700 dark:border-white/10 dark:bg-transparent dark:text-gray-300"
+          />
+        </ValidatedField>
+      </FormSection>
+    </div>
+  );
+
+  const actions = (
+    <>
+      <Button type="button" variant="outline" onClick={closeForm} className="rounded-lg">
+        {t("common.cancel")}
+      </Button>
+      <Button type="submit" disabled={saving} className="rounded-lg">
+        {saving ? (
+          <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white" aria-hidden />
+        ) : (
+          <Check className="h-4 w-4" aria-hidden />
+        )}
+        {saving ? t("common.saving") : t("admin.trip_delay_report.report_delay", "Report Delay")}
+      </Button>
+    </>
+  );
+
+  const title = t("admin.trip_delay_report.form_title", "Report Trip Delay");
+  const description = t(
+    "admin.trip_delay_report.form_desc",
+    "Log a hold-up on a running trip. The vehicle stays on the trip — use Vehicle Breakdown if it needs replacing.",
+  );
+
+  if (isDrawer) {
+    return (
+      <FormDrawer
+        open={open}
+        onOpenChange={(next) => {
+          if (!next) closeForm();
+        }}
+        title={title}
+        description={description}
+        width="lg"
+        onSubmit={handleSubmit}
+        footer={actions}
+      >
+        {sections}
+      </FormDrawer>
+    );
+  }
+
+  return (
+    <div className="p-3 sm:p-4">
+      <ComponentCard title={title} desc={description}>
+        <form onSubmit={handleSubmit} noValidate>
+          {sections}
+          {/* Sticky on phones so Save is always reachable */}
+          <div className="sticky bottom-0 z-10 -mx-4 mt-5 flex flex-col-reverse gap-2 border-t border-gray-100 bg-white/95 px-4 py-3 backdrop-blur sm:static sm:mx-0 sm:flex-row sm:justify-end sm:border-0 sm:bg-transparent sm:px-0 sm:py-0 dark:border-white/10 dark:bg-transparent [&>*]:w-full sm:[&>*]:w-auto">
+            {actions}
           </div>
-        </div>
+        </form>
       </ComponentCard>
-
-      {/* ── Submit ── */}
-      <div className="flex justify-end gap-3 pb-8">
-        <button
-          type="button"
-          onClick={() => navigate(LIST_PATH)}
-          className="px-5 py-2 rounded-lg border border-gray-200 text-sm text-gray-600 hover:bg-gray-50 font-medium"
-        >
-          Cancel
-        </button>
-        <button
-          type="submit"
-          disabled={saving}
-          className="flex items-center gap-2 px-6 py-2 rounded-lg bg-orange-500 hover:bg-orange-600 disabled:opacity-50 text-white text-sm font-semibold transition-colors"
-        >
-          {saving ? (
-            <>
-              <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/30 border-t-white" />
-              Saving…
-            </>
-          ) : (
-            "Report Delay"
-          )}
-        </button>
-      </div>
-    </form>
     </div>
   );
 }

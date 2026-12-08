@@ -9,18 +9,29 @@ import { complaintTicketApi } from "@/features/complaintTicketing/api";
 import type { ComplaintTicket } from "@/features/complaintTicketing/types";
 import { errorText, formatDateTime } from "../utils";
 import { PageLoader } from "@/components/ui/PageLoader";
+import { PageHeader, StatusBadge, type StatusBadgeTone } from "@/components/common/kit";
+
+const STATUS_TONES: Record<string, StatusBadgeTone> = {
+  RESOLVED: "success",
+  CLOSED: "success",
+  ESCALATED: "danger",
+  IN_PROGRESS: "warning",
+  REOPENED: "warning",
+  REJECTED: "neutral",
+  CANCELLED: "neutral",
+};
 
 const Field = ({ label, value }: { label: string; value: unknown }) => (
-  <div>
-    <div className="text-xs font-medium uppercase text-gray-500">{label}</div>
-    <div className="mt-1 text-sm text-gray-900">{value ? String(value) : "-"}</div>
+  <div className="min-w-0">
+    <div className="text-[10.5px] font-bold uppercase tracking-[0.06em] text-gray-400 dark:text-gray-500">{label}</div>
+    <div className="mt-0.5 break-words text-sm font-semibold text-gray-900 dark:text-gray-100">{value ? String(value) : "-"}</div>
   </div>
 );
 
 const ACTION_TAB_BUTTON_CLASS = (isActive: boolean) =>
   `flex items-center gap-2 rounded-md px-3 py-2 text-sm font-medium transition ${
     isActive
-      ? "!bg-[#0d9488] !text-white shadow-sm"
+      ? "!bg-green-600 !text-white shadow-sm"
       : "bg-gray-100 text-gray-600 hover:bg-gray-200 dark:bg-gray-900 dark:text-gray-400"
   }`;
 
@@ -84,16 +95,26 @@ export default function TicketDetail() {
 
   return (
     <div className="space-y-5 p-3">
-      <div className="flex min-w-0 flex-wrap items-start justify-between gap-3 gap-4">
-        <div className="min-w-0 flex-1">
-          <h1 className="text-2xl font-semibold text-gray-800">{ticket.ticket_no || ticket.unique_id}</h1>
-          <p className="text-sm text-gray-500">Complaint ticket action center</p>
-        </div>
-        <Button variant="outline" onClick={() => navigate(listPath)}>Back</Button>
-      </div>
+      <PageHeader
+        className="mb-0 sm:mb-0"
+        title={
+          <span className="inline-flex flex-wrap items-center gap-2">
+            {ticket.ticket_no || ticket.unique_id}
+            <StatusBadge tone={STATUS_TONES[String(ticket.status_code ?? "")] ?? "info"}>
+              {ticket.status_name || ticket.status_code || "-"}
+            </StatusBadge>
+          </span>
+        }
+        subtitle="Complaint ticket action center"
+        actions={
+          <Button variant="outline" className="h-9 rounded-lg" onClick={() => navigate(listPath)}>
+            Back
+          </Button>
+        }
+      />
 
       <ComponentCard title="Ticket Details">
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-4">
+        <div className="grid grid-cols-1 gap-x-6 gap-y-4 min-[420px]:grid-cols-2 md:grid-cols-4">
           <Field label="Status" value={ticket.status_name || ticket.status_code} />
           <Field label="Priority" value={ticket.priority_code} />
           <Field label="Category" value={ticket.category_name} />
@@ -107,9 +128,9 @@ export default function TicketDetail() {
           <Field label="Created" value={formatDateTime(ticket.created)} />
           <Field label="Resolved" value={formatDateTime(ticket.resolved_at)} />
           <Field label="Closed" value={formatDateTime(ticket.closed_at)} />
-          <div className="md:col-span-4"><Field label="Title" value={ticket.title} /></div>
-          <div className="md:col-span-4"><Field label="Description" value={ticket.description} /></div>
-          <div className="md:col-span-4">
+          <div className="col-span-full"><Field label="Title" value={ticket.title} /></div>
+          <div className="col-span-full"><Field label="Description" value={ticket.description} /></div>
+          <div className="col-span-full">
             <Field
               label="Location"
               value={
