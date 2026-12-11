@@ -9,6 +9,7 @@ import { Download, LogOut, MapPin, Printer } from "lucide-react";
 import ZigmaLogo from "../../images/logo.png";
 import { useIdleLogout, type SessionEndCause } from "@/hooks/useIdleLogout";
 import { endLoginSession, hasSession } from "@/utils/loginSession";
+import { startSignOutSplash } from "@/components/auth/welcomeSplashStore";
 import { clearDistrictSession, DISTRICT_KEYS } from "@/utils/authStorage";
 import { sessionStore } from "@/utils/sessionStore";
 
@@ -223,7 +224,7 @@ export default function DistrictDashboard() {
           <span className="text-xs font-semibold text-gray-700 hidden sm:block">{userName}</span>
         </div>
         <button
-          onClick={async () => { await endLoginSession("district", "manual"); clearDistrictSession(); navigate("/auth/district", { replace: true }); }}
+          onClick={() => startSignOutSplash({ to: "/auth/district", endSession: () => endLoginSession("district", "manual"), clearSession: clearDistrictSession })}
           className="flex items-center gap-1.5 bg-red-50 hover:bg-red-100 text-red-600 border border-red-200 hover:border-red-300 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors"
         >
           <LogOut className="h-3.5 w-3.5" /> Logout

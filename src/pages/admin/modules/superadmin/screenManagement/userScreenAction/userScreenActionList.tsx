@@ -1,32 +1,39 @@
-import { createCrudRoutePaths } from "@/utils/routePaths";
-import { useEffect, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import Swal from "@/lib/notify";
 import { confirmDeleteWithReason, withDeleteReason } from "@/utils/deleteReason";
 
-import { DataTable } from "@/components/common/SafeDataTable";
+import {
+  AddButton,
+  ExpandableDataTable,
+  ExportSlot,
+  PageHeader,
+  type DetailField,
+} from "@/components/common/kit";
 import { Column } from "primereact/column";
-import { Button } from "primereact/button";
 import type { DataTablePageEvent, DataTableSortEvent, SortOrder } from "primereact/datatable";
 import { useTranslation } from "react-i18next";
 
-import "primereact/resources/themes/lara-light-cyan/theme.css";
+import "primereact/resources/themes/lara-light-indigo/theme.css";
 import "primereact/resources/primereact.min.css";
 import "primeicons/primeicons.css";
 
 import { ActionMenu } from "@/components/ui/ActionMenu";
 import { Switch } from "@/components/ui/switch";
-import { getEncryptedRoute } from "@/utils/routeCache";
 
 import { userScreenActionApi } from "@/helpers/admin";
 import { FilterBar } from "@/components/common/FilterBar";
 import { useFilterBarFilters } from "@/hooks/useFilterBarFilters";
 import { combineFilters } from "@/components/filters/useOptionFilter";
-import { exportRecordsToExcel, getAdminScreenExcelFilename } from "@/utils/exportExcel";
 
 import type { UserScreenAction } from "../shared/admin.types";
 import { Can } from "@/contexts/ScreenPermissionContext";
 import { useScreenAccess } from "@/contexts/screenPermission";
+
+// Add/Edit open in a slide-over; loaded on first open only.
+const UserScreenActionForm = lazy(() => import("./userScreenActionForm"));
+
+const formatDateTime = (value?: unknown) =>
+  typeof value === "string" && value ? new Date(value).toLocaleString() : "";
 
 const SORTABLE_FIELDS = new Set(["action_name", "variable_name"]);
 
@@ -58,15 +65,18 @@ export default function UserScreenActionList() {
     statusFilter,
   } = useFilterBarFilters();
 
-  const navigate = useNavigate();
   const { canEdit } = useScreenAccess();
-  const { encAdmins, encUserScreenAction } = getEncryptedRoute();
-
-
-  const { newPath: ENC_NEW_PATH, editPath: ENC_EDIT_PATH } = createCrudRoutePaths(
-    encAdmins,
-    encUserScreenAction,
-  );
+  // Add/Edit drawer. `key` bumps on every open so the form starts fresh, and
+  // the form stays mounted after closing so its slide-out can play.
+  const [formDrawer, setFormDrawer] = useState<{ open: boolean; id: string | null; key: number }>({
+    open: false,
+    id: null,
+    key: 0,
+  });
+  const openFormDrawer = (id: string | null) =>
+    setFormDrawer((current) => ({ open: true, id, key: current.key + 1 }));
+  const closeFormDrawer = () => setFormDrawer((current) => ({ ...current, open: false }));
+  const [exportSlot, setExportSlot] = useState<HTMLDivElement | null>(null);
 
   const ordering = sortField && SORTABLE_FIELDS.has(sortField)
     ? `${sortOrder === -1 ? "-" : ""}${sortField}`
@@ -176,7 +186,7 @@ export default function UserScreenActionList() {
   const actionButtonsTemplate = (row: UserScreenAction) => (
     <div className="flex justify-center">
       <ActionMenu
-        onEdit={() => navigate(ENC_EDIT_PATH(row.unique_id))}
+        onEdit={() => openFormDrawer(row.unique_id)}
         onDelete={() => void handleDelete(row.unique_id)}
       />
     </div>
@@ -194,6 +204,7 @@ export default function UserScreenActionList() {
             item.unique_id === row.unique_id ? { ...item, is_active: value } : item
           )
         );
+        Swal.fire({ icon: "success", title: t("common.updated_success"), timer: 1500, showConfirmButton: false });
       } catch {
         Swal.fire(t("common.error"), t("common.update_status_failed"), "error");
       } finally {
@@ -220,84 +231,101 @@ export default function UserScreenActionList() {
     />
   );
 
+  const reload = () =>
+    loadRows(first / rowsPerPage + 1, rowsPerPage, searchTerm, statusValue, ordering);
+
+  const detailFields: DetailField<UserScreenAction>[] = [
+    { key: "company", label: t("common.company"), group: t("common.ui_kit.details"), value: (row) => row.company_name },
+    { key: "project", label: t("common.project"), group: t("common.ui_kit.details"), value: (row) => row.project_name },
+    { key: "created_at", label: t("common.created_at"), group: t("common.ui_kit.details"), value: (row) => formatDateTime(row.created_at) },
+    { key: "updated_at", label: t("common.updated_at"), group: t("common.ui_kit.details"), value: (row) => formatDateTime(row.updated_at) },
+  ];
+
   return (
-    <div className="px-3 py-3 w-full">
+    <div className="p-3 sm:p-4">
+      <PageHeader
+        title={t("admin.nav.user_screen_action")}
+        subtitle={t("common.manage_item_records", {
+          item: t("admin.nav.user_screen_action"),
+        })}
+        actions={
+          <>
+            <ExportSlot slotRef={setExportSlot} />
+            <Can action="add">
+              <AddButton
+                label={t("common.add_item", {
+                  item: t("admin.user_screen_action.action_label"),
+                })}
+                onClick={() => openFormDrawer(null)}
+              />
+            </Can>
+          </>
+        }
+      />
 
-        {/* Header */}
-        <div className="flex min-w-0 flex-wrap items-start justify-between gap-3 mb-4">
-          <div className="min-w-0 flex-1">
-            <h1 className="text-2xl font-semibold text-gray-800 mb-1">
-              {t("admin.nav.user_screen_action")}
-            </h1>
-            <p className="text-sm text-gray-500">
-              {t("common.manage_item_records", {
-                item: t("admin.nav.user_screen_action"),
-              })}
-            </p>
-          </div>
+      <ExpandableDataTable<UserScreenAction>
+        filterPanel={combineFilters(statusFilter)}
+        onServerExport={onServerExport}
+        value={records}
+        dataKey="unique_id"
+        lazy
+        paginator
+        first={first}
+        rows={rowsPerPage}
+        totalRecords={totalRecords}
+        onPage={onPage}
+        sortField={sortField}
+        sortOrder={sortOrder}
+        onSort={onSort}
+        loading={isLoading}
+        rowsPerPageOptions={[5, 10, 25, 50]}
+        header={header}
+        emptyMessage={t("common.no_items_found", {
+          item: t("admin.user_screen_action.action_label"),
+        })}
+        stripedRows
+        showGridlines
+        className="p-datatable-sm"
+        detailFields={detailFields}
+        documentsSlot={exportSlot}
+        onRefresh={reload}
+      >
+        <Column header={t("common.s_no")} body={indexTemplate} style={{ width: "4.5rem" }} />
+        <Column
+          field="action_name"
+          header={t("common.action_name")}
+          sortable={SORTABLE_FIELDS.has("action_name")}
+          body={(row: UserScreenAction) => <span className="font-semibold">{row.action_name}</span>}
+        />
+        <Column
+          field="variable_name"
+          header={t("common.variable_name")}
+          sortable={SORTABLE_FIELDS.has("variable_name")}
+          body={(row: UserScreenAction) => <code className="text-xs text-gray-600 dark:text-gray-300">{row.variable_name}</code>}
+        />
+        <Column header={t("common.status")} body={statusTemplate} style={{ width: "7.5rem" }} />
+        <Column
+          header={t("common.actions")}
+          body={actionButtonsTemplate}
+          style={{ width: "6.5rem", textAlign: "center" }}
+        />
+      </ExpandableDataTable>
 
-          <Can action="add">
-            <Button
-              label={t("common.add_item", {
-                item: t("admin.user_screen_action.action_label"),
-              })}
-              icon="pi pi-plus"
-              className="p-button-success"
-              onClick={() => navigate(ENC_NEW_PATH)}
-            />
-          </Can>
-        </div>
-
-        {/* Table */}
-        <DataTable
-          filterPanel={combineFilters(statusFilter)}
-          onServerExport={onServerExport}
-          value={records}
-          dataKey="unique_id"
-          lazy
-          paginator
-          first={first}
-          rows={rowsPerPage}
-          totalRecords={totalRecords}
-          onPage={onPage}
-          sortField={sortField}
-          sortOrder={sortOrder}
-          onSort={onSort}
-          loading={isLoading}
-          rowsPerPageOptions={[5, 10, 25, 50]}
-          header={header}
-          emptyMessage={t("common.no_items_found", {
-            item: t("admin.user_screen_action.action_label"),
-          })}
-          stripedRows
-          showGridlines
-          className="p-datatable-sm"
-        >
-          <Column header={t("common.s_no")} body={indexTemplate} style={{ width: "80px" }} />
-          <Column
-            field="action_name"
-            header={t("common.action_name")}
-            sortable={SORTABLE_FIELDS.has("action_name")}
-            style={{ minWidth: "200px" }}
+      {formDrawer.key > 0 && (
+        <Suspense fallback={null}>
+          <UserScreenActionForm
+            key={formDrawer.key}
+            variant="drawer"
+            open={formDrawer.open}
+            recordId={formDrawer.id}
+            onCancel={closeFormDrawer}
+            onSaved={() => {
+              closeFormDrawer();
+              void reload();
+            }}
           />
-          <Column
-            field="variable_name"
-            header={t("common.variable_name")}
-            sortable={SORTABLE_FIELDS.has("variable_name")}
-            style={{ minWidth: "200px" }}
-          />
-          <Column
-            header={t("common.status")}
-            body={statusTemplate}
-            style={{ width: "150px" }}
-          />
-          <Column
-            header={t("common.actions")}
-            body={actionButtonsTemplate}
-            style={{ width: "150px" }}
-          />
-        </DataTable>
- 
+        </Suspense>
+      )}
     </div>
   );
 }

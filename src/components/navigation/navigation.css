@@ -1,0 +1,193 @@
+/* Navigation layouts: motion only. Colours come from the existing Tailwind
+   theme classes in the components, so the app palette is unchanged.
+   Durations follow navbar_design.md section 10. html[data-nav-motion] is
+   set from Appearance > Motion > "Menu animations" (utils/accessibilityPrefs). */
+
+:root {
+  --nav-spin: 0.75s;
+  --nav-pop: 0.45s;
+  --nav-fade: 0.18s;
+  --nav-ease: cubic-bezier(0.3, 1.25, 0.5, 1);
+  --nav-burst-ease: cubic-bezier(0.2, 1.4, 0.4, 1);
+}
+[data-nav-motion="reduced"] {
+  --nav-spin: 0.25s;
+  --nav-pop: 0.2s;
+  --nav-fade: 0.1s;
+  --nav-ease: ease-out;
+  --nav-burst-ease: ease-out;
+}
+[data-nav-motion="off"],
+[data-reduce-motion="true"] {
+  --nav-spin: 0s;
+  --nav-pop: 0s;
+  --nav-fade: 0s;
+}
+@media (prefers-reduced-motion: reduce) {
+  /* The operating system always wins. */
+  :root {
+    --nav-spin: 0s;
+    --nav-pop: 0s;
+    --nav-fade: 0s;
+  }
+}
+
+/* Overlay fade + blur */
+@keyframes nav-fade-in {
+  from { opacity: 0; backdrop-filter: blur(0); }
+  to { opacity: 1; }
+}
+.nav-overlay {
+  animation: nav-fade-in var(--nav-fade) ease-out both;
+}
+
+/* Radial burst: nodes fly out of the hub to (--x, --y). */
+@keyframes nav-burst {
+  from { transform: translate(-50%, -50%) translate(0, 0) scale(0.2); opacity: 0; }
+  to { transform: translate(-50%, -50%) translate(var(--x), var(--y)) scale(1); opacity: 1; }
+}
+.nav-burst {
+  transform: translate(-50%, -50%) translate(var(--x), var(--y));
+  animation: nav-burst var(--nav-pop) var(--nav-burst-ease) both;
+  animation-delay: calc(var(--i, 0) * var(--stagger, 28ms));
+}
+
+/* Pop in place (inner orbit ring, launcher bubbles). */
+@keyframes nav-pop {
+  from { transform: translate(-50%, -50%) translate(var(--x), var(--y)) scale(0.3); opacity: 0; }
+  to { transform: translate(-50%, -50%) translate(var(--x), var(--y)) scale(1); opacity: 1; }
+}
+.nav-pop {
+  transform: translate(-50%, -50%) translate(var(--x), var(--y));
+  animation: nav-pop var(--nav-pop) var(--nav-burst-ease) both;
+  animation-delay: calc(var(--i, 0) * var(--stagger, 35ms));
+}
+.nav-static {
+  transform: translate(-50%, -50%) translate(var(--x), var(--y));
+}
+
+@keyframes nav-rise {
+  from { transform: translateY(8px) scale(0.92); opacity: 0; }
+  to { transform: none; opacity: 1; }
+}
+.nav-rise {
+  animation: nav-rise var(--nav-pop) var(--nav-ease) both;
+  animation-delay: calc(var(--i, 0) * 18ms);
+}
+
+/* Hub preview: the centre icon pops/turns in, the name slides up. */
+@keyframes nav-swap {
+  from { transform: scale(0.4) rotate(-25deg); opacity: 0; }
+  60% { transform: scale(1.15) rotate(4deg); opacity: 1; }
+  to { transform: none; opacity: 1; }
+}
+.nav-swap {
+  animation: nav-swap var(--nav-pop) var(--nav-burst-ease) both;
+}
+@keyframes nav-swap-text {
+  from { transform: translateY(5px); opacity: 0; }
+  to { transform: none; opacity: 1; }
+}
+.nav-swap-text {
+  animation: nav-swap-text var(--nav-fade) ease-out both;
+}
+
+/* Hovered ring node lifts a little. */
+.nav-node-lift {
+  transition: scale var(--nav-fade) ease-out, background-color 0.2s, border-color 0.2s, color 0.2s;
+}
+.nav-node-lift:hover,
+.nav-node-lift:focus-visible {
+  scale: 1.12;
+}
+
+/* Wheel: the ring spins, each node counter-rotates to stay upright. */
+.nav-wheel-ring,
+.nav-wheel-node-inner {
+  transition: transform var(--nav-spin) var(--nav-ease);
+}
+
+/* Wheel opening: the wheel scales in while the ring and every icon on it
+   spin one full round together. */
+@keyframes nav-wheel-enter {
+  from { transform: scale(0.55); opacity: 0; }
+  to { transform: none; opacity: 1; }
+}
+.nav-wheel-enter {
+  animation: nav-wheel-enter calc(var(--nav-spin) * 0.8) var(--nav-ease) both;
+}
+/* Wheel pointer: flicks back as each item passes, then settles. */
+@keyframes nav-tick {
+  from { transform: rotate(-28deg); }
+  to { transform: rotate(0deg); }
+}
+.nav-tick {
+  transform-origin: 50% 0;
+  animation: nav-tick 0.12s ease-out both;
+}
+@keyframes nav-tick-settle {
+  0% { transform: rotate(-18deg); }
+  45% { transform: rotate(9deg); }
+  75% { transform: rotate(-4deg); }
+  100% { transform: rotate(0deg); }
+}
+.nav-tick-settle {
+  transform-origin: 50% 0;
+  animation: nav-tick-settle 0.45s ease-out both;
+}
+
+/* Node name popup (NodeLabel). Colours reuse the app's tooltip style. */
+.nav-label {
+  position: absolute;
+  left: 50%;
+  z-index: 40;
+  white-space: nowrap;
+  border-radius: 0.5rem;
+  padding: 0.3rem 0.65rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.2;
+  pointer-events: none;
+  opacity: 0;
+  transform: translate(-50%, 4px) scale(0.92);
+  transition: opacity var(--nav-fade) ease-out, transform var(--nav-fade) ease-out;
+}
+.nav-label[data-placement="top"] {
+  bottom: calc(100% + 9px);
+  transform: translate(-50%, -4px) scale(0.92);
+}
+.nav-label[data-placement="bottom"] {
+  top: calc(100% + 9px);
+}
+.group:hover > .nav-label,
+.group:focus-visible > .nav-label {
+  opacity: 1;
+  transform: translate(-50%, 0) scale(1);
+}
+.nav-label-arrow {
+  position: absolute;
+  left: 50%;
+  width: 8px;
+  height: 8px;
+  margin-left: -4px;
+  transform: rotate(45deg);
+}
+.nav-label[data-placement="top"] .nav-label-arrow {
+  bottom: -4px;
+}
+.nav-label[data-placement="bottom"] .nav-label-arrow {
+  top: -4px;
+}
+
+/* Lift the hovered node above its neighbours (edge arc). */
+.nav-arc-node:hover,
+.nav-arc-node:focus-visible {
+  z-index: 5;
+}
+
+.nav-scroll-x {
+  scrollbar-width: none;
+}
+.nav-scroll-x::-webkit-scrollbar {
+  display: none;
+}

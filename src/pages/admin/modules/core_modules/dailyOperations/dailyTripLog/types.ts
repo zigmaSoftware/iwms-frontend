@@ -11,6 +11,9 @@ export type WasteTypeBreakdownItem = {
 export type TripLogCaptureImage = {
   url: string;
   waste_type_id?: string;
+  /** Label for the photo, e.g. "Wet Waste". */
+  waste_type_name?: string | null;
+  image_type?: string;
   weight?: number | string;
   collection_id?: string;
   waste_collection_id?: string;
@@ -38,6 +41,7 @@ export type StaffTemplateInfo = {
 
 export type DailyTripLogRecord = {
   unique_id: string;
+  collection_type?: "bin_collection" | "household_collection" | "bulk_waste_collection" | null;
   location?: {
     district?: string | null;
     city?: string | null;
@@ -64,13 +68,16 @@ export type DailyTripLogRecord = {
   wards_detail?: { unique_id?: string; ward_name?: string }[];
   collection_points?: {
     unique_id?: string;
+    trip_collection_point_id?: string;
     cp_name?: string;
     sequence?: number;
     is_collected?: boolean;
     status?: string;
     collected_weight_kg?: string | number | null;
     waste_type_breakdown?: WasteTypeBreakdownItem[];
+    collected_at?: string | null;
     capture_images?: TripLogCaptureImage[];
+    status_evidence_image_url?: string | null;
   }[];
   waste_type?: NamedRef & { waste_type_name?: string };
   waste_types_detail?: { unique_id?: string; waste_type_name?: string }[];
@@ -98,6 +105,7 @@ export type DailyTripLogRecord = {
     waste_type_breakdown?: WasteTypeBreakdownItem[];
     collected_at?: string | null;
     status?: string;
+    collection_type?: "household_collection" | "bulk_waste_collection";
     status_evidence_image_url?: string | null;
     capture_images?: TripLogCaptureImage[];
   }[];

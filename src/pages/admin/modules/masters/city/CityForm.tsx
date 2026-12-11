@@ -7,7 +7,6 @@ import Swal from "@/lib/notify";
 
 import ComponentCard from "@/components/common/ComponentCard";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import {
   Select,
@@ -27,7 +26,8 @@ import { adminApi } from "@/helpers/admin/registry";
 import { citySchema } from "@/schemas/masters/city.schema";
 import { requireWhenVisible } from "@/schemas/shared/visibility";
 import { parseWithSchema, type FieldErrors } from "@/schemas/shared/parseFormErrors";
-import { FieldError } from "@/components/form/FieldError";
+import { FormDrawer, FormSection, ValidatedField } from "@/components/common/kit";
+import { Check } from "lucide-react";
 
 import type { CountryMeta, DistrictMeta, StateMeta } from "./types";
 
@@ -102,7 +102,34 @@ const { listPath: ENC_LIST_PATH } = createCrudRoutePaths(encMasters, encCities);
 /* ==========================================================
     COMPONENT STARTS
 ========================================================== */
-export default function CityForm() {
+export type CityFormProps = {
+  /** "page" (default) = the routed /city/new and /city/:id/edit screens;
+   *  "drawer" = the slide-over opened from the City list. */
+  variant?: "page" | "drawer";
+  /** Drawer only: whether the panel is open (keep the component mounted so
+   *  the close animation can play). */
+  open?: boolean;
+  /** Drawer only: the city to edit; omit to add a new one. */
+  recordId?: string | null;
+  /** Drawer only: company/project to start from. */
+  initialCompanyId?: string | null;
+  initialProjectId?: string | null;
+  /** Drawer only: close without saving. */
+  onCancel?: () => void;
+  /** Drawer only: called after a successful create/update. */
+  onSaved?: () => void;
+};
+
+export default function CityForm({
+  variant = "page",
+  open = true,
+  recordId,
+  initialCompanyId,
+  initialProjectId,
+  onCancel,
+  onSaved,
+}: CityFormProps = {}) {
+  const isDrawer = variant === "drawer";
   const { t } = useTranslation();
   const { showField, filterPayload } = useFieldVisibility(
     "masters",
@@ -137,9 +164,19 @@ export default function CityForm() {
 
   const navigate = useNavigate();
   const location = useLocation();
-  const { id } = useParams<{ id: string }>();
+  const params = useParams<{ id: string }>();
+  const id = isDrawer ? (recordId ?? undefined) : params.id;
   const isEdit = Boolean(id);
-  const routeState = location.state as CityRouteState | null;
+  const pageRouteState = location.state as CityRouteState | null;
+  // Memoised: a fresh object each render would re-run the company/project
+  // sync effect below on every render.
+  const routeState: CityRouteState | null = useMemo(
+    () =>
+      isDrawer
+        ? { companyUniqueId: initialCompanyId ?? null, projectId: initialProjectId ?? null }
+        : pageRouteState,
+    [isDrawer, initialCompanyId, initialProjectId, pageRouteState],
+  );
   const routeStateAppliedRef = useRef(false);
   const recordProjectAppliedRef = useRef(false);
   const {
@@ -222,7 +259,7 @@ export default function CityForm() {
   }, [id, location.key]);
 
   useEffect(() => {
-    const searchParams = new URLSearchParams(location.search);
+    const searchParams = new URLSearchParams(isDrawer ? "" : location.search);
     const routeCompanyId = normalizeNullable(
       routeState?.companyUniqueId ?? searchParams.get("company_unique_id")
     );
@@ -275,6 +312,7 @@ export default function CityForm() {
   }, [
     recordData,
     companyUniqueId,
+    isDrawer,
     isEdit,
     location.search,
     onCompanyChange,
@@ -696,6 +734,7 @@ export default function CityForm() {
       SUBMIT
   ========================================================== */
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [submitAttempts, setSubmitAttempts] = useState(0);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -712,6 +751,7 @@ export default function CityForm() {
     const validation = parseWithSchema(schema, fieldValues);
     if (!validation.success) {
       setFieldErrors(validation.errors);
+      setSubmitAttempts((count) => count + 1);
       Swal.fire(t("common.warning"), t("common.all_fields_required"), "warning");
       return;
     }
@@ -754,7 +794,8 @@ export default function CityForm() {
         await adminApi.cities.create(payload);
         Swal.fire(t("common.success"), t("common.added_success"), "success");
       }
-      navigate(ENC_LIST_PATH, { state: { companyUniqueId, projectId } });
+      if (onSaved) onSaved();
+      else navigate(ENC_LIST_PATH, { state: { companyUniqueId, projectId } });
     } catch (err) {
       Swal.fire(t("common.save_failed"), extractError(err), "error");
     } finally {
@@ -765,18 +806,20 @@ export default function CityForm() {
   /* ==========================================================
       JSX
   ========================================================== */
-  return (
-    <ComponentCard
-      title={
-        isEdit
-          ? t("common.edit_item", { item: t("admin.nav.city") })
-          : t("common.add_item", { item: t("admin.nav.city") })
-      }
-    >
-      <form onSubmit={handleSubmit} noValidate>
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-          <div>
-            <Label>Company *</Label>
+  const closeForm = () => {
+    if (onCancel) onCancel();
+    else navigate(ENC_LIST_PATH, { state: { companyUniqueId, projectId } });
+  };
+
+  const sections = (
+    <div className="space-y-3 sm:space-y-4">
+      <FormSection
+        index={1}
+        title={t("admin.city_form.section_organisation", "Organisation")}
+        description={t("admin.city_form.section_organisation_desc", "Company and project this city belongs to")}
+        columns={2}
+      >
+          <ValidatedField label={"Company"} required>
             <Select
               value={companyUniqueId}
               onValueChange={onCompanyChange}
@@ -786,7 +829,7 @@ export default function CityForm() {
                 companies.length === 0
               }
             >
-              <SelectTrigger>
+              <SelectTrigger className="w-full">
                 <SelectValue
                   placeholder={
                     loggedInCompanyUniqueId
@@ -814,16 +857,15 @@ export default function CityForm() {
             {isSuperAdmin && !loggedInCompanyUniqueId && companies.length === 0 && (
               <p className="mt-1 text-xs text-red-500">No companies found.</p>
             )}
-          </div>
+          </ValidatedField>
 
-          <div>
-            <Label>Project *</Label>
+          <ValidatedField label={"Project"} required>
             <Select
               value={projectId}
               onValueChange={setProjectId}
               disabled={!companyUniqueId || projects.length === 0}
             >
-              <SelectTrigger>
+              <SelectTrigger className="w-full">
                 <SelectValue placeholder="Select Project" />
               </SelectTrigger>
               <SelectContent>
@@ -839,12 +881,24 @@ export default function CityForm() {
                 No projects found for this company.
               </p>
             )}
-          </div>
+          </ValidatedField>
+      </FormSection>
 
+      <FormSection
+        index={2}
+        title={t("common.location")}
+        description={t("admin.city_form.section_location_desc", "Continent down to the district this city is in")}
+        columns={2}
+        hasError={Boolean(
+          fieldErrors.continent_id ||
+            fieldErrors.country_id ||
+            fieldErrors.state_id ||
+            fieldErrors.district_id,
+        )}
+      >
           {/* Continent */}
           {showField("continent_id") && (
-          <div>
-            <Label>{t("admin.nav.continent")} *</Label>
+          <ValidatedField label={t("admin.nav.continent")} required error={fieldErrors.continent_id || undefined} shakeSignal={submitAttempts}>
             <Select
               value={continentId}
               onValueChange={(val) => {
@@ -874,14 +928,12 @@ export default function CityForm() {
                 ))}
               </SelectContent>
             </Select>
-            <FieldError message={fieldErrors.continent_id} />
-          </div>
+          </ValidatedField>
           )}
 
           {/* Country */}
           {showField("country_id") && (
-          <div>
-            <Label>{t("admin.nav.country")} *</Label>
+          <ValidatedField label={t("admin.nav.country")} required error={fieldErrors.country_id || undefined} shakeSignal={submitAttempts}>
             <Select value={countryId} onValueChange={(val) => { if (val === countryId) return; setCountryId(val); setStateId(""); setDistrictId(""); setPendingStateId(""); setPendingDistrictId(""); setFieldErrors((prev) => ({ ...prev, country_id: "" })); }} disabled={!continentId}>
               <SelectTrigger className="input-validate w-full">
                 <SelectValue placeholder={t("common.select_item_placeholder", { item: t("admin.nav.country") })} />
@@ -894,14 +946,12 @@ export default function CityForm() {
                 ) : filteredCountries.map((opt) => <SelectItem key={opt.value} value={opt.value}>{opt.label}</SelectItem>)}
               </SelectContent>
             </Select>
-            <FieldError message={fieldErrors.country_id} />
-          </div>
+          </ValidatedField>
           )}
 
           {/* State */}
           {showField("state_id") && (
-          <div>
-            <Label>{t("admin.nav.state")} *</Label>
+          <ValidatedField label={t("admin.nav.state")} required error={fieldErrors.state_id || undefined} shakeSignal={submitAttempts}>
             <Select value={stateId} onValueChange={(val) => { if (val === stateId) return; setStateId(val); setDistrictId(""); setPendingDistrictId(""); setFieldErrors((prev) => ({ ...prev, state_id: "" })); }} disabled={!countryId}>
               <SelectTrigger className="input-validate w-full">
                 <SelectValue placeholder={t("common.select_item_placeholder", { item: t("admin.nav.state") })} />
@@ -914,14 +964,12 @@ export default function CityForm() {
                 ) : filteredStates.map((opt) => <SelectItem key={opt.value} value={opt.value}>{opt.label}</SelectItem>)}
               </SelectContent>
             </Select>
-            <FieldError message={fieldErrors.state_id} />
-          </div>
+          </ValidatedField>
           )}
 
           {/* District */}
           {showField("district_id") && (
-          <div>
-            <Label>{t("admin.nav.district")} *</Label>
+          <ValidatedField label={t("admin.nav.district")} required error={fieldErrors.district_id || undefined} shakeSignal={submitAttempts}>
             <Select value={districtId} onValueChange={(val) => { setDistrictId(val); setFieldErrors((prev) => ({ ...prev, district_id: "" })); }} disabled={!stateId}>
               <SelectTrigger className="input-validate w-full">
                 <SelectValue placeholder={t("common.select_item_placeholder", { item: t("admin.nav.district") })} />
@@ -934,23 +982,33 @@ export default function CityForm() {
                 ) : filteredDistricts.map((opt) => <SelectItem key={opt.value} value={opt.value}>{opt.label}</SelectItem>)}
               </SelectContent>
             </Select>
-            <FieldError message={fieldErrors.district_id} />
-          </div>
+          </ValidatedField>
           )}
+      </FormSection>
 
+      <FormSection
+        index={3}
+        title={t("admin.city_form.section_details", "City details")}
+        description={t("admin.city_form.section_details_desc", "Name and status")}
+        columns={2}
+        hasError={Boolean(fieldErrors.name)}
+      >
           {/* City Name */}
           {showField("name") && (
-          <div>
-            <Label>{t("common.item_name", { item: t("admin.nav.city") })} *</Label>
+          <ValidatedField
+            label={t("common.item_name", { item: t("admin.nav.city") })}
+            required
+            error={fieldErrors.name || undefined}
+            valid={!fieldErrors.name && cityName.trim().length > 0}
+            shakeSignal={submitAttempts}
+          >
             <Input value={cityName} onChange={(e) => { setCityName(e.target.value); setFieldErrors((prev) => ({ ...prev, name: "" })); }} placeholder={t("common.enter_item_name", { item: t("admin.nav.city") })} className="input-validate w-full" required />
-            <FieldError message={fieldErrors.name} />
-          </div>
+          </ValidatedField>
           )}
 
           {/* Status */}
           {showField("is_active") && (
-          <div>
-            <Label>{t("common.status")} *</Label>
+          <ValidatedField label={t("common.status")} required>
             <Select value={isActive ? "true" : "false"} onValueChange={(v) => setIsActive(v === "true")}>
               <SelectTrigger className="input-validate w-full">
                 <SelectValue placeholder={t("common.select_status")} />
@@ -960,30 +1018,63 @@ export default function CityForm() {
                 <SelectItem value="false">{t("common.inactive")}</SelectItem>
               </SelectContent>
             </Select>
-          </div>
+          </ValidatedField>
           )}
+      </FormSection>
+    </div>
+  );
 
-        </div>
+  const actions = (
+    <>
+      <Button type="button" variant="outline" onClick={closeForm} className="rounded-lg">
+        {t("common.cancel")}
+      </Button>
+      <Button type="submit" disabled={isSubmitting || loadingRecord} className="rounded-lg">
+        {isSubmitting ? (
+          <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white" aria-hidden />
+        ) : (
+          <Check className="h-4 w-4" aria-hidden />
+        )}
+        {isSubmitting
+          ? isEdit
+            ? t("common.updating")
+            : t("common.saving")
+          : isEdit
+            ? t("common.update")
+            : t("common.save")}
+      </Button>
+    </>
+  );
 
-        {/* Actions */}
-        <div className="flex justify-end gap-3 mt-6">
-          <Button type="submit" disabled={isSubmitting || loadingRecord}>
-            {isSubmitting
-              ? isEdit
-                ? t("common.updating")
-                : t("common.saving")
-              : isEdit
-              ? t("common.update")
-              : t("common.save")}
-          </Button>
+  const title = isEdit
+    ? t("common.edit_item", { item: t("admin.nav.city") })
+    : t("common.add_item", { item: t("admin.nav.city") });
 
-          <Button
-            type="button"
-            variant="destructive"
-            onClick={() => navigate(ENC_LIST_PATH, { state: { companyUniqueId, projectId } })}
-          >
-            {t("common.cancel")}
-          </Button>
+  if (isDrawer) {
+    return (
+      <FormDrawer
+        open={open}
+        onOpenChange={(next) => {
+          if (!next) closeForm();
+        }}
+        title={title}
+        description={t("admin.city_form.drawer_desc", "Fill in the steps below; required fields are marked *.")}
+        width="lg"
+        onSubmit={handleSubmit}
+        footer={actions}
+      >
+        {sections}
+      </FormDrawer>
+    );
+  }
+
+  return (
+    <ComponentCard title={title}>
+      <form onSubmit={handleSubmit} noValidate>
+        {sections}
+        {/* Sticky on phones so Save is always reachable */}
+        <div className="sticky bottom-0 z-10 -mx-4 mt-5 flex flex-col-reverse gap-2 border-t border-gray-100 bg-white/95 px-4 py-3 backdrop-blur sm:static sm:mx-0 sm:flex-row sm:justify-end sm:border-0 sm:bg-transparent sm:px-0 sm:py-0 dark:border-white/10 dark:bg-transparent [&>*]:w-full sm:[&>*]:w-auto">
+          {actions}
         </div>
       </form>
     </ComponentCard>

@@ -1,14 +1,22 @@
 import type { HouseholdPickupEventRecord } from "./types";
-import { createCrudRoutePaths } from "@/utils/routePaths";
-import { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import Swal from "@/lib/notify";
 import { confirmDeleteWithReason, withDeleteReason } from "@/utils/deleteReason";
 import { useTranslation } from "react-i18next";
 
-import { DataTable } from "@/components/common/SafeDataTable";
+import {
+  AddButton,
+  ColumnVisibilityMenu,
+  ExpandableDataTable,
+  ExportSlot,
+  PageHeader,
+  StatCard,
+  StatGrid,
+  useColumnVisibility,
+  type DetailField,
+} from "@/components/common/kit";
+import { CalendarClock, Home, Scale, Truck } from "lucide-react";
 import { Column } from "primereact/column";
-import { Button } from "primereact/button";
 
 import { ActionMenu } from "@/components/ui/ActionMenu";
 import {
@@ -20,7 +28,6 @@ import {
   vehicleCreationApi,
   zoneApi,
 } from "@/helpers/admin";
-import { getEncryptedRoute } from "@/utils/routeCache";
 import { normalizeList } from "@/utils/forms";
 import { useFieldVisibility } from "@/hooks/useFieldVisibility";
 import { FilterBar } from "@/components/common/FilterBar";
@@ -58,6 +65,9 @@ const HOUSEHOLD_PICKUP_COLUMN_FIELDS: Record<string, string[]> = {
   source: ["source"],
 };
 
+// Add/Edit open in a slide-over; loaded on first open only.
+const HouseholdPickupEventForm = lazy(() => import("./householdPickupEventForm"));
+
 export default function HouseholdPickupEventList() {
   const { t } = useTranslation();
   const { showColumn: showCol } = useFieldVisibility(
@@ -65,7 +75,23 @@ export default function HouseholdPickupEventList() {
     "household-pickup-event",
     HOUSEHOLD_PICKUP_COLUMN_FIELDS,
   );
-  const navigate = useNavigate();
+  // Add/Edit drawer: `key` bumps on every open so the form starts fresh; the
+  // form stays mounted after closing so its slide-out can play.
+  const [formDrawer, setFormDrawer] = useState<{
+    open: boolean;
+    id: string | null;
+    record: HouseholdPickupEventRecord | null;
+    key: number;
+  }>({ open: false, id: null, record: null, key: 0 });
+  const openFormDrawer = (record: HouseholdPickupEventRecord | null) =>
+    setFormDrawer((current) => ({
+      open: true,
+      id: record ? String(record.id) : null,
+      record,
+      key: current.key + 1,
+    }));
+  const closeFormDrawer = () => setFormDrawer((current) => ({ ...current, open: false }));
+  const [exportSlot, setExportSlot] = useState<HTMLDivElement | null>(null);
 
   const [records, setRecords] = useState<HouseholdPickupEventRecord[]>([]);
   const [loading, setLoading] = useState(true);
@@ -91,10 +117,6 @@ export default function HouseholdPickupEventList() {
     useFilterBarFilters({
       withStatusFilter: false,
     });
-
-  const { encCustomerMaster, encHouseholdPickupEvent } = getEncryptedRoute();
-  const { newPath: ENC_NEW_PATH, editPath: ENC_EDIT_PATH } =
-    createCrudRoutePaths(encCustomerMaster, encHouseholdPickupEvent);
 
   const fetchRecords = async () => {
     setLoading(true);
@@ -172,42 +194,6 @@ export default function HouseholdPickupEventList() {
     );
   };
 
-  const header = (
-    <div className="space-y-4">
-      <div className="flex min-w-0 flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0 flex-1">
-          <h1 className="text-2xl font-semibold text-gray-800">
-            {t("admin.household_pickup_event.list_title")}
-          </h1>
-          <p className="text-sm text-gray-500">
-            {t("admin.household_pickup_event.list_subtitle")}
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <Can action="add">
-            <Button
-              label={t("admin.household_pickup_event.create_button")}
-              icon="pi pi-plus"
-              className="p-button-success p-button-sm"
-              onClick={() => navigate(ENC_NEW_PATH)}
-            />
-          </Can>
-        </div>
-      </div>
-
-      <div className="flex justify-end">
-        <FilterBar
-          searchValue={globalFilterValue}
-          onSearchChange={onGlobalFilterChange}
-          searchPlaceholder={t(
-            "admin.household_pickup_event.search_placeholder",
-          )}
-        />
-      </div>
-    </div>
-  );
-
   const handleDelete = async (id: number) => {
     const reason = await confirmDeleteWithReason();
     if (reason === null) return;
@@ -233,22 +219,167 @@ export default function HouseholdPickupEventList() {
   const actionTemplate = (row: HouseholdPickupEventRecord) => (
     <div className="flex justify-center">
       <ActionMenu
-        onEdit={() =>
-          navigate(ENC_EDIT_PATH(row.id), { state: { record: row } })
-        }
+        onEdit={() => openFormDrawer(row)}
         onDelete={() => void handleDelete(row.id)}
       />
     </div>
   );
 
+  // Optional columns (Columns menu); hidden ones move into the expand panel.
+  const columnState = useColumnVisibility(
+    "household-pickup-events",
+    useMemo(
+      () => [
+        { key: "customer", label: t("admin.household_pickup_event.customer"), locked: true },
+        { key: "location", label: t("common.location"), defaultVisible: false },
+        { key: "property", label: t("admin.household_pickup_event.property") },
+        { key: "collector", label: t("admin.household_pickup_event.collector") },
+        { key: "weight_kg", label: t("admin.household_pickup_event.weight_kg") },
+      ],
+      [t],
+    ),
+  );
+
+  const detailFields: DetailField<HouseholdPickupEventRecord>[] = [
+    {
+      key: "pickup_time",
+      label: t("admin.household_pickup_event.pickup_time"),
+      group: t("common.ui_kit.details"),
+      value: (row) => formatDate(row.pickup_time),
+      hidden: !showCol("pickup_time"),
+    },
+    {
+      key: "source",
+      label: t("admin.household_pickup_event.source"),
+      group: t("common.ui_kit.details"),
+      value: (row) => row.source,
+      hidden: !showCol("source"),
+    },
+    {
+      key: "weight_kg",
+      label: t("admin.household_pickup_event.weight_kg"),
+      group: t("common.ui_kit.details"),
+      value: (row) => row.weight_kg,
+      hidden: !showCol("weight_kg") || columnState.isVisible("weight_kg"),
+    },
+    {
+      key: "created_at",
+      label: t("admin.household_pickup_event.created_at", "Recorded at"),
+      group: t("common.ui_kit.details"),
+      value: (row) => (row.created_at ? formatDate(row.created_at) : ""),
+    },
+    {
+      key: "zone",
+      label: t("admin.household_pickup_event.zone"),
+      group: t("common.location"),
+      value: (row) => zoneLookup[row.zone_id] ?? row.zone_id,
+      hidden: !showCol("zone_id") || columnState.isVisible("location"),
+    },
+    {
+      key: "property",
+      label: t("admin.household_pickup_event.property"),
+      group: t("common.location"),
+      value: (row) => propertyLookup[row.property_id] ?? row.property_id,
+      hidden: !showCol("property_id") || columnState.isVisible("property"),
+    },
+    {
+      key: "sub_property",
+      label: t("admin.household_pickup_event.sub_property"),
+      group: t("common.location"),
+      value: (row) => subPropertyLookup[row.sub_property_id] ?? row.sub_property_id,
+      hidden: !showCol("sub_property_id") || columnState.isVisible("property"),
+    },
+    {
+      key: "collector",
+      label: t("admin.household_pickup_event.collector"),
+      group: t("admin.household_pickup_event.section_collection", "Collection crew"),
+      value: (row) => collectorLookup[row.collector_staff_id] ?? row.collector_staff_id,
+      hidden: !showCol("collector_staff_id") || columnState.isVisible("collector"),
+    },
+    {
+      key: "vehicle",
+      label: t("admin.household_pickup_event.vehicle"),
+      group: t("admin.household_pickup_event.section_collection", "Collection crew"),
+      value: (row) => vehicleLookup[row.vehicle_id] ?? row.vehicle_id,
+      hidden: !showCol("vehicle_id") || columnState.isVisible("collector"),
+    },
+  ];
+
+  const totalWeight = records.reduce(
+    (sum, row) => sum + (Number.isFinite(Number(row.weight_kg)) ? Number(row.weight_kg ?? 0) : 0),
+    0,
+  );
+  const todayKey = new Date().toDateString();
+  const todayCount = records.filter(
+    (row) => row.pickup_time && new Date(row.pickup_time).toDateString() === todayKey,
+  ).length;
+  const vehicleCount = new Set(records.map((row) => row.vehicle_id).filter(Boolean)).size;
+
   return (
-    <div className="p-3">
-      <DataTable
+    <div className="p-3 sm:p-4">
+      <PageHeader
+        title={t("admin.household_pickup_event.list_title")}
+        subtitle={t("admin.household_pickup_event.list_subtitle")}
+        actions={
+          <>
+            <ExportSlot slotRef={setExportSlot} />
+            <Can action="add">
+              <AddButton
+                label={t("admin.household_pickup_event.create_button")}
+                onClick={() => openFormDrawer(null)}
+              />
+            </Can>
+          </>
+        }
+      />
+
+      <StatGrid>
+        <StatCard
+          index={0}
+          icon={Home}
+          tone="primary"
+          label={`${t("common.ui_kit.total")} · ${t("admin.household_pickup_event.list_title")}`}
+          value={records.length}
+          loading={loading && records.length === 0}
+        />
+        <StatCard
+          index={1}
+          icon={CalendarClock}
+          tone="secondary"
+          label={t("common.ui_kit.today")}
+          value={todayCount}
+          loading={loading}
+        />
+        {showCol("weight_kg") && (
+          <StatCard
+            index={2}
+            icon={Scale}
+            tone="amber"
+            label={t("admin.household_pickup_event.weight_kg")}
+            value={totalWeight}
+            decimals={totalWeight % 1 === 0 ? 0 : 2}
+            loading={loading}
+          />
+        )}
+        {showCol("vehicle_id") && (
+          <StatCard
+            index={3}
+            icon={Truck}
+            tone="blue"
+            label={t("admin.household_pickup_event.vehicle")}
+            value={vehicleCount}
+            loading={loading}
+          />
+        )}
+      </StatGrid>
+
+      <ExpandableDataTable<HouseholdPickupEventRecord>
         loadExportRows={async () => filteredExportRows()}
         value={records}
         dataKey="id"
         paginator
         rows={10}
+        rowsPerPageOptions={[5, 10, 25, 50]}
         loading={loading}
         filters={filters}
         globalFilterFields={[
@@ -260,24 +391,34 @@ export default function HouseholdPickupEventList() {
           "vehicle_id",
           "source",
         ]}
-        header={header}
+        header={
+          <FilterBar
+            searchValue={globalFilterValue}
+            onSearchChange={onGlobalFilterChange}
+            searchPlaceholder={t(
+              "admin.household_pickup_event.search_placeholder",
+            )}
+          />
+        }
         stripedRows
         showGridlines
-        fitWidth
         className="p-datatable-sm"
         emptyMessage={t("admin.household_pickup_event.empty_message")}
+        detailFields={detailFields}
+        documentsSlot={exportSlot}
+        toolbarExtras={<ColumnVisibilityMenu state={columnState} compact />}
+        onRefresh={() => fetchRecords()}
       >
         <Column
           header={t("common.s_no")}
           body={(_, { rowIndex }) => rowIndex + 1}
-          style={{ width: "5%" }}
+          style={{ width: "4.5rem" }}
         />
         {(showCol("customer_id") ||
           showCol("pickup_time") ||
           showCol("source")) && (
           <Column
             header={t("admin.household_pickup_event.customer")}
-            style={{ width: "24%" }}
             body={(row: HouseholdPickupEventRecord) => (
               <StackCell
                 primary={
@@ -299,9 +440,8 @@ export default function HouseholdPickupEventList() {
             )}
           />
         )}
-        {locationColumn<HouseholdPickupEventRecord>({
+        {columnState.isVisible("location") && locationColumn<HouseholdPickupEventRecord>({
           header: t("common.location"),
-          style: { width: "12%" },
           levels: [
             showCol("zone_id") && {
               label: t("admin.household_pickup_event.zone"),
@@ -309,10 +449,9 @@ export default function HouseholdPickupEventList() {
             },
           ],
         })}
-        {(showCol("property_id") || showCol("sub_property_id")) && (
+        {columnState.isVisible("property") && (showCol("property_id") || showCol("sub_property_id")) && (
           <Column
             header={t("admin.household_pickup_event.property")}
-            style={{ width: "20%" }}
             body={(row: HouseholdPickupEventRecord) => (
               <StackCell
                 primary={
@@ -331,10 +470,9 @@ export default function HouseholdPickupEventList() {
             )}
           />
         )}
-        {(showCol("collector_staff_id") || showCol("vehicle_id")) && (
+        {columnState.isVisible("collector") && (showCol("collector_staff_id") || showCol("vehicle_id")) && (
           <Column
             header={t("admin.household_pickup_event.collector")}
-            style={{ width: "20%" }}
             body={(row: HouseholdPickupEventRecord) => (
               <StackCell
                 primary={
@@ -353,19 +491,36 @@ export default function HouseholdPickupEventList() {
             )}
           />
         )}
-        {showCol("weight_kg") && (
+        {columnState.isVisible("weight_kg") && showCol("weight_kg") && (
           <Column
             field="weight_kg"
             header={t("admin.household_pickup_event.weight_kg")}
-            style={{ width: "12%" }}
+            style={{ width: "7rem" }}
           />
         )}
         <Column
           header={t("common.actions")}
           body={actionTemplate}
-          style={{ width: "7%" }}
+          style={{ width: "6.5rem", textAlign: "center" }}
         />
-      </DataTable>
+      </ExpandableDataTable>
+
+      {formDrawer.key > 0 && (
+        <Suspense fallback={null}>
+          <HouseholdPickupEventForm
+            key={formDrawer.key}
+            variant="drawer"
+            open={formDrawer.open}
+            recordId={formDrawer.id}
+            initialRecord={formDrawer.record}
+            onCancel={closeFormDrawer}
+            onSaved={() => {
+              closeFormDrawer();
+              void fetchRecords();
+            }}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

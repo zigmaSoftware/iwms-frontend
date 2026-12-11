@@ -19,16 +19,6 @@ const DistrictDashboard = lazy(() => import("@/pages/district/DistrictDashboard"
 const Dashboard = lazy(() => import("@/pages/dashboard/pages/Dashboard"));
 const NotFound = lazy(() => import("@/pages/dashboard/pages/NotFound"));
 const DashboardHome = lazy(() => import("@/layouts/dashboard/DashboardHome"));
-const AdminDashboard = lazy(() => import("@/pages/admin/dashboards/AdminDashboard"));
-const SuperadminDashboard = lazy(() => import("@/pages/admin/dashboards/SuperadminDashboard"));
-const VehicleStatusDashboard = lazy(() => import("@/pages/admin/dashboards/vehicleStatus/VehicleStatusDashboard"));
-const AdminEncryptedRouter = lazy(() => import("@/layouts/admin/encryptedRouting/AdminEncryptedRouter"));
-const CommonAuditList = lazy(
-  () => import("@/pages/admin/modules/superadmin/audits/commonAudit/commonAuditList"),
-);
-const DailyTripLogReportPage = lazy(
-  () => import("@/pages/admin/modules/core_modules/dailyOperations/dailyTripLog/DailyTripLogReportPage"),
-);
 const DashboardEncryptedRouter = lazy(
   () => import("@/layouts/dashboard/encryptedRouting/DashboardEncryptedRouter"),
 );
@@ -36,6 +26,7 @@ const AdminLayout = lazy(() =>
   import("@/layouts/admin/AdminLayout").then((m) => ({ default: m.AdminLayout })),
 );
 
+import { ADMIN_PAGE_PATHS } from "@/layouts/admin/workspaceTabs/adminPageRoutes";
 import { RoleBasedLayout } from "@/layouts/shared/RoleBasedLayout";
 import SessionIdleGuard from "@/components/auth/SessionIdleGuard";
 import { ProtectedRoute } from "@/components/ProtectedRoute";
@@ -50,7 +41,8 @@ import {
   normalizeRole,
   isAdmin,
 } from "@/types/roles";
-import { adminLandingPath, hasAnyPermission } from "@/utils/permissions";
+import { hasAnyPermission } from "@/utils/permissions";
+import { adminLandingPath } from "@/layouts/admin/adminLanding";
 import { useDashboardMenuItems } from "@/layouts/dashboard/dashboardMenu";
 import { sessionStore } from "@/utils/sessionStore";
 
@@ -66,15 +58,15 @@ function withDashboard(children: ReactNode) {
   );
 }
 
-function withAdmin(children: ReactNode) {
-  return (
-    <ProtectedRoute allowedRoles={ADMIN_ACCESS_ROLES}>
-      <Suspense fallback={<PageLoader fullHeight />}>
-        <AdminLayout>{children}</AdminLayout>
-      </Suspense>
-    </ProtectedRoute>
-  );
-}
+// One element for every admin page: the layout stays mounted across them and
+// renders the page itself, in its workspace tab (see layouts/admin/workspaceTabs).
+const adminWorkspace = (
+  <ProtectedRoute allowedRoles={ADMIN_ACCESS_ROLES}>
+    <Suspense fallback={<PageLoader fullHeight />}>
+      <AdminLayout workspace />
+    </Suspense>
+  </ProtectedRoute>
+);
 
 function HomeRedirect() {
   const { items: dashboardTabs } = useDashboardMenuItems();
@@ -172,14 +164,9 @@ export default function App() {
         <Route path="/dashboard/:encModule" element={withDashboard(<DashboardEncryptedRouter />)} />
 
         {/* ── Admin panel (Company Admin, superadmin, etc.) ── */}
-        <Route path="/admin" element={withAdmin(<AdminDashboard />)} />
-        <Route path="/admin/superadmin-dashboard" element={withAdmin(<SuperadminDashboard />)} />
-        <Route path="/admin/vehicle-status" element={withAdmin(<VehicleStatusDashboard />)} />
-        <Route path="/audits/common-audit" element={withAdmin(<CommonAuditList />)} />
-        <Route path="/:encMaster/:encModule" element={withAdmin(<AdminEncryptedRouter />)} />
-        <Route path="/:encMaster/:encModule/new" element={withAdmin(<AdminEncryptedRouter />)} />
-        <Route path="/:encMaster/:encModule/:id/edit" element={withAdmin(<AdminEncryptedRouter />)} />
-        <Route path="/:encMaster/:encModule/:id/report" element={withAdmin(<DailyTripLogReportPage />)} />
+        {ADMIN_PAGE_PATHS.map((path) => (
+          <Route key={path} path={path} element={adminWorkspace} />
+        ))}
 
         <Route path="*" element={<NotFound />} />
       </Routes>

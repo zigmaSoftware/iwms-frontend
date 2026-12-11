@@ -1,13 +1,12 @@
 import type { WardBoundaryPoint, WardCityMeta, WardDistrictMeta, WardPanchayatMeta, WardRouteState, WardStateMeta, WardWithRelations, WardZoneMeta } from "./types";
 import { createCrudRoutePaths } from "@/utils/routePaths";
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import Swal from "@/lib/notify";
 
 import ComponentCard from "@/components/common/ComponentCard";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import {
   Select,
@@ -27,7 +26,8 @@ import { continentApi, countryApi, stateApi, districtApi, cityApi, zoneApi, panc
 import { wardSchema } from "@/schemas/masters/ward.schema";
 import { requireWhenVisible } from "@/schemas/shared/visibility";
 import { parseWithSchema, type FieldErrors } from "@/schemas/shared/parseFormErrors";
-import { FieldError } from "@/components/form/FieldError";
+import { FormDrawer, FormSection, ValidatedField } from "@/components/common/kit";
+import { Check } from "lucide-react";
 
 const WARD_FORM_FIELDS: Record<string, string[]> = {
   continent_id:  ["continent_id"],
@@ -108,7 +108,34 @@ const { listPath: ENC_LIST_PATH } = createCrudRoutePaths(encMasters, encWards);
 /* ==========================================================
       COMPONENT
 ========================================================== */
-export default function WardForm() {
+export type WardFormProps = {
+  /** "page" (default) = the routed /ward/new and /ward/:id/edit screens;
+   *  "drawer" = the slide-over opened from the Ward list. */
+  variant?: "page" | "drawer";
+  /** Drawer only: whether the panel is open (keep the component mounted so
+   *  the close animation can play). */
+  open?: boolean;
+  /** Drawer only: the ward to edit; omit to add a new one. */
+  recordId?: string | null;
+  /** Drawer only: company/project the list is currently filtered to. */
+  initialCompanyId?: string | null;
+  initialProjectId?: string | null;
+  /** Drawer only: close without saving. */
+  onCancel?: () => void;
+  /** Drawer only: called after a successful create/update. */
+  onSaved?: () => void;
+};
+
+export default function WardForm({
+  variant = "page",
+  open = true,
+  recordId,
+  initialCompanyId,
+  initialProjectId,
+  onCancel,
+  onSaved,
+}: WardFormProps = {}) {
+  const isDrawer = variant === "drawer";
   const { t } = useTranslation();
   const { showField, filterPayload } = useFieldVisibility(
     "masters",
@@ -160,9 +187,19 @@ export default function WardForm() {
 
   const navigate = useNavigate();
   const location = useLocation();
-  const { id } = useParams<{ id: string }>();
+  const params = useParams<{ id: string }>();
+  const id = isDrawer ? (recordId ?? undefined) : params.id;
   const isEdit = Boolean(id);
-  const routeState = location.state as WardRouteState | null;
+  const pageRouteState = location.state as WardRouteState | null;
+  // Memoised: a fresh object each render would re-run the company/project
+  // sync effect below on every render.
+  const routeState: WardRouteState | null = useMemo(
+    () =>
+      isDrawer
+        ? { companyUniqueId: initialCompanyId ?? null, projectId: initialProjectId ?? null }
+        : pageRouteState,
+    [isDrawer, initialCompanyId, initialProjectId, pageRouteState],
+  );
   const {
     companyUniqueId,
     projectId,
@@ -324,7 +361,7 @@ export default function WardForm() {
   useEffect(() => {
     if (isEdit) return;
 
-    const searchParams = new URLSearchParams(location.search);
+    const searchParams = new URLSearchParams(isDrawer ? "" : location.search);
     const storedCompanyId =
       typeof window === "undefined"
         ? null
@@ -357,6 +394,7 @@ export default function WardForm() {
     }
   }, [
     companyUniqueId,
+    isDrawer,
     isEdit,
     location.search,
     onCompanyChange,
@@ -824,6 +862,7 @@ export default function WardForm() {
       FORM SUBMIT
     ========================================================== */
     const [isSubmitting, setIsSubmitting] = useState(false);
+    const [submitAttempts, setSubmitAttempts] = useState(0);
 
     const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -844,6 +883,7 @@ export default function WardForm() {
     const validation = parseWithSchema(schema, fieldValues);
     if (!validation.success) {
       setFieldErrors(validation.errors);
+      setSubmitAttempts((count) => count + 1);
       Swal.fire(t("common.warning"), t("common.all_fields_required"), "warning");
       return;
     }
@@ -931,7 +971,8 @@ export default function WardForm() {
         await wardApi.create(payload);
         Swal.fire(t("common.success"), t("common.added_success"), "success");
       }
-      navigate(ENC_LIST_PATH, { state: { companyUniqueId, projectId: effectiveProjectId } });
+      if (onSaved) onSaved();
+      else navigate(ENC_LIST_PATH, { state: { companyUniqueId, projectId: effectiveProjectId } });
     } catch (err) {
       Swal.fire(t("common.save_failed"), extractErr(err), "error");
     } finally {
@@ -942,18 +983,20 @@ export default function WardForm() {
   /* ==========================================================
         JSX
   ========================================================== */
-  return (
-    <ComponentCard
-      title={
-        isEdit
-          ? t("common.edit_item", { item: t("admin.nav.ward") })
-          : t("common.add_item", { item: t("admin.nav.ward") })
-      }
-    >
-      <form onSubmit={handleSubmit} noValidate>
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-          <div>
-            <Label>Company *</Label>
+  const closeForm = () => {
+    if (onCancel) onCancel();
+    else navigate(ENC_LIST_PATH, { state: { companyUniqueId, projectId: effectiveProjectId } });
+  };
+
+  const sections = (
+    <div className="space-y-3 sm:space-y-4">
+      <FormSection
+        index={1}
+        title={t("admin.ward_form.section_organisation")}
+        description={t("admin.ward_form.section_organisation_desc")}
+        columns={2}
+      >
+          <ValidatedField label={"Company"} required>
             <Select
               value={companyUniqueId}
               onValueChange={onCompanyChange}
@@ -991,10 +1034,9 @@ export default function WardForm() {
             {isSuperAdmin && !loggedInCompanyUniqueId && companies.length === 0 && (
               <p className="mt-1 text-xs text-red-500">No companies found.</p>
             )}
-          </div>
+          </ValidatedField>
 
-          <div>
-            <Label>Project *</Label>
+          <ValidatedField label={"Project"} required>
             <Select
               value={effectiveProjectId}
               onValueChange={setProjectId}
@@ -1016,12 +1058,20 @@ export default function WardForm() {
                 No projects found for this company.
               </p>
             )}
-          </div>
+          </ValidatedField>
 
+      </FormSection>
+
+      <FormSection
+        index={2}
+        title={t("common.location")}
+        description={t("admin.ward_form.section_location_desc")}
+        columns={2}
+        hasError={Boolean(fieldErrors.continent_id || fieldErrors.country_id || fieldErrors.state_id)}
+      >
           {/* Continent */}
           {showField("continent_id") && (
-          <div>
-            <Label>{t("admin.nav.continent")} *</Label>
+          <ValidatedField label={t("admin.nav.continent")} required error={fieldErrors.continent_id || undefined} shakeSignal={submitAttempts}>
             <Select value={continentId} onValueChange={(val) => { setContinentId(val); setCountryId(""); setStateId(""); setDistrictId(""); setCityId(""); setZoneId(""); setPendingCountry(""); setPendingState(""); setPendingDistrict(""); setPendingCity(""); setPendingZone(""); setFieldErrors((prev) => ({ ...prev, continent_id: "" })); }}>
               <SelectTrigger className="input-validate w-full">
                 <SelectValue placeholder={t("common.select_item_placeholder", { item: t("admin.nav.continent") })} />
@@ -1030,14 +1080,12 @@ export default function WardForm() {
                 {continents.map((c) => <SelectItem key={c.value} value={c.value}>{c.label}</SelectItem>)}
               </SelectContent>
             </Select>
-            <FieldError message={fieldErrors.continent_id} />
-          </div>
+          </ValidatedField>
           )}
 
           {/* Country */}
           {showField("country_id") && (
-          <div>
-            <Label>{t("admin.nav.country")} *</Label>
+          <ValidatedField label={t("admin.nav.country")} required error={fieldErrors.country_id || undefined} shakeSignal={submitAttempts}>
             <Select value={effectiveCountryId} onValueChange={(val) => { setCountryId(val); setStateId(""); setDistrictId(""); setCityId(""); setZoneId(""); setPendingState(""); setPendingDistrict(""); setPendingCity(""); setPendingZone(""); setFieldErrors((prev) => ({ ...prev, country_id: "" })); }}>
               <SelectTrigger className="input-validate w-full">
                 <SelectValue placeholder={t("common.select_item_placeholder", { item: t("admin.nav.country") })} />
@@ -1046,14 +1094,12 @@ export default function WardForm() {
                 {countryOptions.map((opt) => <SelectItem key={opt.value} value={opt.value}>{opt.label}</SelectItem>)}
               </SelectContent>
             </Select>
-            <FieldError message={fieldErrors.country_id} />
-          </div>
+          </ValidatedField>
           )}
 
           {/* State */}
           {showField("state_id") && (
-          <div>
-            <Label>{t("admin.nav.state")} *</Label>
+          <ValidatedField label={t("admin.nav.state")} required error={fieldErrors.state_id || undefined} shakeSignal={submitAttempts}>
             <Select value={effectiveStateId} onValueChange={(val) => {
               setStateId(val); setDistrictId(""); setCityId(""); setZoneId(""); setPendingDistrict(""); setPendingCity(""); setPendingZone("");
               // Auto-resolve country and continent from selected state
@@ -1071,14 +1117,12 @@ export default function WardForm() {
                 {stateOptions.map((opt) => <SelectItem key={opt.value} value={opt.value}>{opt.label}</SelectItem>)}
               </SelectContent>
             </Select>
-            <FieldError message={fieldErrors.state_id} />
-          </div>
+          </ValidatedField>
           )}
 
           {/* District */}
           {showField("district_id") && (
-          <div>
-            <Label>{t("admin.nav.district")}</Label>
+          <ValidatedField label={t("admin.nav.district")}>
             <Select value={effectiveDistrictId} onValueChange={(val) => { setDistrictId(val); setCityId(""); setZoneId(""); setPendingCity(""); setPendingZone(""); }}>
               <SelectTrigger className="input-validate w-full">
                 <SelectValue placeholder={t("common.select_item_placeholder", { item: t("admin.nav.district") })} />
@@ -1087,13 +1131,12 @@ export default function WardForm() {
                 {districtOptions.map((opt) => <SelectItem key={opt.value} value={opt.value}>{opt.label}</SelectItem>)}
               </SelectContent>
             </Select>
-          </div>
+          </ValidatedField>
           )}
 
           {/* City */}
           {showField("city_id") && (
-          <div>
-            <Label>{t("admin.nav.city")}</Label>
+          <ValidatedField label={t("admin.nav.city")}>
             <Select value={effectiveCityId} onValueChange={(val) => { setCityId(val); setZoneId(""); setPendingZone(""); setPanchayatId(""); setPendingPanchayat(""); }}>
               <SelectTrigger className="input-validate w-full">
                 <SelectValue placeholder={t("common.select_item_placeholder", { item: t("admin.nav.city") })} />
@@ -1102,14 +1145,13 @@ export default function WardForm() {
                 {cityOptions.map((opt) => <SelectItem key={opt.value} value={opt.value}>{opt.label}</SelectItem>)}
               </SelectContent>
             </Select>
-          </div>
+          </ValidatedField>
           )}
 
           {/* Zone — hidden when Panchayat is selected (siblings under City),
               and when the project has no zones */}
           {showField("zone_id") && showZone && !effectivePanchayatId && (
-          <div>
-            <Label>{t("admin.nav.zone")}</Label>
+          <ValidatedField label={t("admin.nav.zone")}>
             <Select
               value={effectiveZoneId}
               onValueChange={(val) => {
@@ -1125,14 +1167,13 @@ export default function WardForm() {
                 {zoneOptions.map((opt) => <SelectItem key={opt.value} value={opt.value}>{opt.label}</SelectItem>)}
               </SelectContent>
             </Select>
-          </div>
+          </ValidatedField>
           )}
 
           {/* Panchayat — hidden when Zone is selected (siblings under City),
               and when the project has no panchayats */}
           {showField("panchayat_id") && showPanchayat && !effectiveZoneId && (
-          <div>
-            <Label>{t("admin.nav.panchayat")}</Label>
+          <ValidatedField label={t("admin.nav.panchayat")}>
             <Select
               value={effectivePanchayatId}
               onValueChange={(val) => {
@@ -1148,22 +1189,33 @@ export default function WardForm() {
                 {panchayatOptions.map((opt) => <SelectItem key={opt.value} value={opt.value}>{opt.label}</SelectItem>)}
               </SelectContent>
             </Select>
-          </div>
+          </ValidatedField>
           )}
 
+      </FormSection>
+
+      <FormSection
+        index={3}
+        title={t("admin.ward_form.section_details")}
+        description={t("admin.ward_form.section_details_desc")}
+        columns={2}
+        hasError={Boolean(fieldErrors.ward_name)}
+      >
           {/* Ward Name */}
           {showField("ward_name") && (
-          <div>
-            <Label>{t("common.item_name", { item: t("admin.nav.ward") })} *</Label>
+          <ValidatedField
+            label={t("common.item_name", { item: t("admin.nav.ward") })}
+            required
+            error={fieldErrors.ward_name || undefined}
+            valid={!fieldErrors.ward_name && wardName.trim().length > 0}
+            shakeSignal={submitAttempts}
+          >
             <Input value={wardName} onChange={(e) => { setWardName(e.target.value); setFieldErrors((prev) => ({ ...prev, ward_name: "" })); }} placeholder={t("common.enter_item_name", { item: t("admin.nav.ward") })} required />
-            <FieldError message={fieldErrors.ward_name} />
-          </div>
+          </ValidatedField>
           )}
-
           {/* Active Status */}
           {showField("is_active") && (
-          <div>
-            <Label>{t("common.status")} *</Label>
+          <ValidatedField label={t("common.status")} required>
             <Select value={isActive ? "true" : "false"} onValueChange={(v) => setIsActive(v === "true")}>
               <SelectTrigger className="input-validate w-full">
                 <SelectValue placeholder={t("common.select_status")} />
@@ -1173,21 +1225,29 @@ export default function WardForm() {
                 <SelectItem value="false">{t("common.inactive")}</SelectItem>
               </SelectContent>
             </Select>
-          </div>
+          </ValidatedField>
           )}
 
           {/* Description */}
           {showField("description") && (
-          <div className="md:col-span-2">
-            <Label>{t("common.description")}</Label>
-            <textarea value={description} onChange={(e) => setDescription(e.target.value)} placeholder={t("common.description_optional")} className="w-full border rounded-md p-2 focus:ring focus:ring-green-200 outline-none" rows={3} />
-          </div>
+          <ValidatedField label={t("common.description")} full>
+            <textarea value={description} onChange={(e) => setDescription(e.target.value)} placeholder={t("common.description_optional")} className="w-full rounded-md border border-input bg-transparent p-2 text-sm outline-none transition-shadow focus:border-green-500 focus:ring-4 focus:ring-green-100 dark:focus:ring-green-500/20" rows={3} />
+          </ValidatedField>
           )}
 
+      </FormSection>
+
+      <FormSection
+        index={4}
+        title={t("admin.ward_form.section_boundary")}
+        description={t("admin.ward_form.section_boundary_desc")}
+        columns={1}
+        defaultOpen={boundaryPoints.length > 0}
+      >
           {/* Boundary Coordinates — geofence polygon points, connected in order */}
-          <div className="md:col-span-2">
-            <div className="flex items-center justify-between">
-              <Label>Boundary Coordinates</Label>
+          <div>
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs text-gray-500 dark:text-gray-400">{boundaryPoints.length} point(s)</p>
               <Button
                 type="button"
                 variant="outline"
@@ -1199,17 +1259,12 @@ export default function WardForm() {
                 + Add Point
               </Button>
             </div>
-            <p className="mt-1 text-xs text-gray-500">
-              Add points in order around the ward's edge — they connect into a
-              boundary polygon on the map. At least 3 points are needed for
-              the geofence to show.
-            </p>
             {boundaryPoints.length === 0 ? (
               <p className="mt-2 text-xs text-gray-400">No boundary points added yet.</p>
             ) : (
               <div className="mt-2 space-y-2">
                 {boundaryPoints.map((point, index) => (
-                  <div key={index} className="flex items-center gap-2">
+                  <div key={index} className="flex flex-wrap items-center gap-2 sm:flex-nowrap">
                     <span className="w-6 shrink-0 text-xs text-gray-400">{index + 1}.</span>
                     <Input
                       type="text"
@@ -1222,7 +1277,7 @@ export default function WardForm() {
                         );
                       }}
                       placeholder="Latitude"
-                      className="flex-1"
+                      className="min-w-0 flex-1"
                     />
                     <Input
                       type="text"
@@ -1235,7 +1290,7 @@ export default function WardForm() {
                         );
                       }}
                       placeholder="Longitude"
-                      className="flex-1"
+                      className="min-w-0 flex-1"
                     />
                     <Button
                       type="button"
@@ -1252,27 +1307,61 @@ export default function WardForm() {
               </div>
             )}
           </div>
-        </div>
+      </FormSection>
+    </div>
+  );
 
-        {/* BUTTONS */}
-        <div className="flex justify-end gap-3 mt-6">
-          <Button type="submit" disabled={isSubmitting}>
-            {isSubmitting
-              ? isEdit
-                ? t("common.updating")
-                : t("common.saving")
-              : isEdit
-                ? t("common.update")
-                : t("common.save")}
-          </Button>
+  const actions = (
+    <>
+      <Button type="button" variant="outline" onClick={closeForm} className="rounded-lg">
+        {t("common.cancel")}
+      </Button>
+      <Button type="submit" disabled={isSubmitting} className="rounded-lg">
+        {isSubmitting ? (
+          <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white" aria-hidden />
+        ) : (
+          <Check className="h-4 w-4" aria-hidden />
+        )}
+        {isSubmitting
+          ? isEdit
+            ? t("common.updating")
+            : t("common.saving")
+          : isEdit
+            ? t("common.update")
+            : t("common.save")}
+      </Button>
+    </>
+  );
 
-          <Button
-            type="button"
-            variant="destructive"
-            onClick={() => navigate(ENC_LIST_PATH, { state: { companyUniqueId, projectId: effectiveProjectId } })}
-          >
-            {t("common.cancel")}
-          </Button>
+  const title = isEdit
+    ? t("common.edit_item", { item: t("admin.nav.ward") })
+    : t("common.add_item", { item: t("admin.nav.ward") });
+
+  if (isDrawer) {
+    return (
+      <FormDrawer
+        open={open}
+        onOpenChange={(next) => {
+          if (!next) closeForm();
+        }}
+        title={title}
+        description={t("admin.ward_form.drawer_desc")}
+        width="lg"
+        onSubmit={handleSubmit}
+        footer={actions}
+      >
+        {sections}
+      </FormDrawer>
+    );
+  }
+
+  return (
+    <ComponentCard title={title}>
+      <form onSubmit={handleSubmit} noValidate>
+        {sections}
+        {/* Sticky on phones so Save is always reachable */}
+        <div className="sticky bottom-0 z-10 -mx-4 mt-5 flex flex-col-reverse gap-2 border-t border-gray-100 bg-white/95 px-4 py-3 backdrop-blur sm:static sm:mx-0 sm:flex-row sm:justify-end sm:border-0 sm:bg-transparent sm:px-0 sm:py-0 dark:border-white/10 dark:bg-transparent [&>*]:w-full sm:[&>*]:w-auto">
+          {actions}
         </div>
       </form>
     </ComponentCard>

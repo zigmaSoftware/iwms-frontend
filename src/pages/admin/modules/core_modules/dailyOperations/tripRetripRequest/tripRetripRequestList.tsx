@@ -1,11 +1,12 @@
 import type { RetripStatus, TripRetripRequestRecord } from "./types";
 import { RETRIP_STATUS_LABELS } from "./types";
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import Swal from "@/lib/notify";
 import { useTranslation } from "react-i18next";
-import { useLocation, useNavigate } from "react-router-dom";
+import { useLocation } from "react-router-dom";
+import { useFocusRecord } from "@/hooks/useFocusRecord";
+import { FocusRecordBanner } from "@/components/common/FocusRecordBanner";
 
-import { DataTable } from "@/components/common/SafeDataTable";
 import { Column } from "primereact/column";
 import { Button } from "primereact/button";
 import { InputTextarea } from "primereact/inputtextarea";
@@ -15,27 +16,47 @@ import type {
   DataTableSortEvent,
   SortOrder,
 } from "primereact/datatable";
+import { AlarmClock, CheckCircle2, Hourglass, ListTodo, RotateCcw, XCircle } from "lucide-react";
 
 import { api } from "@/api";
 import { retripRequestApi } from "@/helpers/admin";
 import { FilterBar } from "@/components/common/FilterBar";
 import { StackCell } from "@/components/common/TableCells";
 import { FilterSection } from "@/components/common/ListToolbar";
+import { FormSelect } from "@/components/common/FormSelect";
+import {
+  AddButton,
+  ColumnVisibilityMenu,
+  ExpandableDataTable,
+  ExportSlot,
+  PageHeader,
+  StatCard,
+  StatGrid,
+  StatusBadge,
+  useColumnVisibility,
+  type DetailField,
+  type StatusBadgeTone,
+} from "@/components/common/kit";
+import { ActionMenu, type ActionMenuItem } from "@/components/ui/ActionMenu";
 import { useCompanyProjectFilter } from "@/components/filters/useCompanyProjectFilter";
 import { useDraftFilter } from "@/components/filters/useDraftFilter";
 import { combineFilters } from "@/components/filters/useOptionFilter";
+import { Can } from "@/contexts/ScreenPermissionContext";
 import { useScreenAccess } from "@/contexts/screenPermission";
-import { getEncryptedRoute } from "@/utils/routeCache";
-import { createCrudRoutePaths } from "@/utils/routePaths";
+
+// "Raise Re-Trip Request" opens in a slide-over; loaded on first open only.
+const TripRetripRequestForm = lazy(() => import("./tripRetripRequestForm"));
 
 /* ── Badge helpers ─────────────────────────────────────────────── */
 
-const STATUS_STYLES: Record<RetripStatus, string> = {
-  Pending: "bg-yellow-100 text-yellow-800",
-  Approved: "bg-green-100 text-green-800",
-  Rejected: "bg-red-100 text-red-800",
-  Expired: "bg-gray-200 text-gray-700",
+const STATUS_TONES: Record<RetripStatus, StatusBadgeTone> = {
+  Pending: "warning",
+  Approved: "success",
+  Rejected: "danger",
+  Expired: "neutral",
 };
+
+const STATUS_CHOICES: RetripStatus[] = ["Pending", "Approved", "Rejected", "Expired"];
 
 const isPastDeadline = (row: TripRetripRequestRecord, now = Date.now()) =>
   row.status === "Pending" &&
@@ -52,13 +73,21 @@ const deadlineLabel = (row: TripRetripRequestRecord, now = Date.now()) => {
   return `Expires in ${Math.ceil(seconds / 60)} min`;
 };
 
-const StatusBadge = ({ value }: { value: RetripStatus }) => (
-  <span
-    className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold ${STATUS_STYLES[value] ?? "bg-gray-100 text-gray-600"}`}
-  >
+// A Pending request is awaiting a live decision — its dot pulses.
+const RetripStatusBadge = ({ value }: { value: RetripStatus }) => (
+  <StatusBadge tone={STATUS_TONES[value] ?? "neutral"} pulse={value === "Pending"}>
     {RETRIP_STATUS_LABELS[value] ?? value}
-  </span>
+  </StatusBadge>
 );
+
+const formatDateTime = (value: string | null | undefined) => {
+  if (!value) return null;
+  const date = new Date(value);
+  return Number.isNaN(date.getTime())
+    ? value
+    : date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+};
+
 
 type ApiError = { response?: { status?: number; data?: unknown } };
 
@@ -390,11 +419,7 @@ function RejectDialog({
 /* ── Main Component ─────────────────────────────────────────────── */
 export default function TripRetripRequestList() {
   const { t } = useTranslation();
-  const navigate = useNavigate();
-  const { canAdd, canEdit } = useScreenAccess();
-
-  const { encScheduleOperations, encTripRetripRequest } = getEncryptedRoute();
-  const { newPath } = createCrudRoutePaths(encScheduleOperations, encTripRetripRequest);
+  const { canEdit } = useScreenAccess();
 
   const [rawRows, setRawRows] = useState<TripRetripRequestRecord[]>([]);
   const [loading, setLoading] = useState(false);
@@ -407,9 +432,17 @@ export default function TripRetripRequestList() {
   const [rowsPerPage, setRowsPerPage] = useState(10);
   const requestIdRef = useRef(0);
   const [clock, setClock] = useState(() => Date.now());
+  // "Raise Re-Trip Request" drawer (create only). `key` bumps on every open
+  // so the form starts fresh; it stays mounted after closing so its
+  // slide-out can play.
+  const [formDrawer, setFormDrawer] = useState<{ open: boolean; key: number }>({ open: false, key: 0 });
+  const openFormDrawer = () => setFormDrawer((current) => ({ open: true, key: current.key + 1 }));
+  const closeFormDrawer = () => setFormDrawer((current) => ({ ...current, open: false }));
 
   const resetPage = () => setFirst(0);
   const location = useLocation();
+  // Opened from a notification: show just that re-trip request.
+  const { focusId, clearFocus } = useFocusRecord();
   const restoredState = location.state as {
     companyUniqueId?: string;
     projectId?: string;
@@ -451,9 +484,13 @@ export default function TripRetripRequestList() {
       const params: Record<string, string> = {};
       if (companyUniqueId) params.company_id = companyUniqueId;
       if (projectId) params.project_id = projectId;
-      if (searchTerm.trim()) params.search = searchTerm.trim();
+      if (focusId) {
+        params.unique_id = focusId;
+      } else {
+        if (searchTerm.trim()) params.search = searchTerm.trim();
+        if (statusFilter) params.status = statusFilter;
+      }
       if (ordering) params.ordering = ordering;
-      if (statusFilter) params.status = statusFilter;
 
       const response = await retripRequestApi.readAllwithPaginated(
         page,
@@ -502,6 +539,7 @@ export default function TripRetripRequestList() {
     searchTerm,
     ordering,
     statusFilter,
+    focusId,
     t,
   ]);
 
@@ -632,29 +670,32 @@ export default function TripRetripRequestList() {
   };
 
   /* ── Action column ──────────────────────────────────────────────── */
-  const actionTemplate = (row: TripRetripRequestRecord) => (
-    <div className="flex items-center justify-center gap-3">
-      {canEdit && row.status === "Pending" && !isPastDeadline(row, clock) && (
-        <button
-          title="Re-Trip (Approve)"
-          onClick={() => void openApproveDialog(row)}
-          disabled={isLoadingApproveDetail}
-          className="text-green-600 hover:text-green-800 transition-colors"
-        >
-          <i className="pi pi-check-circle" />
-        </button>
-      )}
-      {canEdit && row.status === "Pending" && !isPastDeadline(row, clock) && (
-        <button
-          title="Reject"
-          onClick={() => setRejectTarget(row)}
-          className="text-orange-500 hover:text-orange-700 transition-colors"
-        >
-          <i className="pi pi-times-circle" />
-        </button>
-      )}
-    </div>
-  );
+  // Same conditions as before (canEdit + Pending + inside the decision
+  // window), now as items in the row's ⋮ menu.
+  const actionTemplate = (row: TripRetripRequestRecord) => {
+    const actions: ActionMenuItem[] = [];
+    if (canEdit && row.status === "Pending" && !isPastDeadline(row, clock)) {
+      actions.push({
+        key: "approve",
+        label: t("admin.trip_retrip_request.approve", "Re-Trip (Approve)"),
+        icon: <CheckCircle2 />,
+        disabled: isLoadingApproveDetail,
+        onClick: () => void openApproveDialog(row),
+      });
+      actions.push({
+        key: "reject",
+        label: t("admin.trip_retrip_request.reject", "Reject"),
+        icon: <XCircle />,
+        variant: "destructive",
+        onClick: () => setRejectTarget(row),
+      });
+    }
+    return (
+      <div className="flex justify-center">
+        {actions.length > 0 ? <ActionMenu actions={actions} /> : <span className="text-gray-300">—</span>}
+      </div>
+    );
+  };
 
   /* ── Header ─────────────────────────────────────────────────────── */
   // Feeds the table's "Download Excel" button: "All data" is exported on the
@@ -673,64 +714,197 @@ export default function TripRetripRequestList() {
     <FilterBar
       searchValue={globalFilterValue}
       onSearchChange={setGlobalFilterValue}
-      searchPlaceholder="Search Re-Trip requests…"
+      searchPlaceholder={t("admin.trip_retrip_request.search", "Search Re-Trip requests…")}
     />
   );
 
+  // Status is a one-line dropdown; "All" (the placeholder row) maps to "".
   const statusField = (
-    <FilterSection label="Status">
-      <div role="radiogroup" aria-label="Status" className="flex flex-wrap gap-1.5">
-        {(["Pending", "Approved", "Rejected", "Expired", ""] as const).map((s) => (
-          <button
-            key={s || "all"}
-            type="button"
-            role="radio"
-            aria-checked={statusPart.draft.status === s}
-            onClick={() => statusPart.setField("status", s)}
-            className={`h-9 rounded-lg border px-3.5 text-sm font-medium transition-colors ${
-              statusPart.draft.status === s
-                ? "border-green-600 bg-green-50 text-green-800 dark:bg-green-950 dark:text-green-100"
-                : "border-gray-200 bg-white text-gray-600 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300"
-            }`}
-          >
-            {s || "All"}
-          </button>
-        ))}
-      </div>
+    <FilterSection label={t("common.status")}>
+      <FormSelect
+        value={statusPart.draft.status}
+        onChange={(value) => statusPart.setField("status", value)}
+        options={STATUS_CHOICES.map((s) => ({ value: s, label: RETRIP_STATUS_LABELS[s] }))}
+        placeholder={t("common.all", "All")}
+        searchable={false}
+      />
     </FilterSection>
   );
+
+  /* ── Toolbar: optional columns + Export slot in the page header ── */
+  const columnState = useColumnVisibility(
+    "trip_retrip_requests",
+    useMemo(
+      () => [
+        { key: "request", label: t("admin.trip_retrip_request.request", "Request"), locked: true },
+        { key: "location", label: t("admin.trip_retrip_request.location_vehicle", "Location & Vehicle") },
+        { key: "pending", label: t("admin.trip_retrip_request.pending_stops", "Pending stops") },
+        { key: "reason", label: t("admin.trip_retrip_request.reason", "Reason"), defaultVisible: false },
+        { key: "status", label: t("common.status"), locked: true },
+      ],
+      [t],
+    ),
+  );
+  const [exportSlot, setExportSlot] = useState<HTMLDivElement | null>(null);
+
+  const locationLines = (r: TripRetripRequestRecord) => [
+    { label: t("admin.trip_retrip_request.panchayat", "Panchayat"), value: r.panchayat_name },
+    { label: t("admin.trip_retrip_request.zone", "Zone"), value: r.zone_name },
+    { label: t("admin.trip_retrip_request.ward", "Ward"), value: r.ward_name },
+    !r.panchayat_name &&
+      !r.zone_name &&
+      !r.ward_name && { label: t("admin.trip_retrip_request.area", "Area"), value: r.area_name },
+  ];
+
+  /* ── Detail panel (fields not in the main row) ── */
+  const tripGroup = t("admin.trip_retrip_request.group_trip", "Trip");
+  const requestGroup = t("admin.trip_retrip_request.group_request", "Request");
+  const reviewGroup = t("admin.trip_retrip_request.group_review", "Review");
+  const hideLocation = columnState.isVisible("location");
+  const detailFields: DetailField<TripRetripRequestRecord>[] = [
+    { key: "trip", label: t("admin.trip_retrip_request.trip", "Trip"), group: tripGroup, value: (r) => r.assignment_unique_id },
+    { key: "trip_date", label: t("admin.trip_retrip_request.trip_date", "Trip date"), group: tripGroup, value: (r) => r.trip_date },
+    { key: "scheduled_time", label: t("admin.trip_retrip_request.scheduled_time", "Scheduled time"), group: tripGroup, value: (r) => r.scheduled_time?.slice(0, 5) },
+    { key: "assignment_status", label: t("admin.trip_retrip_request.trip_status", "Trip status"), group: tripGroup, value: (r) => r.assignment_status },
+    { key: "vehicle", label: t("admin.trip_retrip_request.vehicle", "Vehicle"), group: tripGroup, value: (r) => r.vehicle_no, hidden: hideLocation },
+    {
+      key: "collection_type",
+      label: t("admin.trip_retrip_request.type", "Type"),
+      group: tripGroup,
+      value: (r) => (r.collection_type ? <span className="capitalize">{r.collection_type}</span> : null),
+      hidden: hideLocation,
+    },
+    { key: "panchayat", label: t("admin.trip_retrip_request.panchayat", "Panchayat"), group: tripGroup, value: (r) => r.panchayat_name, hidden: hideLocation },
+    { key: "zone", label: t("admin.trip_retrip_request.zone", "Zone"), group: tripGroup, value: (r) => r.zone_name, hidden: hideLocation },
+    { key: "ward", label: t("admin.trip_retrip_request.ward", "Ward"), group: tripGroup, value: (r) => r.ward_name, hidden: hideLocation },
+    { key: "area", label: t("admin.trip_retrip_request.area", "Area"), group: tripGroup, value: (r) => r.area_name, hidden: hideLocation },
+    { key: "requested_by", label: t("admin.trip_retrip_request.requested_by", "Requested by"), group: requestGroup, value: (r) => r.requested_by_name },
+    { key: "created_at", label: t("admin.trip_retrip_request.requested_at", "Requested at"), group: requestGroup, value: (r) => formatDateTime(r.created_at) },
+    {
+      key: "pending_split",
+      label: t("admin.trip_retrip_request.pending_split", "Pending bins / households"),
+      group: requestGroup,
+      value: (r) => `${r.pending_bin_count} / ${r.pending_household_count}`,
+    },
+    {
+      key: "deadline",
+      label: t("admin.trip_retrip_request.decision_window", "Decision window"),
+      group: requestGroup,
+      value: (r) => {
+        const label = deadlineLabel(r, clock);
+        return label === "-" ? null : label;
+      },
+    },
+    { key: "expires_at", label: t("admin.trip_retrip_request.expires_at", "Expires at"), group: requestGroup, value: (r) => formatDateTime(r.expires_at) },
+    {
+      key: "reason_code",
+      label: t("admin.trip_retrip_request.reason_code", "Reason code"),
+      group: requestGroup,
+      value: (r) => r.reason_code_label,
+    },
+    {
+      key: "reason",
+      label: t("admin.trip_retrip_request.reason", "Reason"),
+      group: requestGroup,
+      full: true,
+      value: (r) => r.reason,
+      hidden: columnState.isVisible("reason"),
+    },
+    { key: "reviewed_by", label: t("admin.trip_retrip_request.reviewed_by", "Reviewed by"), group: reviewGroup, value: (r) => r.reviewed_by_name },
+    { key: "reviewed_at", label: t("admin.trip_retrip_request.reviewed_at", "Reviewed at"), group: reviewGroup, value: (r) => formatDateTime(r.reviewed_at) },
+    { key: "new_assignment", label: t("admin.trip_retrip_request.new_trip", "Replacement trip"), group: reviewGroup, value: (r) => r.new_assignment },
+    {
+      key: "review_remarks",
+      label: t("admin.trip_retrip_request.review_remarks", "Review remarks"),
+      group: reviewGroup,
+      full: true,
+      value: (r) => r.review_remarks,
+    },
+  ];
+
+  /* ── Stats (this page only — the list is server-paginated) ── */
+  const pendingOnPage = rawRows.filter((r) => r.status === "Pending").length;
+  const stopsOnPage = rawRows.reduce(
+    (sum, r) => sum + (r.pending_bin_count ?? 0) + (r.pending_household_count ?? 0),
+    0,
+  );
+  const urgentOnPage = rawRows.filter(
+    (r) =>
+      r.status === "Pending" &&
+      r.expires_at &&
+      new Date(r.expires_at).getTime() - clock <= 10 * 60 * 1000,
+  ).length;
 
   /* ════════════════════════════════════════════════════════════════
       RENDER
   ════════════════════════════════════════════════════════════════ */
   return (
-    <div className="p-3">
-      {/* Title row */}
-      <div className="mb-6 flex min-w-0 flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0 flex-1">
-          <h1 className="text-2xl font-semibold text-gray-800">
-            Re-Trip Requests
-          </h1>
-          <p className="text-sm text-gray-500">
-            Drivers asking to end a trip early with stops still remaining
-          </p>
-        </div>
-        <div className="flex items-center gap-3">
-          {canAdd && (
-            <Button
-              label="Raise Re-Trip Request"
-              icon="pi pi-plus"
-              className="p-button-success p-button-sm"
-              onClick={() => navigate(newPath, { state: { companyUniqueId, projectId } })}
-            />
-          )}
-        </div>
-      </div>
+    <div className="p-3 sm:p-4">
+      <PageHeader
+        title={t("admin.trip_retrip_request.title", "Re-Trip Requests")}
+        subtitle={t(
+          "admin.trip_retrip_request.subtitle",
+          "Drivers asking to end a trip early with stops still remaining",
+        )}
+        actions={
+          <>
+            <ExportSlot slotRef={setExportSlot} />
+            <Can action="add">
+              <AddButton
+                label={t("admin.trip_retrip_request.raise", "Raise Re-Trip Request")}
+                onClick={openFormDrawer}
+              />
+            </Can>
+          </>
+        }
+      />
 
-      {/* DataTable */}
-      <DataTable
+      <FocusRecordBanner recordId={focusId} onClear={clearFocus} />
+
+      <StatGrid>
+        <StatCard
+          index={0}
+          icon={RotateCcw}
+          tone="primary"
+          label={t("admin.trip_retrip_request.stat_total", "Requests")}
+          value={totalRecords}
+          loading={loading && totalRecords === 0}
+          trend={statusFilter ? RETRIP_STATUS_LABELS[statusFilter] : t("common.ui_kit.across_all_pages")}
+        />
+        <StatCard
+          index={1}
+          icon={Hourglass}
+          tone="amber"
+          label={RETRIP_STATUS_LABELS.Pending}
+          value={pendingOnPage}
+          loading={loading}
+          trend={t("common.ui_kit.on_this_page")}
+          trendTone={pendingOnPage > 0 ? "amber" : "neutral"}
+        />
+        <StatCard
+          index={2}
+          icon={AlarmClock}
+          tone="red"
+          label={t("admin.trip_retrip_request.stat_urgent", "Expiring within 10 min")}
+          value={urgentOnPage}
+          loading={loading}
+          trend={t("common.ui_kit.on_this_page")}
+          trendTone={urgentOnPage > 0 ? "red" : "neutral"}
+        />
+        <StatCard
+          index={3}
+          icon={ListTodo}
+          tone="blue"
+          label={t("admin.trip_retrip_request.pending_stops", "Pending stops")}
+          value={stopsOnPage}
+          loading={loading}
+          trend={t("common.ui_kit.on_this_page")}
+        />
+      </StatGrid>
+
+      <ExpandableDataTable<TripRetripRequestRecord>
         onServerExport={serverExport}
-        value={rawRows as unknown as Record<string, unknown>[]}
+        value={rawRows}
         dataKey="unique_id"
         lazy
         paginator
@@ -744,81 +918,86 @@ export default function TripRetripRequestList() {
         rowsPerPageOptions={[5, 10, 25, 50]}
         loading={loading}
         header={header}
-        filterPanel={combineFilters(companyProject, { ...statusPart, field: statusField })}
+        filterPanel={combineFilters(companyProject, {
+          ...statusPart,
+          // the default is applied before any commit captures a chip label
+          chips: statusPart.chips.map((chip) => ({
+            ...chip,
+            value: RETRIP_STATUS_LABELS[statusFilter as RetripStatus] ?? chip.value,
+          })),
+          field: statusField,
+        })}
         stripedRows
         showGridlines
-        fitWidth
         className="p-datatable-sm"
-        emptyMessage="No Re-Trip requests found."
+        emptyMessage={t("admin.trip_retrip_request.empty", "No Re-Trip requests found.")}
+        detailFields={detailFields}
+        documentsSlot={exportSlot}
+        toolbarExtras={<ColumnVisibilityMenu state={columnState} compact />}
+        onRefresh={() => loadRows(first / rowsPerPage + 1, rowsPerPage)}
       >
         <Column
           header={t("common.s_no")}
-          body={(_: unknown, { rowIndex }: { rowIndex: number }) => rowIndex + 1}
-          style={{ width: "4%" }}
+          body={(_: TripRetripRequestRecord, { rowIndex }: { rowIndex: number }) => rowIndex + 1}
+          style={{ width: "4.5rem" }}
         />
         <Column
           field="unique_id"
-          header="Request"
-          style={{ width: "20%" }}
+          header={t("admin.trip_retrip_request.request", "Request")}
           body={(r: TripRetripRequestRecord) => (
             <StackCell
-              primary={r.unique_id}
+              primary={<span className="font-semibold">{r.unique_id}</span>}
               lines={[
-                { label: "Trip", value: r.assignment_unique_id },
+                { label: t("admin.trip_retrip_request.trip", "Trip"), value: r.assignment_unique_id },
                 { icon: "pi-calendar", value: r.trip_date },
-                { icon: "pi-user", value: r.requested_by_name, title: "Requested By" },
+                { icon: "pi-user", value: r.requested_by_name, title: t("admin.trip_retrip_request.requested_by", "Requested by") },
               ]}
             />
           )}
         />
-        <Column
-          field="area_name"
-          header="Location & Vehicle"
-          style={{ width: "18%" }}
-          body={(r: TripRetripRequestRecord) => (
-            <StackCell
-              lines={[
-                { label: "Panchayat", value: r.panchayat_name },
-                { label: "Zone", value: r.zone_name },
-                { label: "Ward", value: r.ward_name },
-                !r.panchayat_name &&
-                  !r.zone_name &&
-                  !r.ward_name && { label: "Area", value: r.area_name },
-                { label: "Vehicle", value: r.vehicle_no },
-                r.collection_type && {
-                  label: "Type",
-                  value: (
-                    <span className="inline-flex items-center rounded-full bg-gray-100 px-2.5 py-0.5 text-xs font-medium text-gray-700 capitalize">
-                      {r.collection_type}
-                    </span>
-                  ),
-                },
-              ]}
-            />
-          )}
-        />
-        <Column
-          header="Pending Stops"
-          style={{ width: "9%" }}
-          body={(r: TripRetripRequestRecord) => (
-            <span className="font-semibold text-amber-700">
-              {r.pending_bin_count + r.pending_household_count}
-            </span>
-          )}
-        />
-        <Column
-          field="reason"
-          header="Reason"
-          style={{ width: "27%" }}
-          body={(r: TripRetripRequestRecord) => (
-            <span className="wrap-break-word text-xs text-gray-700">{r.reason}</span>
-          )}
-        />
+        {columnState.isVisible("location") && (
+          <Column
+            field="area_name"
+            header={t("admin.trip_retrip_request.location_vehicle", "Location & Vehicle")}
+            body={(r: TripRetripRequestRecord) => (
+              <StackCell
+                lines={[
+                  ...locationLines(r),
+                  { label: t("admin.trip_retrip_request.vehicle", "Vehicle"), value: r.vehicle_no },
+                  r.collection_type && {
+                    label: t("admin.trip_retrip_request.type", "Type"),
+                    value: <span className="capitalize">{r.collection_type}</span>,
+                  },
+                ]}
+              />
+            )}
+          />
+        )}
+        {columnState.isVisible("pending") && (
+          <Column
+            header={t("admin.trip_retrip_request.pending_stops", "Pending stops")}
+            style={{ width: "8rem" }}
+            body={(r: TripRetripRequestRecord) => (
+              <span className="font-semibold text-amber-700 dark:text-amber-300">
+                {r.pending_bin_count + r.pending_household_count}
+              </span>
+            )}
+          />
+        )}
+        {columnState.isVisible("reason") && (
+          <Column
+            field="reason"
+            header={t("admin.trip_retrip_request.reason", "Reason")}
+            body={(r: TripRetripRequestRecord) => (
+              <span className="wrap-break-word text-xs text-gray-700 dark:text-gray-300">{r.reason}</span>
+            )}
+          />
+        )}
         <Column
           field="status"
-          header="Status"
+          header={t("common.status")}
           sortable
-          style={{ width: "14%" }}
+          style={{ width: "10rem" }}
           body={(r: TripRetripRequestRecord) => {
             const label = deadlineLabel(r, clock);
             const urgent =
@@ -827,19 +1006,19 @@ export default function TripRetripRequestList() {
               new Date(r.expires_at).getTime() - clock <= 10 * 60 * 1000;
             return (
               <StackCell
-                primary={<StatusBadge value={r.status} />}
+                primary={<RetripStatusBadge value={r.status} />}
                 lines={[
                   {
-                    title: "Decision Window",
+                    title: t("admin.trip_retrip_request.decision_window", "Decision window"),
                     icon: "pi-stopwatch",
                     value: label !== "-" && (
                       <span
                         className={`text-xs font-semibold ${
                           label === "Expired"
-                            ? "text-red-700"
+                            ? "text-red-700 dark:text-red-400"
                             : urgent
-                              ? "text-orange-700"
-                              : "text-gray-600"
+                              ? "text-amber-700 dark:text-amber-300"
+                              : "text-gray-600 dark:text-gray-400"
                         }`}
                       >
                         {label}
@@ -854,9 +1033,9 @@ export default function TripRetripRequestList() {
         <Column
           header={t("common.actions")}
           body={actionTemplate}
-          style={{ width: "8%" }}
+          style={{ width: "6.5rem", textAlign: "center" }}
         />
-      </DataTable>
+      </ExpandableDataTable>
 
       {/* Approve Dialog */}
       {approveTarget && (
@@ -876,6 +1055,23 @@ export default function TripRetripRequestList() {
           onConfirm={handleRejectConfirm}
           isLoading={isRejecting}
         />
+      )}
+
+      {formDrawer.key > 0 && (
+        <Suspense fallback={null}>
+          <TripRetripRequestForm
+            key={formDrawer.key}
+            variant="drawer"
+            open={formDrawer.open}
+            initialCompanyId={companyUniqueId}
+            initialProjectId={projectId}
+            onCancel={closeFormDrawer}
+            onSaved={() => {
+              closeFormDrawer();
+              void loadRows(first / rowsPerPage + 1, rowsPerPage);
+            }}
+          />
+        </Suspense>
       )}
     </div>
   );

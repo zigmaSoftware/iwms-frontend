@@ -1,33 +1,46 @@
 import type { BinCERecord } from "./types";
 import type { TableFilters } from "./types";
-import { createCrudRoutePaths } from "@/utils/routePaths";
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { useLocation } from "react-router-dom";
 import Swal from "@/lib/notify";
 import { useTranslation } from "react-i18next";
-import { DataTable } from "@/components/common/SafeDataTable";
 import type { DataTableFilterEvent } from "@/components/common/SafeDataTable";
 import { Column } from "primereact/column";
-import { Button } from "primereact/button";
 import { FilterMatchMode } from "primereact/api";
 import { ActionMenu } from "@/components/ui/ActionMenu";
 import { binCollectionEventApi } from "@/helpers/admin";
-import { KpiCard } from "../dailyTripLog/tripLogDisplay";
 import { formatKg } from "../dailyTripLog/tripLogSummary";
-import { getEncryptedRoute } from "@/utils/routeCache";
 import { FilterBar } from "@/components/common/FilterBar";
 import { locationColumn } from "@/components/common/LocationColumn";
 import { StackCell } from "@/components/common/TableCells";
+import { EvidenceImagePreview } from "@/components/common/EvidenceImagePreview";
 import { FilterSection } from "@/components/common/ListToolbar";
 import { useCompanyProjectFilter } from "@/components/filters/useCompanyProjectFilter";
 import { useDraftFilter } from "@/components/filters/useDraftFilter";
 import { combineFilters, useOptionFilter } from "@/components/filters/useOptionFilter";
 import { downloadRecordsPdf } from "@/utils/exportPdf";
-import { formatCollectionTime } from "@/utils/formatTime";
+import { formatTimeOnly } from "@/utils/formatTime";
 import { wasteTypeColorClass } from "@/utils/wasteTypeColors";
-import { EvidenceImagePreview } from "@/components/common/EvidenceImagePreview";
 import { useScreenAccess } from "@/contexts/screenPermission";
+import { confirmDeleteWithReason, withDeleteReason } from "@/utils/deleteReason";
+import {
+  AddButton,
+  ColumnVisibilityMenu,
+  ExpandableDataTable,
+  ExportSlot,
+  PageHeader,
+  StatCard,
+  StatGrid,
+  StatusBadge,
+  useColumnVisibility,
+  type DetailField,
+  type StatusBadgeTone,
+} from "@/components/common/kit";
+import { CalendarCheck, CircleX, ListChecks, Scale } from "lucide-react";
+
+// Add/Edit open in a slide-over; loaded on first open only.
+const BinCollectionEventForm = lazy(() => import("./binCollectionEventForm"));
 
 const extractError = (error: unknown): string | null => {
   const data = (error as any)?.response?.data;
@@ -43,6 +56,7 @@ const extractError = (error: unknown): string | null => {
 };
 
 const BreakdownCell = ({ row }: { row: BinCERecord }) => {
+  const { t } = useTranslation();
   const bd = row.breakdown_info;
   if (!bd) return <span className="text-xs text-gray-300">—</span>;
 
@@ -60,18 +74,22 @@ const BreakdownCell = ({ row }: { row: BinCERecord }) => {
               : "bg-red-100 text-red-700"
         }`}
       >
-        {isApproved ? "✓ Replaced" : isPending ? "⚠ Pending" : "✕ Rejected"}
+        {isApproved
+          ? `✓ ${t("admin.bin_collection_event.breakdown_replaced")}`
+          : isPending
+            ? `⚠ ${t("admin.bin_collection_event.breakdown_pending")}`
+            : `✕ ${t("admin.bin_collection_event.breakdown_rejected")}`}
       </span>
       {isApproved && bd.replacement_vehicle_no && (
         <div className="text-[10px] text-gray-600 leading-tight">
-          <span className="font-medium">Veh:</span> {bd.replacement_vehicle_no}
+          <span className="font-medium">{t("admin.bin_collection_event.abbr_vehicle")}:</span> {bd.replacement_vehicle_no}
         </div>
       )}
       {isApproved && (bd.replacement_driver || bd.replacement_operator) && (
         <div className="text-[10px] text-gray-600 leading-tight">
           {bd.replacement_driver && (
             <span>
-              <span className="font-medium">Drv:</span> {bd.replacement_driver}
+              <span className="font-medium">{t("admin.bin_collection_event.abbr_driver")}:</span> {bd.replacement_driver}
             </span>
           )}
           {bd.replacement_driver && bd.replacement_operator && (
@@ -79,7 +97,7 @@ const BreakdownCell = ({ row }: { row: BinCERecord }) => {
           )}
           {bd.replacement_operator && (
             <span>
-              <span className="font-medium">Opr:</span>{" "}
+              <span className="font-medium">{t("admin.bin_collection_event.abbr_operator")}:</span>{" "}
               {bd.replacement_operator}
             </span>
           )}
@@ -98,33 +116,35 @@ const formatDate = (val?: string) => {
   });
 };
 
-// A5: BinCollectionEvent.STATUS_CHOICES.
-const STATUS_OPTIONS = [
-  { value: "Collected", label: "Collected" },
-  { value: "Not Collected", label: "Not Collected" },
-  { value: "Collect Later", label: "Collect Later" },
-];
+// A5: BinCollectionEvent.STATUS_CHOICES (values are API enums; labels translated at render).
+const STATUS_VALUES = ["Collected", "Not Collected", "Collect Later"] as const;
 
-const STATUS_STYLES: Record<string, string> = {
-  Collected: "bg-green-100 text-green-800",
-  "Not Collected": "bg-red-100 text-red-800",
-  "Collect Later": "bg-amber-100 text-amber-800",
+const statusLabelKey = (value: string) =>
+  `admin.bin_collection_event.status_values.${value.toLowerCase().replace(/\s+/g, "_")}`;
+
+const STATUS_TONES: Record<string, StatusBadgeTone> = {
+  Collected: "success",
+  "Not Collected": "danger",
+  "Collect Later": "warning",
 };
 
-const StatusBadge = ({ value }: { value?: string }) => (
-  <span
-    className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold ${STATUS_STYLES[value ?? ""] ?? "bg-gray-100 text-gray-600"}`}
-  >
-    {value ?? "Collected"}
-  </span>
-);
+const CollectionStatus = ({ value }: { value?: string }) => {
+  const { t } = useTranslation();
+  const status = value ?? "Collected";
+  return (
+    <StatusBadge tone={STATUS_TONES[status] ?? "neutral"} pulse={status === "Collect Later"}>
+      {t(statusLabelKey(status), { defaultValue: status })}
+    </StatusBadge>
+  );
+};
 
 const today = new Date().toISOString().split("T")[0];
 
+const N = "admin.bin_collection_event.";
+
 export default function BinCollectionEventList() {
   const { t } = useTranslation();
-  const navigate = useNavigate();
-  const { canAdd } = useScreenAccess();
+  const { canAdd, canEdit } = useScreenAccess();
 
   const location = useLocation();
   const restoredState = location.state as {
@@ -139,26 +159,24 @@ export default function BinCollectionEventList() {
   const { companies, isSuperAdmin } = companyProject.selection;
   const datePart = useDraftFilter({
     empty: { collection_date: "" },
-    chips: { collection_date: { label: "Date" } },
+    chips: { collection_date: { label: t("common.date") } },
   });
+  const statusOptions = useMemo(
+    () =>
+      STATUS_VALUES.map((value) => ({
+        value,
+        label: t(statusLabelKey(value), { defaultValue: value }),
+      })),
+    [t],
+  );
   // A5: viewset supports ward_id/zone_id/status query-param filters.
   const statusPart = useOptionFilter({
     param: "status",
-    label: "Status",
-    options: STATUS_OPTIONS,
+    label: t("common.status"),
+    options: statusOptions,
   });
   const dateFilter = datePart.applied.collection_date;
   const statusFilter = statusPart.value;
-
-  const { encScheduleOperations, encBinCollectionEvent } = getEncryptedRoute();
-  const { newPath: NEW_PATH } = createCrudRoutePaths(
-    encScheduleOperations,
-    encBinCollectionEvent,
-  );
-  const { editPath: VIEW_PATH } = createCrudRoutePaths(
-    encScheduleOperations,
-    encBinCollectionEvent,
-  );
 
   const [records, setRecords] = useState<BinCERecord[]>([]);
   const [loading, setLoading] = useState(false);
@@ -287,18 +305,20 @@ export default function BinCollectionEventList() {
 
   const buildExportRows = () =>
     filteredRows.map((r) => ({
-      "Trip Plan": r._trip_plan,
-      "Collection Point": r._collection_point,
-      PLB: r._panchayat,
-      Ward: r._ward,
-      Zone: r._zone,
-      Bin: r._bin,
-      "Waste Type": r._waste_type,
-      Vehicle: r._vehicle,
-      "Weight (kg)": r.collected_weight_kg ?? "-",
-      "Collection Date": r.collection_date,
-      "Collection Time": formatCollectionTime(r.created_at),
-      Status: r.status ?? "Collected",
+      [t(`${N}trip_plan`)]: r._trip_plan,
+      [t(`${N}collection_point`)]: r._collection_point,
+      [t(`${N}plb`)]: r._panchayat,
+      [t("common.ward")]: r._ward,
+      [t("common.zone")]: r._zone,
+      [t(`${N}bin`)]: r._bin,
+      [t("common.waste_type")]: r._waste_type,
+      [t("common.vehicle")]: r._vehicle,
+      [t(`${N}weight_kg`)]: r.collected_weight_kg ?? "-",
+      [t(`${N}collection_date`)]: r.collection_date,
+      [t(`${N}collection_time`)]: formatTimeOnly(r.collection_time),
+      [t("common.status")]: t(statusLabelKey(r.status ?? "Collected"), {
+        defaultValue: r.status ?? "Collected",
+      }),
     }));
 
   const handleDownloadPdf = async () => {
@@ -306,13 +326,13 @@ export default function BinCollectionEventList() {
     if (exportRows.length === 0) {
       Swal.fire({
         icon: "warning",
-        title: "No records",
-        text: "There are no secondary bin collection events to export.",
+        title: t(`${N}no_records_title`),
+        text: t(`${N}no_records_export`),
       });
       return;
     }
     await downloadRecordsPdf({
-      title: "Secondary Bin Collection Events",
+      title: t(`${N}title`),
       filename: "secondary_bin_collection_events.pdf",
       rows: exportRows,
       columns: Object.keys(exportRows[0]).map((key) => ({ key, label: key })),
@@ -320,13 +340,15 @@ export default function BinCollectionEventList() {
   };
 
   /* ── summary stats — computed from filtered rows only ── */
-  const { dailyWeight, dailyCount, overallWeight, totalRecords } = useMemo(() => {
+  const { dailyWeight, dailyCount, overallWeight, totalRecords, notCollected } = useMemo(() => {
     let daily = 0;
     let dailyEvents = 0;
     let overall = 0;
+    let missed = 0;
     filteredRows.forEach((r) => {
       const w = Number(r.collected_weight_kg ?? 0);
       overall += w;
+      if (r.status === "Not Collected") missed += 1;
       if (r.collection_date === today) {
         daily += w;
         dailyEvents += 1;
@@ -337,88 +359,154 @@ export default function BinCollectionEventList() {
       dailyCount: dailyEvents,
       overallWeight: overall,
       totalRecords: filteredRows.length,
+      notCollected: missed,
     };
   }, [filteredRows]);
 
   const dateField = (
-    <FilterSection label="Collection date">
+    <FilterSection label={t(`${N}collection_date`)}>
       <input
         type="date"
         value={datePart.draft.collection_date}
         onChange={(e) => datePart.setField("collection_date", e.target.value)}
-        className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
-        aria-label="Collection date"
+        className="h-9 w-full rounded-lg border border-input bg-background px-3 text-[13px]"
+        aria-label={t(`${N}collection_date`)}
       />
     </FilterSection>
   );
 
-  const renderHeader = (actions: ReactNode) => (
-    <div className="space-y-4">
-      <div>
-        <h1 className="text-2xl font-semibold text-gray-800">
-          Secondary Bin Collection Events
-        </h1>
-        <p className="text-sm text-gray-500">
-          Scan audit log — one record per operator bin scan
-        </p>
-      </div>
+  // ── Add/Edit drawer ───────────────────────────────────────────────────────
+  // `key` bumps on every open so the form starts fresh; the form stays
+  // mounted after closing so its slide-out can play.
+  const [formDrawer, setFormDrawer] = useState<{ open: boolean; id: string | null; key: number }>({
+    open: false,
+    id: null,
+    key: 0,
+  });
+  const openFormDrawer = (id: string | null) =>
+    setFormDrawer((current) => ({ open: true, id, key: current.key + 1 }));
+  const closeFormDrawer = () => setFormDrawer((current) => ({ ...current, open: false }));
 
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <KpiCard
-          icon="pi pi-box"
-          tone="bg-emerald-50 text-emerald-600"
-          label="Overall weight"
-          value={formatKg(overallWeight)}
-          hint={`${totalRecords.toLocaleString()} collections`}
-        />
-        <KpiCard
-          icon="pi pi-calendar"
-          tone="bg-cyan-50 text-cyan-600"
-          label="Today's weight"
-          value={formatKg(dailyWeight)}
-          hint={`${dailyCount.toLocaleString()} collections today`}
-        />
-      </div>
-
-      {/* Global search + Add button + Filters / Documents */}
-      <FilterBar
-        searchValue={globalFilterValue}
-        onSearchChange={(value) => {
-          setGlobalFilterValue(value);
-          setFilters((f) => ({
-            ...f,
-            global: { value, matchMode: FilterMatchMode.CONTAINS },
-          }));
-        }}
-        searchPlaceholder={t("common.search_placeholder")}
-        trailing={
-          <div className="flex flex-wrap items-center gap-2">
-            {canAdd && (
-              <Button
-                label="Add Secondary Bin Collection Event"
-                icon="pi pi-plus"
-                className="p-button-success p-button-sm"
-                onClick={() =>
-                  navigate(NEW_PATH, { state: { companyUniqueId, projectId } })
-                }
-              />
-            )}
-            {actions}
-          </div>
-        }
-      />
-    </div>
+  // ── Toolbar: optional columns + Export slot in the page header ────────────
+  const columnState = useColumnVisibility(
+    "bin-collection-events",
+    useMemo(
+      () => [
+        { key: "_trip_plan", label: t(`${N}trip_plan`), locked: true },
+        { key: "location", label: t("common.location") },
+        { key: "_vehicle", label: t("common.vehicle") },
+        { key: "status", label: t("common.status"), locked: true },
+        { key: "_photos", label: t(`${N}photos`) },
+      ],
+      [t],
+    ),
   );
+  const [exportSlot, setExportSlot] = useState<HTMLDivElement | null>(null);
+
+  type Row = (typeof rows)[number];
+  // status_evidence_image is the bin's "before" photo; after_image the emptied bin.
+  const renderBeforeAfter = (row: Row) => {
+    const photos = [
+      { url: row.status_evidence_image_url, label: t("admin.daily_trip_log.before") },
+      { url: row.status === "Collected" ? row.after_image_url : null, label: t("admin.daily_trip_log.after") },
+    ].filter((photo) => Boolean(photo.url));
+    if (photos.length === 0) return <span className="text-xs text-gray-400">-</span>;
+    return (
+      <div className="flex flex-nowrap items-start gap-1.5">
+        {photos.map((photo) => (
+          <div key={photo.label} className="flex flex-col items-center gap-0.5">
+            <EvidenceImagePreview url={photo.url} label={`${photo.label} - ${row.unique_id ?? ""}`} />
+            <span className="text-[10px] leading-none text-gray-500">{photo.label}</span>
+          </div>
+        ))}
+      </div>
+    );
+  };
+  const detailFields: DetailField<Row>[] = [
+    { key: "bin", label: t(`${N}bin`), value: (row) => row._bin },
+    { key: "plb", label: t("common.panchayat"), value: (row) => String(row._panchayat), hidden: columnState.isVisible("location") },
+    { key: "zone", label: t("common.zone"), value: (row) => String(row._zone), hidden: columnState.isVisible("location") },
+    { key: "ward", label: t("common.ward"), value: (row) => String(row._ward), hidden: columnState.isVisible("location") },
+    {
+      key: "vehicle",
+      label: t("common.vehicle"),
+      value: (row) => (
+        <div className="space-y-1">
+          <div>{row._vehicle}</div>
+          {row.breakdown_info ? <BreakdownCell row={row} /> : null}
+        </div>
+      ),
+      hidden: columnState.isVisible("_vehicle"),
+    },
+    {
+      key: "photos",
+      label: t(`${N}photos`),
+      value: (row) => renderBeforeAfter(row),
+      hidden: columnState.isVisible("_photos"),
+    },
+  ];
 
   return (
-    <div className="p-3">
-      <DataTable
+    <div className="p-3 sm:p-4">
+      <PageHeader
+        title={t(`${N}title`)}
+        subtitle={t(`${N}subtitle`)}
+        actions={
+          <>
+            <ExportSlot slotRef={setExportSlot} />
+            {canAdd && <AddButton label={t(`${N}add_button`)} onClick={() => openFormDrawer(null)} />}
+          </>
+        }
+      />
+
+      <StatGrid>
+        <StatCard
+          index={0}
+          icon={Scale}
+          tone="primary"
+          label={t(`${N}kpi_overall_weight`)}
+          value={formatKg(overallWeight)}
+          loading={loading && rows.length === 0}
+          trend={t(`${N}kpi_overall_hint`, { count: totalRecords, formattedCount: totalRecords.toLocaleString() })}
+        />
+        <StatCard
+          index={1}
+          icon={CalendarCheck}
+          tone="blue"
+          label={t(`${N}kpi_today_weight`)}
+          value={formatKg(dailyWeight)}
+          loading={loading && rows.length === 0}
+          trend={t(`${N}kpi_today_hint`, { count: dailyCount, formattedCount: dailyCount.toLocaleString() })}
+        />
+        <StatCard
+          index={2}
+          icon={ListChecks}
+          tone="secondary"
+          label={t(`${N}stat_events`, "Collection events")}
+          value={totalRecords}
+          loading={loading && rows.length === 0}
+          trend={t(`${N}stat_events_hint`, "Matching the current filters")}
+        />
+        <StatCard
+          index={3}
+          icon={CircleX}
+          tone="red"
+          label={t(statusLabelKey("Not Collected"), { defaultValue: "Not Collected" })}
+          value={notCollected}
+          loading={loading && rows.length === 0}
+          trend={notCollected > 0 ? t(`${N}stat_review`, "Review needed") : t(`${N}stat_all_clear`, "All clear")}
+          trendTone={notCollected > 0 ? "red" : "neutral"}
+        />
+      </StatGrid>
+
+      <ExpandableDataTable<Row>
         loadExportRows={async () => buildExportRows()}
         onPdfRequest={handleDownloadPdf}
         value={rows}
         dataKey="unique_id"
         paginator
         rows={10}
+        rowsPerPageOptions={[5, 10, 25, 50]}
         loading={loading}
         filters={filters}
         onFilter={(e: DataTableFilterEvent) =>
@@ -434,56 +522,67 @@ export default function BinCollectionEventList() {
           "_zone",
           "collection_date",
         ]}
-        renderHeaderWithActions={renderHeader}
+        header={
+          <FilterBar
+            searchValue={globalFilterValue}
+            onSearchChange={(value) => {
+              setGlobalFilterValue(value);
+              setFilters((f) => ({
+                ...f,
+                global: { value, matchMode: FilterMatchMode.CONTAINS },
+              }));
+            }}
+            searchPlaceholder={t("common.search_placeholder")}
+          />
+        }
         filterPanel={combineFilters(
           companyProject,
           { ...datePart, field: dateField },
           statusPart,
         )}
         exportable={false}
+        documentsSlot={exportSlot}
+        toolbarExtras={<ColumnVisibilityMenu state={columnState} compact />}
+        onRefresh={loadRecords}
+        detailFields={detailFields}
         stripedRows
         showGridlines
-        fitWidth
         className="p-datatable-sm"
-        emptyMessage="No secondary bin collection events found"
+        emptyMessage={t(`${N}empty_message`)}
       >
         <Column
           header={t("common.s_no")}
           body={(_, { rowIndex }) => rowIndex + 1}
-          style={{ width: "4%" }}
+          style={{ width: "4.5rem" }}
         />
         <Column
           field="_trip_plan"
-          header="Trip Plan"
-          filter
-          showFilterMatchModes={false}
-          style={{ width: "22%" }}
-          body={(row: (typeof rows)[number]) => (
+          header={t(`${N}trip_plan`)}
+          style={{ width: "17%", minWidth: "12rem" }}
+          body={(row: Row) => (
             <StackCell
-              primary={row._trip_plan}
+              primary={<span className="font-semibold">{row._trip_plan}</span>}
               lines={[
-                { icon: "pi-map-marker", value: row._collection_point, title: "Collection Point" },
-                { label: "Bin", value: row._bin },
+                { icon: "pi-map-marker", value: row._collection_point, title: t(`${N}collection_point`) },
               ]}
             />
           )}
         />
-        {locationColumn<(typeof rows)[number]>({
-          header: "Location",
-          style: { width: "14%" },
-          levels: [
-            { label: "Panchayat", value: (row) => String(row._panchayat) },
-            { label: "Zone", value: (row) => String(row._zone) },
-            { label: "Ward", value: (row) => String(row._ward) },
-          ],
-        })}
+        {columnState.isVisible("location") &&
+          locationColumn<Row>({
+            header: t("common.location"),
+            style: { width: "13%" },
+            levels: [
+              { label: t("common.panchayat"), value: (row) => String(row._panchayat) },
+              { label: t("common.zone"), value: (row) => String(row._zone) },
+              { label: t("common.ward"), value: (row) => String(row._ward) },
+            ],
+          })}
         <Column
           field="_waste_type"
-          header="Waste Type"
-          filter
-          showFilterMatchModes={false}
-          style={{ width: "11%" }}
-          body={(row: BinCERecord & { _waste_type?: string }) => (
+          header={t("common.waste_type")}
+          style={{ width: "10%" }}
+          body={(row: Row) => (
             <span
               className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold ${wasteTypeColorClass(row._waste_type)}`}
             >
@@ -491,70 +590,106 @@ export default function BinCollectionEventList() {
             </span>
           )}
         />
-        <Column
-          field="_vehicle"
-          header="Vehicle"
-          style={{ width: "18%" }}
-          body={(row: (typeof rows)[number]) => (
-            <StackCell
-              primary={row._vehicle}
-              lines={[row.breakdown_info ? <BreakdownCell row={row} /> : null]}
-            />
-          )}
-        />
+        {columnState.isVisible("_vehicle") && (
+          <Column
+            field="_vehicle"
+            header={t("common.vehicle")}
+            style={{ width: "11%" }}
+            body={(row: Row) => (
+              <StackCell
+                primary={row._vehicle}
+                lines={[row.breakdown_info ? <BreakdownCell row={row} /> : null]}
+              />
+            )}
+          />
+        )}
         <Column
           field="collection_date"
-          header="Collected"
-          filter
-          showFilterMatchModes={false}
-          style={{ width: "13%" }}
-          body={(row: BinCERecord) => (
+          header={t(`${N}collected_on`)}
+          sortable
+          style={{ width: "11%" }}
+          body={(row: Row) => (
             <StackCell
               primary={formatDate(row.collection_date)}
               lines={[
-                { icon: "pi-clock", value: formatCollectionTime(row.created_at) },
-                { label: "Weight (kg)", value: row.collected_weight_kg },
+                { icon: "pi-clock", value: formatTimeOnly(row.collection_time) },
               ]}
             />
           )}
+        />
+        <Column
+          field="collected_weight_kg"
+          header={t(`${N}weight_kg`)}
+          style={{ width: "10%" }}
+          body={(row: Row) =>
+            row.collected_weight_kg != null && row.collected_weight_kg !== ""
+              ? formatKg(Number(row.collected_weight_kg))
+              : "-"
+          }
         />
         <Column
           field="status"
-          header="Status"
-          filter
-          showFilterMatchModes={false}
-          style={{ width: "12%" }}
-          body={(row: BinCERecord) => (
-            <StackCell
-              primary={<StatusBadge value={row.status} />}
-              lines={[
-                row.status_evidence_image_url ? (
-                  <EvidenceImagePreview
-                    url={row.status_evidence_image_url}
-                    label={`Bin status evidence ${row.unique_id ?? ""}`}
-                  />
-                ) : null,
-              ]}
-            />
-          )}
+          header={t("common.status")}
+          style={{ width: "10%" }}
+          body={(row: Row) => <CollectionStatus value={row.status} />}
         />
+        {columnState.isVisible("_photos") && (
+          <Column
+            header={t(`${N}photos`)}
+            style={{ width: "8.5rem", minWidth: "8.5rem" }}
+            body={(row: Row) => renderBeforeAfter(row)}
+          />
+        )}
         <Column
           header={t("common.actions")}
-          style={{ width: "6%" }}
-          body={(row: BinCERecord) => (
+          style={{ width: "6rem" }}
+          body={(row: Row) => (
             <div className="flex justify-center">
               <ActionMenu
-                editLabel="View"
-                onEdit={() =>
-                  navigate(VIEW_PATH(row.unique_id ?? ""), {
-                    state: { companyUniqueId, projectId },
-                  })
-                }
+                onEdit={canEdit ? () => openFormDrawer(row.unique_id ?? null) : undefined}
+                onDelete={canEdit ? async () => {
+                  const reason = await confirmDeleteWithReason();
+                  if (reason === null) return;
+                  try {
+                    await binCollectionEventApi.delete(row.unique_id ?? "", withDeleteReason(reason));
+                    Swal.fire({
+                      icon: "success",
+                      title: t("common.deleted_success"),
+                      timer: 1500,
+                      showConfirmButton: false,
+                    });
+                    loadRecords();
+                  } catch (err) {
+                    Swal.fire({
+                      icon: "error",
+                      title: t("common.delete_failed"),
+                      text: extractError(err) ?? t("common.delete_failed"),
+                    });
+                  }
+                } : undefined}
               />
             </div>
           )}
         />
-      </DataTable>
+      </ExpandableDataTable>
+
+      {formDrawer.key > 0 && (
+        <Suspense fallback={null}>
+          <BinCollectionEventForm
+            key={formDrawer.key}
+            variant="drawer"
+            open={formDrawer.open}
+            recordId={formDrawer.id}
+            initialCompanyId={companyUniqueId}
+            initialProjectId={projectId}
+            onCancel={closeFormDrawer}
+            onSaved={() => {
+              closeFormDrawer();
+              loadRecords();
+            }}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

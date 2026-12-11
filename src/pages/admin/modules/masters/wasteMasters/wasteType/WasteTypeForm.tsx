@@ -1,13 +1,12 @@
 import { createCrudRoutePaths } from "@/utils/routePaths";
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { useNavigate, useParams, useLocation } from "react-router-dom";
 import Swal from "@/lib/notify";
 import { useTranslation } from "react-i18next";
 
 import ComponentCard from "@/components/common/ComponentCard";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import {
   Select,
@@ -24,7 +23,8 @@ import { wasteTypeApi } from "@/helpers/admin";
 import { wasteTypeSchema } from "@/schemas/masters/wasteMasters/wasteType.schema";
 import { requireWhenVisible } from "@/schemas/shared/visibility";
 import { parseWithSchema, type FieldErrors } from "@/schemas/shared/parseFormErrors";
-import { FieldError } from "@/components/form/FieldError";
+import { FormDrawer, FormSection, ValidatedField } from "@/components/common/kit";
+import { Check } from "lucide-react";
 
 const { encMasters, encWasteTypes } = getEncryptedRoute();
 const { listPath: ENC_LIST_PATH } = createCrudRoutePaths(encMasters, encWasteTypes);
@@ -37,16 +37,51 @@ const WASTE_TYPE_FIELDS: Record<string, string[]> = {
   is_active: ["is_active"],
 };
 
-export default function WasteTypeForm() {
+export type WasteTypeFormProps = {
+  /** "page" (default) = the routed new/edit screens; "drawer" = the
+   *  slide-over opened from the Waste Type list. */
+  variant?: "page" | "drawer";
+  /** Drawer only: whether the panel is open (kept mounted for the close animation). */
+  open?: boolean;
+  /** Drawer only: the record to edit; omit to add a new one. */
+  recordId?: string | null;
+  /** Drawer only: company/project the list is currently filtered to. */
+  initialCompanyId?: string | null;
+  initialProjectId?: string | null;
+  /** Drawer only: close without saving. */
+  onCancel?: () => void;
+  /** Drawer only: called after a successful create/update. */
+  onSaved?: () => void;
+};
+
+export default function WasteTypeForm({
+  variant = "page",
+  open = true,
+  recordId,
+  initialCompanyId,
+  initialProjectId,
+  onCancel,
+  onSaved,
+}: WasteTypeFormProps = {}) {
+  const isDrawer = variant === "drawer";
   const { t } = useTranslation();
   const { showField, filterPayload } =
     useFieldVisibility("masters", "waste-types", WASTE_TYPE_FIELDS);
   const navigate = useNavigate();
-  const { id } = useParams<{ id: string }>();
+  const params = useParams<{ id: string }>();
+  const id = isDrawer ? (recordId ?? undefined) : params.id;
   const isEdit = Boolean(id);
 
   const location = useLocation();
-  const routeState = location.state as { companyUniqueId?: string; projectId?: string } | null;
+  const pageRouteState = location.state as { companyUniqueId?: string; projectId?: string } | null;
+  // Memoised so the selection hook sees stable initial values.
+  const routeState = useMemo(
+    () =>
+      isDrawer
+        ? { companyUniqueId: initialCompanyId ?? undefined, projectId: initialProjectId ?? undefined }
+        : pageRouteState,
+    [isDrawer, initialCompanyId, initialProjectId, pageRouteState],
+  );
   const {
     companyUniqueId,
     projectId,
@@ -68,6 +103,7 @@ export default function WasteTypeForm() {
   const [loadingRecord, setLoadingRecord] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
+  const [submitAttempts, setSubmitAttempts] = useState(0);
   const [pendingProjectCandidates, setPendingProjectCandidates] = useState<{
     projectUniqueId: string; projectId: string; projectName: string;
   } | null>(null);
@@ -140,6 +176,7 @@ export default function WasteTypeForm() {
     const validation = parseWithSchema(schema, fieldValues);
     if (!validation.success) {
       setFieldErrors(validation.errors);
+      setSubmitAttempts((count) => count + 1);
       Swal.fire(t("common.warning"), t("admin.bin.missing_fields", { fields: Object.values(validation.errors).join(", ") }), "warning");
       return;
     }
@@ -150,6 +187,7 @@ export default function WasteTypeForm() {
     if (!projectId) missingFields.push(t("admin.nav.project"));
 
     if (missingFields.length > 0) {
+      setSubmitAttempts((count) => count + 1);
       Swal.fire(t("common.warning"), t("admin.bin.missing_fields", { fields: missingFields.join(", ") }), "warning");
       return;
     }
@@ -171,7 +209,8 @@ export default function WasteTypeForm() {
         await wasteTypeApi.create(payload);
         Swal.fire(t("common.success"), t("common.added_success"), "success");
       }
-      navigate(ENC_LIST_PATH, { state: { companyUniqueId, projectId } });
+      if (onSaved) onSaved();
+      else navigate(ENC_LIST_PATH, { state: { companyUniqueId, projectId } });
     } catch (error) {
       Swal.fire(t("common.save_failed"), extractErr(error), "error");
     } finally {
@@ -179,18 +218,21 @@ export default function WasteTypeForm() {
     }
   };
 
-  return (
-    <ComponentCard
-      title={
-        isEdit
-          ? t("common.edit_item", { item: t("common.waste_type") })
-          : t("common.add_item", { item: t("common.waste_type") })
-      }
-    >
-      <form onSubmit={handleSubmit} className="grid md:grid-cols-2 gap-6" noValidate>
+  const closeForm = () => {
+    if (onCancel) onCancel();
+    else navigate(ENC_LIST_PATH, { state: { companyUniqueId, projectId } });
+  };
+
+  const sections = (
+    <div className="space-y-3 sm:space-y-4">
+      <FormSection
+        index={1}
+        title={t("admin.waste_type_form.section_organisation", "Organisation")}
+        description={t("admin.waste_type_form.section_organisation_desc", "Company and project this waste type belongs to")}
+        columns={2}
+      >
         {/* Company */}
-        <div>
-          <Label>{t("admin.nav.company")} *</Label>
+        <ValidatedField label={t("admin.nav.company")} required>
           <Select
             value={companyUniqueId}
             onValueChange={onCompanyChange}
@@ -222,11 +264,10 @@ export default function WasteTypeForm() {
               Company is not mapped to this login. Only super admin can view all companies.
             </p>
           )}
-        </div>
+        </ValidatedField>
 
         {/* Project */}
-        <div>
-          <Label>{t("admin.nav.project")} *</Label>
+        <ValidatedField label={t("admin.nav.project")} required>
           <Select
             value={projectId}
             onValueChange={setProjectId}
@@ -244,12 +285,25 @@ export default function WasteTypeForm() {
           {companyUniqueId && projects.length === 0 && (
             <p className="mt-1 text-xs text-red-500">No projects found for this company.</p>
           )}
-        </div>
+        </ValidatedField>
+      </FormSection>
 
+      <FormSection
+        index={2}
+        title={t("admin.waste_type_form.section_details", "Waste type details")}
+        description={t("admin.waste_type_form.section_details_desc", "Name and status")}
+        columns={2}
+        hasError={Boolean(fieldErrors.waste_type_name)}
+      >
         {/* Waste Type Name */}
         {showField("waste_type_name") && (
-          <div>
-            <Label>{t("common.item_name", { item: t("common.waste_type") })} *</Label>
+          <ValidatedField
+            label={t("common.item_name", { item: t("common.waste_type") })}
+            required
+            error={fieldErrors.waste_type_name || undefined}
+            valid={!fieldErrors.waste_type_name && wasteTypeName.trim().length > 0}
+            shakeSignal={submitAttempts}
+          >
             <Input
               value={wasteTypeName}
               onChange={(e) => {
@@ -259,14 +313,12 @@ export default function WasteTypeForm() {
               placeholder={t("common.enter_item_name", { item: t("common.waste_type") })}
               required
             />
-            <FieldError message={fieldErrors.waste_type_name} />
-          </div>
+          </ValidatedField>
         )}
 
         {/* Status */}
         {showField("is_active") && (
-          <div>
-            <Label>{t("common.status")}</Label>
+          <ValidatedField label={t("common.status")}>
             <Select value={isActive ? "true" : "false"} onValueChange={(v) => setIsActive(v === "true")}>
               <SelectTrigger><SelectValue /></SelectTrigger>
               <SelectContent>
@@ -274,20 +326,64 @@ export default function WasteTypeForm() {
                 <SelectItem value="false">{t("common.inactive")}</SelectItem>
               </SelectContent>
             </Select>
-          </div>
+          </ValidatedField>
         )}
+      </FormSection>
+    </div>
+  );
 
-        <div className="md:col-span-2 flex justify-end gap-3">
-          <Button type="submit" disabled={isSubmitting || loadingRecord}>
-            {isEdit ? t("common.update") : t("common.save")}
-          </Button>
-          <Button
-            type="button"
-            variant="destructive"
-            onClick={() => navigate(ENC_LIST_PATH, { state: { companyUniqueId, projectId } })}
-          >
-            {t("common.cancel")}
-          </Button>
+  const busy = isSubmitting || loadingRecord;
+  const actions = (
+    <>
+      <Button type="button" variant="outline" onClick={closeForm} className="rounded-lg">
+        {t("common.cancel")}
+      </Button>
+      <Button type="submit" disabled={busy} className="rounded-lg">
+        {isSubmitting ? (
+          <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white" aria-hidden />
+        ) : (
+          <Check className="h-4 w-4" aria-hidden />
+        )}
+        {isSubmitting
+          ? isEdit
+            ? t("common.updating")
+            : t("common.saving")
+          : isEdit
+            ? t("common.update")
+            : t("common.save")}
+      </Button>
+    </>
+  );
+
+  const title = isEdit
+    ? t("common.edit_item", { item: t("common.waste_type") })
+    : t("common.add_item", { item: t("common.waste_type") });
+
+  if (isDrawer) {
+    return (
+      <FormDrawer
+        open={open}
+        onOpenChange={(next) => {
+          if (!next) closeForm();
+        }}
+        title={title}
+        description={t("admin.ward_form.drawer_desc")}
+        width="md"
+        onSubmit={handleSubmit}
+        footer={actions}
+      >
+        {sections}
+      </FormDrawer>
+    );
+  }
+
+  return (
+    <ComponentCard title={title}>
+      <form onSubmit={handleSubmit} noValidate>
+        {sections}
+        {/* Sticky on phones so Save is always reachable */}
+        <div className="sticky bottom-0 z-10 -mx-4 mt-5 flex flex-col-reverse gap-2 border-t border-gray-100 bg-white/95 px-4 py-3 backdrop-blur sm:static sm:mx-0 sm:flex-row sm:justify-end sm:border-0 sm:bg-transparent sm:px-0 sm:py-0 dark:border-white/10 dark:bg-transparent [&>*]:w-full sm:[&>*]:w-auto">
+          {actions}
         </div>
       </form>
     </ComponentCard>

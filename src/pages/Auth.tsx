@@ -14,8 +14,8 @@ import {
   ADMIN_VIEW_MODE_ADMIN,
   isAdmin,
 } from "@/types/roles";
+import { adminLandingPath } from "@/layouts/admin/adminLanding";
 import {
-  adminLandingPath,
   getStoredColumnPermissions,
   getStoredPermissions,
   hasAnyPermission,
@@ -30,6 +30,7 @@ import ZigmaLogo from "../images/logo.png";
 import AnimatedLoginScene from "@/components/auth/AnimatedLoginScene";
 import LoginFeatureChain from "@/components/auth/LoginFeatureChain";
 import "@/components/auth/animated-login.css";
+import { loadWelcomeSplash, startWelcomeSplash } from "@/components/auth/welcomeSplashStore";
 
 type LoginResponse = LoginEnvelope;
 
@@ -55,9 +56,14 @@ export default function Auth() {
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
 
+  // Fetch the post-login splash now so it plays instantly after sign-in.
+  useEffect(() => {
+    void loadWelcomeSplash();
+  }, []);
+
   const [userInvalid, setUserInvalid] = useState(false);
   const [passInvalid, setPassInvalid] = useState(false);
-  const [passHint, setPassHint] = useState("Enter your password to continue.");
+  const [passHint, setPassHint] = useState("");
   const [shake, setShake] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -71,7 +77,7 @@ export default function Auth() {
   useEffect(() => {
     const sessionMessage = (location.state as { sessionMessage?: string } | null)?.sessionMessage;
     if (sessionMessage) {
-      toast({ title: "Session Ended", description: sessionMessage });
+      toast({ title: t("login.session_ended"), description: sessionMessage });
       window.history.replaceState({}, "");
     }
   }, []);
@@ -80,7 +86,7 @@ export default function Auth() {
   useEffect(() => {
     const successMessage = (location.state as { successMessage?: string } | null)?.successMessage;
     if (successMessage) {
-      toast({ title: "Password Reset", description: successMessage });
+      toast({ title: t("login.password_reset_title"), description: successMessage });
       window.history.replaceState({}, "");
     }
   }, []);
@@ -103,7 +109,7 @@ export default function Auth() {
     if (!trimmedUsername || !password) {
       if (!trimmedUsername) setUserInvalid(true);
       if (!password) {
-        setPassHint("Enter your password to continue.");
+        setPassHint("");
         setPassInvalid(true);
       }
       triggerShake();
@@ -129,13 +135,14 @@ export default function Auth() {
       updatePermissions(freshPermissions, getStoredColumnPermissions());
 
       //  Set user context
+      const displayName =
+        payload.user?.name ??
+        payload.user?.username ??
+        payload.name ??
+        payload.username ??
+        username;
       setUser({
-        name:
-          payload.user?.name ??
-          payload.user?.username ??
-          payload.name ??
-          payload.username ??
-          username,
+        name: displayName,
         email: payload.user?.email ?? payload.email ?? "",
       });
 
@@ -148,16 +155,16 @@ export default function Auth() {
 
       if (hasAdminRole) {
         setAdminViewPreference(ADMIN_VIEW_MODE_ADMIN);
-        navigate(adminLandingPath(), { replace: true });
+        startWelcomeSplash(adminLandingPath());
       } else {
         clearAdminViewPreference();
-        navigate("/dashboard", { replace: true });
+        startWelcomeSplash("/dashboard");
       }
     } catch (error: any) {
       const errorMessage =
         error?.response?.data?.detail ||
         error?.message ||
-        "Invalid credentials";
+        t("login.invalid_credentials");
 
       setPassHint(errorMessage);
       setPassInvalid(true);
@@ -179,11 +186,11 @@ export default function Auth() {
 
       <main className="page">
         <section className="left">
-          <a className="brand" href="#" aria-label="Zigma home" onClick={(e) => e.preventDefault()}>
+          <a className="brand" href="#" aria-label={t("login.brand_home")} onClick={(e) => e.preventDefault()}>
             <img src={ZigmaLogo} alt="Zigma IWMS" width={96} height={90} fetchPriority="high" />
           </a>
 
-          <h1 className="headline">Smart Solutions for a Cleaner, Greener Tomorrow</h1>
+          <h1 className="headline">{t("login.headline")}</h1>
 
           <LoginFeatureChain containerRef={containerRef} />
         </section>
@@ -220,7 +227,7 @@ export default function Auth() {
                 </div>
                 <p className="hint" role="alert">
                   <AlertCircle />
-                  <span>Enter your username or email to continue.</span>
+                  <span>{t("login.enter_username_hint")}</span>
                 </p>
               </div>
 
@@ -244,7 +251,7 @@ export default function Auth() {
                     type="button"
                     className="reveal"
                     aria-pressed={showPassword}
-                    aria-label={showPassword ? "Hide password" : "Show password"}
+                    aria-label={showPassword ? t("login.hide_password") : t("login.show_password")}
                     onClick={() => setShowPassword((v) => !v)}
                   >
                     {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
@@ -252,7 +259,7 @@ export default function Auth() {
                 </div>
                 <p className="hint" role="alert">
                   <AlertCircle />
-                  <span>{passHint}</span>
+                  <span>{passHint || t("login.enter_password_hint")}</span>
                 </p>
               </div>
 
@@ -278,7 +285,7 @@ export default function Auth() {
 
             <p className="footnote">
               <Leaf aria-hidden="true" />
-              Together for a Sustainable Future
+              {t("login.footnote")}
             </p>
           </div>
         </section>

@@ -130,6 +130,11 @@ export const PERMISSION_CATALOG = {
       "vehicle-type": { label: "Vehicle Type", group: null },
       "vehicle-creation": { label: "Vehicle Creation", group: null },
       "fuels": { label: "Fuel", group: null },
+      "spare-categories": { label: "Spare Category", group: null },
+      "spare-items": { label: "Spare Item", group: null },
+      "spare-stocks": { label: "Spare Stock", group: null },
+      "spare-issues": { label: "Spare Issue / Return", group: null },
+      "vehicle-services": { label: "Vehicle Service", group: null },
     },
   },
   "customers": {
@@ -138,7 +143,6 @@ export const PERMISSION_CATALOG = {
     screens: {
       "customercreations": { label: "Customer Creation", group: null },
       "customer-access-configuration": { label: "Customer App Access", group: null },
-      "apartment-list": { label: "Apartment List", group: null },
     },
   },
   "schedule-setup": {
@@ -162,10 +166,12 @@ export const PERMISSION_CATALOG = {
       "static-route-map": { label: "Static Route Map", group: null },
       "bin-collection-events": { label: "Secondary Bin Collection Event", group: null },
       "daily-trip-logs": { label: "Daily Trip Logs", group: null },
+      "trip-weighments": { label: "Weighbridge Weighment Entry", group: null },
       "wastecollections": { label: "Household Collections", group: null },
       "vehicle-breakdowns": { label: "Vehicle Breakdown", group: null },
       "trip-delay-reports": { label: "Trip Delays", group: null },
       "retrip-requests": { label: "Re-Trip Requests", group: null },
+      "extra-collection-requests": { label: "Extra Collection Requests", group: null },
       "staff-notifications": { label: "Staff Notifications (mobile app)", group: null },
     },
   },
@@ -195,6 +201,7 @@ export const PERMISSION_CATALOG = {
       "daily-waste-comparisons": { label: "Daily Waste Comparison", group: null },
       "monthly-waste-comparison": { label: "Monthly Waste Comparison", group: null },
       "complaints-report": { label: "Complaints Report", group: null },
+      "trip-first-collection-delay": { label: "Trip First Collection Delay", group: null },
     },
   },
   "fleet-reports": {

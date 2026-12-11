@@ -1,7 +1,6 @@
 import type { TripPlanRecord } from "./types";
-import { createCrudRoutePaths } from "@/utils/routePaths";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { useLocation } from "react-router-dom";
 import Swal from "@/lib/notify";
 import { confirmDeleteWithReason, withDeleteReason } from "@/utils/deleteReason";
 import { useTranslation } from "react-i18next";
@@ -13,7 +12,6 @@ import type {
   SortOrder,
 } from "primereact/datatable";
 
-import { DataTable } from "@/components/common/SafeDataTable";
 import { Switch } from "@/components/ui/switch";
 import { ActionMenu, type ActionMenuItem } from "@/components/ui/ActionMenu";
 import {
@@ -26,11 +24,9 @@ import {
 import { api } from "@/api";
 import Select from "@/components/form/Select";
 import { tripPlanApi, vehicleCreationApi } from "@/helpers/admin";
-import { getEncryptedRoute } from "@/utils/routeCache";
 import { normalizeList } from "@/utils/forms";
 import { FilterBar } from "@/components/common/FilterBar";
 import { locationColumn } from "@/components/common/LocationColumn";
-import { StackCell } from "@/components/common/TableCells";
 import { useCompanyProjectFilter } from "@/components/filters/useCompanyProjectFilter";
 import {
   combineFilters,
@@ -38,8 +34,21 @@ import {
 } from "@/components/filters/useOptionFilter";
 import { downloadRecordsPdf } from "@/utils/exportPdf";
 import { wasteTypeColorClass } from "@/utils/wasteTypeColors";
-import { ListPageHeader } from "@/components/common/ListPageHeader";
+import {
+  AddButton,
+  ColumnVisibilityMenu,
+  ExpandableDataTable,
+  ExportSlot,
+  PageHeader,
+  StatCard,
+  StatGrid,
+  useColumnVisibility,
+  type DetailField,
+} from "@/components/common/kit";
+import { CalendarClock, MapPinned, Route, UsersRound } from "lucide-react";
 import { useScreenAccess } from "@/contexts/screenPermission";
+
+const TripPlanForm = lazy(() => import("./tripPlanForm"));
 
 // The `rows` memo below always derives _location/_staff/_vehicle/etc. from
 // the raw nested objects on every fetched page. These accessors read the
@@ -48,6 +57,9 @@ import { useScreenAccess } from "@/contexts/screenPermission";
 // object straight to React.
 const asDisplayText = (value: unknown): string =>
   typeof value === "string" ? value : "";
+
+const fieldValue = (value: unknown, field: string): unknown =>
+  value && typeof value === "object" ? (value as Record<string, unknown>)[field] : undefined;
 
 const singleWardName = (row: TripPlanRecord): string => {
   const ward = (row as { ward?: { ward_name?: string } }).ward;
@@ -165,22 +177,49 @@ const COLLECTION_TYPE_STYLES: Record<string, string> = {
   bulk_waste_collection: "bg-purple-100 text-purple-800",
 };
 
+// A plan can mix modes (secondary bins + household + bulk). The plan's own
+// collection_type only holds the first one, so derive the full set from its
+// stop rows, falling back to collection_type when no stops are loaded.
+const COLLECTION_TYPE_ORDER = ["bin_collection", "household_collection", "bulk_waste_collection"];
+
+const collectionTypesOf = (row: TripPlanRecord): string[] => {
+  const stops = Array.isArray(row.plan_collection_points) ? row.plan_collection_points : [];
+  const types = new Set(
+    stops.map((stop) => String(fieldValue(stop, "collection_type") ?? "bin_collection")),
+  );
+  if (types.size === 0 && row.collection_type) types.add(row.collection_type);
+  return Array.from(types).sort(
+    (a, b) => COLLECTION_TYPE_ORDER.indexOf(a) - COLLECTION_TYPE_ORDER.indexOf(b),
+  );
+};
+
 const collectionTypeDisplay = (row: TripPlanRecord): string =>
   asDisplayText(row._collection_type) ||
-  COLLECTION_TYPE_LABELS[row.collection_type ?? ""] ||
-  row.collection_type ||
-  "";
+  collectionTypesOf(row)
+    .map((type) => COLLECTION_TYPE_LABELS[type] ?? type)
+    .join(", ");
 
 const CollectionTypeBadge = (row: TripPlanRecord) => {
-  const label = collectionTypeDisplay(row) || "Unknown";
-  const colorClass =
-    COLLECTION_TYPE_STYLES[row.collection_type ?? ""] ??
-    "bg-gray-100 text-gray-500";
+  const types = collectionTypesOf(row);
+  if (types.length === 0) {
+    return (
+      <span className="inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold bg-gray-100 text-gray-500">
+        Unknown
+      </span>
+    );
+  }
   return (
-    <span
-      className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold ${colorClass}`}
-    >
-      {label}
+    <span className="inline-flex flex-wrap gap-1">
+      {types.map((type) => (
+        <span
+          key={type}
+          className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+            COLLECTION_TYPE_STYLES[type] ?? "bg-gray-100 text-gray-500"
+          }`}
+        >
+          {COLLECTION_TYPE_LABELS[type] ?? type}
+        </span>
+      ))}
     </span>
   );
 };
@@ -201,7 +240,6 @@ const extractErrorMessage = (error: unknown): string | null => {
 
 export default function TripPlanList() {
   const { t } = useTranslation();
-  const navigate = useNavigate();
   const { canAdd, canEdit } = useScreenAccess();
   const location = useLocation();
   const restoredState = location.state as {
@@ -226,6 +264,7 @@ export default function TripPlanList() {
     options: [
       { value: "bin_collection", label: "Bin Collection" },
       { value: "household_collection", label: "Household Collection" },
+      { value: "bulk_waste_collection", label: "Bulk Waste Collection" },
     ],
     allLabel: "All Types",
     onAppliedChange: resetPage,
@@ -243,13 +282,6 @@ export default function TripPlanList() {
   const collectionType = collectionTypeFilter.value;
   const autoAssign = autoAssignFilter.value;
 
-  const { encScheduleSetup, encTripPlans } = getEncryptedRoute();
-  const { newPath: newPath } = createCrudRoutePaths(
-    encScheduleSetup,
-    encTripPlans,
-  );
-  const { editPath } = createCrudRoutePaths(encScheduleSetup, encTripPlans);
-
   const [rawRows, setRawRows] = useState<TripPlanRecord[]>([]);
   const [totalRecords, setTotalRecords] = useState(0);
   const [rowsPerPage, setRowsPerPage] = useState(10);
@@ -260,6 +292,10 @@ export default function TripPlanList() {
   const [sortField, setSortField] = useState<string | undefined>(undefined);
   const [sortOrder, setSortOrder] = useState<SortOrder>(undefined);
   const requestIdRef = useRef(0);
+  const [exportSlot, setExportSlot] = useState<HTMLDivElement | null>(null);
+  const [formDrawer, setFormDrawer] = useState<{ open: boolean; id: string | null; key: number }>({ open: false, id: null, key: 0 });
+  const openFormDrawer = (id: string | null) => setFormDrawer((current) => ({ open: true, id, key: current.key + 1 }));
+  const closeFormDrawer = () => setFormDrawer((current) => ({ ...current, open: false }));
 
   // "Use another vehicle" — the plan runs on a stand-in vehicle (same crew)
   // while its own vehicle is under breakdown.
@@ -532,8 +568,8 @@ export default function TripPlanList() {
               : [];
             if (
               !stops.some(
-                (s: any) =>
-                  (s.collection_type ?? "bin_collection") ===
+                (stop) =>
+                  (fieldValue(stop, "collection_type") ?? "bin_collection") ===
                   collectionType,
               )
             )
@@ -560,10 +596,9 @@ export default function TripPlanList() {
           _stop_count: rawStopCountText(record),
           _driver: record.staff_template?.driver ?? "",
           _operator: record.staff_template?.operator ?? "",
-          _collection_type:
-            COLLECTION_TYPE_LABELS[record.collection_type ?? ""] ??
-            record.collection_type ??
-            "",
+          _collection_type: collectionTypesOf(record)
+            .map((type) => COLLECTION_TYPE_LABELS[type] ?? type)
+            .join(", "),
         })),
     [rawRows, collectionType, autoAssign],
   );
@@ -644,7 +679,6 @@ export default function TripPlanList() {
         "Start Time": time12h(record.scheduled_time),
         "Auto Assign": record.is_auto_assign ? "Auto" : "Manual",
         "Collection Type": collectionTypeDisplay(record),
-        Approval: record.approval_status ?? "-",
         Status: record.status ?? "-",
       };
 
@@ -652,20 +686,24 @@ export default function TripPlanList() {
         ? record.plan_collection_points
         : [];
 
-      stops.forEach((stop: any, index: number) => {
+      stops.forEach((stop, index: number) => {
+        const stopRecord = (stop ?? {}) as Record<string, unknown>;
+        const collectionPoint = (stopRecord.collection_point ?? {}) as Record<string, unknown>;
+        const bin = (stopRecord.bin ?? {}) as Record<string, unknown>;
+        const customer = (stopRecord.customer ?? {}) as Record<string, unknown>;
         out.push({
           ...base,
-          Sequence: stop?.sequence ?? index + 1,
+          Sequence: stopRecord.sequence ?? index + 1,
           "Collection Point":
-            stop?.collection_point?.cp_name ??
-            stop?.collection_point_name ??
-            stop?.collection_point_id ??
+            collectionPoint.cp_name ??
+            stopRecord.collection_point_name ??
+            stopRecord.collection_point_id ??
             "-",
-          Bin: stop?.bin?.bin_name ?? stop?.bin_name ?? stop?.bin_id ?? "-",
+          Bin: bin.bin_name ?? stopRecord.bin_name ?? stopRecord.bin_id ?? "-",
           Customer:
-            stop?.customer?.customer_name ??
-            stop?.customer_name ??
-            stop?.customer_id ??
+            customer.customer_name ??
+            stopRecord.customer_name ??
+            stopRecord.customer_id ??
             "-",
         });
       });
@@ -728,27 +766,57 @@ export default function TripPlanList() {
     });
   };
 
+  const columnState = useColumnVisibility(
+    "trip-plans",
+    useMemo(
+      () => [
+        { key: "location", label: "Location" },
+        { key: "crew", label: "Crew & Vehicle" },
+        { key: "schedule", label: "Schedule" },
+        { key: "status", label: t("common.status"), locked: true },
+      ],
+      [t],
+    ),
+  );
+  const activePlans = rows.filter((row) => row.status === "ACTIVE").length;
+  const autoPlans = rows.filter((row) => row.is_auto_assign).length;
+  const totalStops = rows.reduce((total, row) => total + Number(stopCountText(row) || 0), 0);
+  const detailFields: DetailField<TripPlanRecord>[] = [
+    { key: "location", group: "Route", label: "Location", value: locationText, hidden: columnState.isVisible("location") },
+    { key: "collection-type", group: "Route", label: "Collection type", value: CollectionTypeBadge },
+    { key: "waste", group: "Route", label: "Waste type", value: WasteTypeChips },
+    { key: "stops", group: "Route", label: "Stops", value: stopCountText },
+    { key: "crew", group: "Assignment", label: "Staff template", value: staffText, hidden: columnState.isVisible("crew") },
+    { key: "driver", group: "Assignment", label: "Driver", value: driverText },
+    { key: "operator", group: "Assignment", label: "Operator", value: operatorText },
+    { key: "vehicle", group: "Assignment", label: "Vehicle", value: vehicleBody },
+    { key: "schedule", group: "Schedule", label: "Start time", value: (row) => time12h(row.scheduled_time), hidden: columnState.isVisible("schedule") },
+    { key: "assignment", group: "Schedule", label: "Assignment", value: (row) => row.is_auto_assign ? "Auto" : "Manual" },
+  ];
+
   return (
-    <div className="p-3">
-      <ListPageHeader
+    <div className="p-3 sm:p-4">
+      <PageHeader
         title="Trip Plans"
         subtitle="Manage trip route, staff, vehicle, schedule, and stop list"
         actions={
-          canAdd ? (
-            <Button
-              label="Add Trip Plan"
-              icon="pi pi-plus"
-              className="p-button-success p-button-sm"
-              onClick={() =>
-                navigate(newPath, { state: { companyUniqueId, projectId } })
-              }
-            />
-          ) : undefined
+          <>
+            <ExportSlot slotRef={setExportSlot} />
+            {canAdd ? (
+              <AddButton label="Add Trip Plan" onClick={() => openFormDrawer(null)} />
+            ) : null}
+          </>
         }
-        className="mb-4"
       />
 
-      <DataTable
+      <StatGrid>
+        <StatCard index={0} icon={Route} label="Trip plans" value={totalRecords} loading={loading && totalRecords === 0} trend="Across all pages" />
+        <StatCard index={1} icon={CalendarClock} tone="primary" label="Active plans" value={activePlans} loading={loading} trend="On this page" />
+        <StatCard index={2} icon={UsersRound} tone="secondary" label="Auto-assigned" value={autoPlans} loading={loading} trend="On this page" />
+        <StatCard index={3} icon={MapPinned} tone="blue" label="Collection stops" value={totalStops} loading={loading} trend="On this page" />
+      </StatGrid>
+
+      <ExpandableDataTable<TripPlanRecord>
         header={
           <FilterBar
             searchValue={globalFilterValue}
@@ -767,6 +835,11 @@ export default function TripPlanList() {
         value={rows}
         exportRows={filteredRows}
         onPdfRequest={handleDownloadPdf}
+        documentsSlot={exportSlot}
+        toolbarExtras={<ColumnVisibilityMenu state={columnState} compact />}
+        onRefresh={() => {
+          void reloadRows();
+        }}
         onValueChange={(value) => setFilteredRows(value as typeof rows)}
         dataKey="unique_id"
         lazy
@@ -784,6 +857,7 @@ export default function TripPlanList() {
         fitWidth
         className="p-datatable-sm"
         emptyMessage="No trip plans found"
+        detailFields={detailFields}
       >
         <Column
           header={t("common.s_no")}
@@ -796,13 +870,13 @@ export default function TripPlanList() {
           sortable
           style={{ width: "15%" }}
           body={(row: TripPlanRecord) => (
-            <StackCell
-              primary={row.display_code}
-              lines={[CollectionTypeBadge(row)]}
-            />
+            <div className="min-w-0">
+              <div className="truncate font-bold text-gray-900 dark:text-gray-50">{row.display_code ?? row.unique_id}</div>
+              <div className="mt-1">{CollectionTypeBadge(row)}</div>
+            </div>
           )}
         />
-        {locationColumn<TripPlanRecord>({
+        {columnState.isVisible("location") && locationColumn<TripPlanRecord>({
           header: "Location",
           style: { width: "14%" },
           levels: [
@@ -811,53 +885,29 @@ export default function TripPlanList() {
             { label: "Ward", value: wardNamesText },
           ],
         })}
-        <Column
+        {columnState.isVisible("crew") && <Column
           field="_staff"
           header="Crew & Vehicle"
           style={{ width: "20%" }}
           body={(row: TripPlanRecord) => (
-            <StackCell
-              primary={staffText(row)}
-              lines={[
-                { label: "Driver", value: driverText(row) },
-                { label: "Operator", value: operatorText(row) },
-                vehicleText(row) && { icon: "pi-truck", value: vehicleBody(row) },
-                row.active_breakdown ? breakdownBody(row) : null,
-              ]}
-            />
+            <div className="space-y-1">
+              <div className="font-semibold">{staffText(row) || "—"}</div>
+              <div className="text-xs text-gray-500">{vehicleText(row) || "—"}</div>
+              {row.active_breakdown ? breakdownBody(row) : null}
+            </div>
           )}
-        />
-        <Column
-          field="_waste_type"
-          header="Waste Type"
-          body={WasteTypeChips}
-          style={{ width: "12%" }}
-        />
-        <Column
+        />}
+        {columnState.isVisible("schedule") && <Column
           field="scheduled_time"
           header="Schedule"
           style={{ width: "12%" }}
           body={(row: TripPlanRecord) => (
-            <StackCell
-              primary={time12h(row.scheduled_time)}
-              lines={[
-                { label: "Stops", value: stopCountText(row) },
-                <span
-                  key="assign"
-                  className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold ${row.is_auto_assign ? "bg-blue-100 text-blue-800" : "bg-gray-100 text-gray-500"}`}
-                >
-                  {row.is_auto_assign ? "Auto" : "Manual"}
-                </span>,
-              ]}
-            />
+            <div className="space-y-1">
+              <div className="font-semibold">{time12h(row.scheduled_time) || "—"}</div>
+              <div className="text-xs text-gray-500">{stopCountText(row)} stops · {row.is_auto_assign ? "Auto" : "Manual"}</div>
+            </div>
           )}
-        />
-        <Column
-          field="approval_status"
-          header="Approval"
-          sortable
-          style={{ width: "9%" }}
-        />
+        />}
         <Column header="Status" body={statusBody} style={{ width: "8%" }} />
         <Column
           header={t("common.actions")}
@@ -866,9 +916,7 @@ export default function TripPlanList() {
             <div className="flex justify-center">
               <ActionMenu
                 onEdit={() =>
-                  navigate(editPath(row.unique_id), {
-                    state: { record: row, companyUniqueId, projectId },
-                  })
+                  openFormDrawer(row.unique_id)
                 }
                 actions={rowActions(row)}
                 onDelete={() => void handleDelete(row.unique_id)}
@@ -876,7 +924,22 @@ export default function TripPlanList() {
             </div>
           )}
         />
-      </DataTable>
+      </ExpandableDataTable>
+
+      {formDrawer.key > 0 && (
+        <Suspense fallback={null}>
+          <TripPlanForm
+            key={formDrawer.key}
+            variant="drawer"
+            open={formDrawer.open}
+            recordId={formDrawer.id}
+            initialCompanyId={companyUniqueId}
+            initialProjectId={projectId}
+            onCancel={closeFormDrawer}
+            onSaved={() => { closeFormDrawer(); void reloadRows(); }}
+          />
+        </Suspense>
+      )}
 
       {/* The ui/dialog (z-50) keeps the vehicle Select's popover (z-80) on
           top; a PrimeReact Dialog (z-index 1000+) would hide it. */}

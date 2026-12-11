@@ -8,8 +8,10 @@ import { useTranslation } from "react-i18next";
 import { MultiSelect } from "primereact/multiselect";
 
 import ComponentCard from "@/components/common/ComponentCard";
-import Label from "@/components/form/Label";
 import Select from "@/components/form/Select";
+import { Button } from "@/components/ui/button";
+import { FormDrawer, FormSection, ValidatedField } from "@/components/common/kit";
+import { Check } from "lucide-react";
 
 import { getEncryptedRoute } from "@/utils/routeCache";
 import { useFieldVisibility } from "@/hooks/useFieldVisibility";
@@ -19,7 +21,6 @@ import { useFormCompanyProjectSync } from "@/hooks/useFormCompanyProjectSync";
 import { staffTemplateSchema } from "@/schemas/core_modules/scheduleSetup/staffTemplate.schema";
 import { requireWhenVisible } from "@/schemas/shared/visibility";
 import { parseWithSchema, type FieldErrors } from "@/schemas/shared/parseFormErrors";
-import { FieldError } from "@/components/form/FieldError";
 
 /* ================= TYPES ================= */
 
@@ -44,16 +45,48 @@ const STAFF_TEMPLATE_FIELDS: Record<string, string[]> = {
 
 /* ================= COMPONENT ================= */
 
-export default function StaffTemplateForm() {
+export type StaffTemplateFormProps = {
+  /** "page" (default) = the routed /new and /:id/edit screens;
+   *  "drawer" = the slide-over opened from the Staff Template list. */
+  variant?: "page" | "drawer";
+  /** Drawer only: whether the panel is open (kept mounted so the close
+   *  animation can play). */
+  open?: boolean;
+  /** Drawer only: the template to edit; omit to add a new one. */
+  recordId?: string | null;
+  /** Drawer only: company/project the list is currently filtered to. */
+  initialCompanyId?: string | null;
+  initialProjectId?: string | null;
+  /** Drawer only: close without saving. */
+  onCancel?: () => void;
+  /** Drawer only: called after a successful create/update. */
+  onSaved?: () => void;
+};
+
+export default function StaffTemplateForm({
+  variant = "page",
+  open = true,
+  recordId,
+  initialCompanyId,
+  initialProjectId,
+  onCancel,
+  onSaved,
+}: StaffTemplateFormProps = {}) {
+  const isDrawer = variant === "drawer";
   const { t } = useTranslation();
   const navigate = useNavigate();
   const location = useLocation();
   const [searchParams] = useSearchParams();
-  const { id } = useParams<{ id?: string }>();
+  const params = useParams<{ id?: string }>();
+  const id = isDrawer ? (recordId ?? undefined) : params.id;
   const isEdit = Boolean(id);
   const routeState = location.state as { companyUniqueId?: string; projectId?: string } | null;
-  const routeCompanyId = routeState?.companyUniqueId ?? searchParams.get("company_unique_id") ?? "";
-  const routeProjectId = routeState?.projectId ?? searchParams.get("project_id") ?? "";
+  const routeCompanyId = isDrawer
+    ? (initialCompanyId ?? "")
+    : (routeState?.companyUniqueId ?? searchParams.get("company_unique_id") ?? "");
+  const routeProjectId = isDrawer
+    ? (initialProjectId ?? "")
+    : (routeState?.projectId ?? searchParams.get("project_id") ?? "");
   const { showField, filterPayload } = useFieldVisibility(
     "staff-masters",
     "staff-template",
@@ -83,6 +116,7 @@ export default function StaffTemplateForm() {
   const [fetching, setFetching] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
+  const [submitAttempts, setSubmitAttempts] = useState(0);
 
   // Pending prefill: values from the fetched template, applied once their option lists are ready
   const [pendingDriverId, setPendingDriverId] = useState<string | null>(null);
@@ -559,6 +593,27 @@ export default function StaffTemplateForm() {
     return staff ? [toStaffOption(staff), ...operatorOptions] : operatorOptions;
   })();
 
+  /* ================= NAVIGATION ================= */
+
+  const navigateToList = () => {
+    const listQuery = new URLSearchParams();
+    if (selectedCompanyId) {
+      listQuery.set("company_unique_id", selectedCompanyId);
+    }
+    if (selectedProjectId) {
+      listQuery.set("project_id", selectedProjectId);
+    }
+
+    navigate(
+      `${ENC_LIST_PATH}${listQuery.toString() ? `?${listQuery.toString()}` : ""}`
+    );
+  };
+
+  const closeForm = () => {
+    if (onCancel) onCancel();
+    else navigateToList();
+  };
+
   /* ================= SUBMIT ================= */
 
   const handleSubmit = async (e: FormEvent) => {
@@ -575,6 +630,7 @@ export default function StaffTemplateForm() {
     const validation = parseWithSchema(schema, fieldValues);
     if (!validation.success) {
       setFieldErrors(validation.errors);
+      setSubmitAttempts((count) => count + 1);
       return;
     }
     setFieldErrors({});
@@ -618,17 +674,8 @@ export default function StaffTemplateForm() {
         "success"
       );
 
-      const listQuery = new URLSearchParams();
-      if (selectedCompanyId) {
-        listQuery.set("company_unique_id", selectedCompanyId);
-      }
-      if (selectedProjectId) {
-        listQuery.set("project_id", selectedProjectId);
-      }
-
-      navigate(
-        `${ENC_LIST_PATH}${listQuery.toString() ? `?${listQuery.toString()}` : ""}`
-      );
+      if (onSaved) onSaved();
+      else navigateToList();
     } catch (error) {
       const message = extractError(error);
       setFormError(message);
@@ -640,203 +687,230 @@ export default function StaffTemplateForm() {
 
   /* ================= RENDER ================= */
 
+  const sections = (
+    <div className="space-y-3 sm:space-y-4">
+      {formError ? (
+        <div className="rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300">
+          <p className="font-semibold">{t("common.error")}</p>
+          <ul className="mt-2 list-disc space-y-1 pl-5">
+            {formError.split("\n").map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+
+      {(showField("company_id") || showField("project_id")) && (
+        <FormSection
+          index={1}
+          title={t("admin.staff_template.section_scope", "Company & project")}
+          description={t("admin.staff_template.section_scope_desc", "Which company and project this crew template belongs to.")}
+          columns={2}
+        >
+          {/* COMPANY */}
+          {showField("company_id") && (
+            <ValidatedField label={t("admin.nav.company") || "Company"} required htmlFor="company_id">
+              <Select
+                id="company_id"
+                value={selectedCompanyId}
+                onChange={(value) => handleCompanyChange(value)}
+                options={companyOptions}
+                placeholder={t("admin.nav.company_placeholder") || "Select company"}
+                disabled={fetching}
+              />
+            </ValidatedField>
+          )}
+
+          {/* PROJECT */}
+          {showField("project_id") && (
+            <ValidatedField label={t("admin.nav.project") || "Project"} required htmlFor="project_id">
+              <Select
+                id="project_id"
+                value={selectedProjectId}
+                onChange={(value) => handleProjectChange(value)}
+                options={projectOptions}
+                placeholder={t("admin.nav.project_placeholder") || "Select project"}
+                disabled={fetching}
+              />
+            </ValidatedField>
+          )}
+        </FormSection>
+      )}
+
+      <FormSection
+        index={showField("company_id") || showField("project_id") ? 2 : 1}
+        title={t("admin.staff_template.section_crew", "Crew")}
+        description={t("admin.staff_template.section_crew_desc", "The driver, operator and any extra operators on this template.")}
+        columns={2}
+        hasError={Boolean(fieldErrors.driver_id || fieldErrors.operator_id || fieldErrors.extra_operator_id || fieldErrors.status)}
+      >
+        {/* DRIVER */}
+        {showField("driver_id") && (
+          <ValidatedField
+            label={t("admin.staff_template.primary_driver")}
+            required
+            error={fieldErrors.driver_id || undefined}
+            shakeSignal={submitAttempts}
+          >
+            <Select
+              value={formData.driver_id}
+              onChange={(v) => {
+                setFormData((p) => ({ ...p, driver_id: v }));
+                setFieldErrors((prev) => ({ ...prev, driver_id: "" }));
+              }}
+              options={driverOptionsWithCurrent}
+              placeholder={t("common.select_option")}
+              required
+              disabled={fetching}
+            />
+          </ValidatedField>
+        )}
+
+        {/* OPERATOR */}
+        {showField("operator_id") && (
+          <ValidatedField
+            label={t("admin.staff_template.primary_operator")}
+            required
+            error={fieldErrors.operator_id || undefined}
+            shakeSignal={submitAttempts}
+          >
+            <Select
+              value={formData.operator_id}
+              onChange={(v) => {
+                setFormData((p) => ({ ...p, operator_id: v }));
+                setFieldErrors((prev) => ({ ...prev, operator_id: "" }));
+              }}
+              options={operatorOptionsWithCurrent}
+              placeholder={t("common.select_option")}
+              required
+              disabled={fetching}
+            />
+          </ValidatedField>
+        )}
+
+        {/* EXTRA OPERATORS */}
+        {showField("extra_operator_id") && (
+          <ValidatedField
+            label={t("admin.staff_template.extra_staff")}
+            error={fieldErrors.extra_operator_id || undefined}
+            shakeSignal={submitAttempts}
+          >
+            <MultiSelect
+              value={formData.extra_operator_id}
+              onChange={(e) =>
+                setFormData((prev) => ({
+                  ...prev,
+                  extra_operator_id: Array.isArray(e.value)
+                    ? e.value.map(String)
+                    : [],
+                }))
+              }
+              options={extraOperatorOptionsWithCurrent}
+              optionLabel="label"
+              optionValue="value"
+              maxSelectedLabels={3}
+              placeholder={t("common.select_option")}
+              className="!flex !h-10 !w-full !items-center !justify-between !rounded-md !border !border-input !bg-background !px-3 !py-2 !text-sm !shadow-none !ring-offset-background focus:!outline-none focus:!ring-2 focus:!ring-ring focus:!ring-offset-2 disabled:!cursor-not-allowed disabled:!opacity-50"
+              pt={{
+                labelContainer: {
+                  className: "!flex !flex-1 !items-center !overflow-hidden",
+                },
+                label: {
+                  className:
+                    "!m-0 !block !truncate !p-0 !text-sm !leading-5 !text-gray-900",
+                },
+                trigger: {
+                  className:
+                    "!ml-2 !flex !h-4 !w-4 !shrink-0 !items-center !justify-center !text-gray-500",
+                },
+                dropdownIcon: {
+                  className: "!h-4 !w-4 !opacity-50",
+                },
+                panel: {
+                  className: "!z-[80] !rounded-md !border !bg-white !shadow-md",
+                },
+              }}
+              filter
+              disabled={fetching}
+            />
+          </ValidatedField>
+        )}
+
+        {/* STATUS */}
+        {showField("status") && (
+          <ValidatedField
+            label={t("common.status")}
+            required
+            error={fieldErrors.status || undefined}
+            shakeSignal={submitAttempts}
+          >
+            <Select
+              value={formData.status}
+              onChange={(v) => {
+                setFormData((p) => ({ ...p, status: v as any }));
+                setFieldErrors((prev) => ({ ...prev, status: "" }));
+              }}
+              options={statusOptions}
+              placeholder={t("common.select_status")}
+              required
+              disabled={fetching}
+            />
+          </ValidatedField>
+        )}
+      </FormSection>
+    </div>
+  );
+
+  const actions = (
+    <>
+      <Button type="button" variant="outline" onClick={closeForm} className="rounded-lg">
+        {t("common.cancel")}
+      </Button>
+      <Button type="submit" disabled={submitting || fetching} className="rounded-lg">
+        {submitting ? (
+          <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white" aria-hidden />
+        ) : (
+          <Check className="h-4 w-4" aria-hidden />
+        )}
+        {submitting
+          ? t("common.saving")
+          : isEdit
+            ? t("common.update")
+            : t("common.save")}
+      </Button>
+    </>
+  );
+
+  const title = isEdit
+    ? t("admin.staff_template.title_edit")
+    : t("admin.staff_template.title_add");
+
+  if (isDrawer) {
+    return (
+      <FormDrawer
+        open={open}
+        onOpenChange={(next) => {
+          if (!next) closeForm();
+        }}
+        title={title}
+        description={t("admin.staff_template.subtitle")}
+        width="lg"
+        onSubmit={handleSubmit}
+        footer={actions}
+      >
+        {sections}
+      </FormDrawer>
+    );
+  }
+
   return (
     <div className="p-3">
-      <ComponentCard
-        title={
-          isEdit
-            ? t("admin.staff_template.title_edit")
-            : t("admin.staff_template.title_add")
-        }
-        desc={t("admin.staff_template.subtitle")}
-      >
-        <form onSubmit={handleSubmit} className="space-y-6">
-          {formError ? (
-            <div className="rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-700">
-              <p className="font-semibold">{t("common.error")}</p>
-              <ul className="mt-2 list-disc space-y-1 pl-5">
-                {formError.split("\n").map((line) => (
-                  <li key={line}>{line}</li>
-                ))}
-              </ul>
-            </div>
-          ) : null}
-
-          <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
-            {/* COMPANY */}
-            {showField("company_id") && (
-              <div>
-                <Label htmlFor="company_id">
-                  {t("admin.nav.company") || "Company"}
-                  <span className="text-red-500 ml-1">*</span>
-                </Label>
-                <Select
-                  id="company_id"
-                  value={selectedCompanyId}
-                  onChange={(value) => handleCompanyChange(value)}
-                  options={companyOptions}
-                  placeholder={t("admin.nav.company_placeholder") || "Select company"}
-                  disabled={fetching}
-                />
-              </div>
-            )}
-
-            {/* PROJECT */}
-            {showField("project_id") && (
-              <div>
-                <Label htmlFor="project_id">
-                  {t("admin.nav.project") || "Project"}
-                  <span className="text-red-500 ml-1">*</span>
-                </Label>
-                <Select
-                  id="project_id"
-                  value={selectedProjectId}
-                  onChange={(value) => handleProjectChange(value)}
-                  options={projectOptions}
-                  placeholder={t("admin.nav.project_placeholder") || "Select project"}
-                  disabled={fetching}
-                />
-              </div>
-            )}
-
-            {/* DRIVER */}
-            {showField("driver_id") && (
-              <div>
-                <Label>{t("admin.staff_template.primary_driver")}</Label>
-                <Select
-                  value={formData.driver_id}
-                  onChange={(v) => {
-                    setFormData((p) => ({ ...p, driver_id: v }));
-                    setFieldErrors((prev) => ({ ...prev, driver_id: "" }));
-                  }}
-                  options={driverOptionsWithCurrent}
-                  placeholder={t("common.select_option")}
-                  required
-                  disabled={fetching}
-                />
-                <FieldError message={fieldErrors.driver_id} />
-              </div>
-            )}
-
-            {/* OPERATOR */}
-            {showField("operator_id") && (
-              <div>
-                <Label>{t("admin.staff_template.primary_operator")}</Label>
-                <Select
-                  value={formData.operator_id}
-                  onChange={(v) => {
-                    setFormData((p) => ({ ...p, operator_id: v }));
-                    setFieldErrors((prev) => ({ ...prev, operator_id: "" }));
-                  }}
-                  options={operatorOptionsWithCurrent}
-                  placeholder={t("common.select_option")}
-                  required
-                  disabled={fetching}
-                />
-                <FieldError message={fieldErrors.operator_id} />
-              </div>
-            )}
-
-            {/* EXTRA OPERATORS */}
-            {showField("extra_operator_id") && (
-              <div>
-                <Label>{t("admin.staff_template.extra_staff")}</Label>
-                <MultiSelect
-                  value={formData.extra_operator_id}
-                  onChange={(e) =>
-                    setFormData((prev) => ({
-                      ...prev,
-                      extra_operator_id: Array.isArray(e.value)
-                        ? e.value.map(String)
-                        : [],
-                    }))
-                  }
-                  options={extraOperatorOptionsWithCurrent}
-                  optionLabel="label"
-                  optionValue="value"
-                  maxSelectedLabels={3}
-                  placeholder={t("common.select_option")}
-                  className="!flex !h-10 !w-full !items-center !justify-between !rounded-md !border !border-input !bg-background !px-3 !py-2 !text-sm !shadow-none !ring-offset-background focus:!outline-none focus:!ring-2 focus:!ring-ring focus:!ring-offset-2 disabled:!cursor-not-allowed disabled:!opacity-50"
-                  pt={{
-                    labelContainer: {
-                      className: "!flex !flex-1 !items-center !overflow-hidden",
-                    },
-                    label: {
-                      className:
-                        "!m-0 !block !truncate !p-0 !text-sm !leading-5 !text-gray-900",
-                    },
-                    trigger: {
-                      className:
-                        "!ml-2 !flex !h-4 !w-4 !shrink-0 !items-center !justify-center !text-gray-500",
-                    },
-                    dropdownIcon: {
-                      className: "!h-4 !w-4 !opacity-50",
-                    },
-                    panel: {
-                      className: "!z-[80] !rounded-md !border !bg-white !shadow-md",
-                    },
-                  }}
-                  filter
-                  disabled={fetching}
-                />
-              </div>
-            )}
-
-            {/* STATUS */}
-            {showField("status") && (
-              <div>
-                <Label>{t("common.status")}</Label>
-                <Select
-                  value={formData.status}
-                  onChange={(v) => {
-                    setFormData((p) => ({ ...p, status: v as any }));
-                    setFieldErrors((prev) => ({ ...prev, status: "" }));
-                  }}
-                  options={statusOptions}
-                  placeholder={t("common.select_status")}
-                  required
-                  disabled={fetching}
-                />
-                <FieldError message={fieldErrors.status} />
-              </div>
-            )}
-          </div>
-
-          {/* ACTIONS */}
-          <div className="flex justify-end gap-3">
-            <button
-              type="submit"
-              disabled={submitting || fetching}
-              className="rounded-lg bg-green-custom px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-50"
-            >
-              {submitting
-                ? t("common.saving")
-                : isEdit
-                  ? t("common.update")
-                  : t("common.save")}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                const listQuery = new URLSearchParams();
-                if (selectedCompanyId) {
-                  listQuery.set("company_unique_id", selectedCompanyId);
-                }
-                if (selectedProjectId) {
-                  listQuery.set("project_id", selectedProjectId);
-                }
-
-                navigate(
-                  `${ENC_LIST_PATH}${
-                    listQuery.toString() ? `?${listQuery.toString()}` : ""
-                  }`
-                );
-              }}
-              className="rounded-lg border border-gray-300 px-5 py-2.5 text-sm font-semibold text-gray-600"
-            >
-              {t("common.cancel")}
-            </button>
+      <ComponentCard title={title} desc={t("admin.staff_template.subtitle")}>
+        <form onSubmit={handleSubmit} noValidate>
+          {sections}
+          {/* Sticky on phones so Save is always reachable */}
+          <div className="sticky bottom-0 z-10 -mx-4 mt-5 flex flex-col-reverse gap-2 border-t border-gray-100 bg-white/95 px-4 py-3 backdrop-blur sm:static sm:mx-0 sm:flex-row sm:justify-end sm:border-0 sm:bg-transparent sm:px-0 sm:py-0 dark:border-white/10 dark:bg-transparent [&>*]:w-full sm:[&>*]:w-auto">
+            {actions}
           </div>
         </form>
       </ComponentCard>

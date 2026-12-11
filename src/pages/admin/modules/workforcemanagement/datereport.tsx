@@ -4,17 +4,23 @@ import { useProjectSelector } from "@/contexts/ProjectSelectorContext";
 import { ProjectSelectorBar } from "@/components/common/ProjectSelectorBar";
 
 import { DataTable } from "@/components/common/SafeDataTable";
-import { StackCell } from "@/components/common/TableCells";
 import { FilterBar } from "@/components/common/FilterBar";
 import { FilterSection, type ActiveFilterChip } from "@/components/common/ListToolbar";
 import { useDraftFilter } from "@/components/filters/useDraftFilter";
 import { combineFilters, type FilterPart } from "@/components/filters/useOptionFilter";
 import { Column } from "primereact/column";
-import { Button } from "primereact/button";
+import { ArrowLeft, CalendarDays, Eye, Gauge, Scale, Truck } from "lucide-react";
+import {
+  ExpandableDataTable,
+  ExportSlot,
+  PageHeader,
+  StatCard,
+  StatGrid,
+} from "@/components/common/kit";
 import { Dialog } from "primereact/dialog";
 import { FilterMatchMode } from "primereact/api";
 
-import "primereact/resources/themes/lara-light-cyan/theme.css";
+import "primereact/resources/themes/lara-light-indigo/theme.css";
 import "primereact/resources/primereact.min.css";
 import "primeicons/primeicons.css";
 
@@ -135,7 +141,11 @@ function DayTicketsDialog({
       draggable={false}
       resizable={false}
     >
-      {error && <p className="text-red-600 mb-3">{t(error)}</p>}
+      {error && (
+        <div role="alert" className="mb-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[13px] text-red-700">
+          {t(error)}
+        </div>
+      )}
       <DataTable
         localData
         value={rows}
@@ -198,27 +208,27 @@ export default function DateReport() {
   const dateFilter: FilterPart = {
     field: (
       <FilterSection label="Date range">
+        {/* Inputs are not nested in <label>: the inline filter row hides
+            labels, so each input carries its own accessible name. */}
         <div className="grid grid-cols-2 gap-2">
-          <label className="text-xs text-gray-500">
-            {t("admin.workforce_management.date_report.filters.from")}
-            <input
-              type="date"
-              value={dateRange.draft.from}
-              max={dateRange.draft.to || undefined}
-              onChange={(e) => dateRange.setField("from", e.target.value)}
-              className="mt-1 h-10 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground"
-            />
-          </label>
-          <label className="text-xs text-gray-500">
-            {t("admin.workforce_management.date_report.filters.to")}
-            <input
-              type="date"
-              value={dateRange.draft.to}
-              min={dateRange.draft.from || undefined}
-              onChange={(e) => dateRange.setField("to", e.target.value)}
-              className="mt-1 h-10 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground"
-            />
-          </label>
+          <input
+            type="date"
+            aria-label={t("admin.workforce_management.date_report.filters.from")}
+            title={t("admin.workforce_management.date_report.filters.from")}
+            value={dateRange.draft.from}
+            max={dateRange.draft.to || undefined}
+            onChange={(e) => dateRange.setField("from", e.target.value)}
+            className="h-9 w-full rounded-lg border border-input bg-background px-3 text-[13px] text-foreground"
+          />
+          <input
+            type="date"
+            aria-label={t("admin.workforce_management.date_report.filters.to")}
+            title={t("admin.workforce_management.date_report.filters.to")}
+            value={dateRange.draft.to}
+            min={dateRange.draft.from || undefined}
+            onChange={(e) => dateRange.setField("to", e.target.value)}
+            className="h-9 w-full rounded-lg border border-input bg-background px-3 text-[13px] text-foreground"
+          />
         </div>
       </FilterSection>
     ),
@@ -326,20 +336,31 @@ export default function DateReport() {
     [filters, rows],
   );
 
+  const totals = useMemo(() => {
+    const trips = rows.reduce((sum, r) => sum + (Number(r.total_trip) || 0), 0);
+    const net = rows.reduce((sum, r) => sum + (Number(r.total_net_weight) || 0), 0);
+    return { trips, net, avg: trips ? net / trips : 0 };
+  }, [rows]);
+  const [exportSlot, setExportSlot] = useState<HTMLDivElement | null>(null);
+
+  const backButton = (
+    <button
+      type="button"
+      onClick={() => navigate(`/${encWorkforceManagement}/${encWorkforceManagement}`)}
+      className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border border-border bg-card px-3.5 text-[13px] font-semibold text-gray-700 transition-colors hover:bg-gray-50 dark:text-gray-200 dark:hover:bg-white/5"
+    >
+      <ArrowLeft className="h-4 w-4" aria-hidden />
+      {t("common.back")}
+    </button>
+  );
+
   // ---------- UI ----------
   if (!contextLoading && !API_BASE) {
     return (
       <>
         <ProjectSelectorBar />
         <div className="p-3">
-          <div className="flex justify-end mb-4">
-            <Button
-              icon="pi pi-arrow-left"
-              label={t("common.back")}
-              severity="success"
-              onClick={() => navigate(`/${encWorkforceManagement}/${encWorkforceManagement}`)}
-            />
-          </div>
+          <div className="mb-4 flex justify-end">{backButton}</div>
           <div className="flex flex-col items-center justify-center py-20 text-gray-400">
             <p className="text-base font-medium">{t("admin.workforce_management.date_report.error_no_api")}</p>
             <p className="text-sm mt-1">Set a Weighment API URL in the project settings to enable this report.</p>
@@ -349,38 +370,49 @@ export default function DateReport() {
     );
   }
 
+  const rangeHint = `${fromDate} – ${toDate}`;
+
   return (
     <>
       <ProjectSelectorBar />
-      <div className="p-3">
-      <div className="bg-white p-6 rounded-lg shadow-lg">
-        {/* Header with Back button */}
-        <div className="flex justify-between items-center mb-4">
-          <div>
-            <h1 className="text-2xl font-bold">
-              {t("admin.workforce_management.date_report.title")}
-            </h1>
-            <p className="text-sm text-gray-500">
-              {t("admin.workforce_management.date_report.subtitle")}
-            </p>
+      <div className="p-3 sm:p-4">
+        <PageHeader
+          title={t("admin.workforce_management.date_report.title")}
+          subtitle={t("admin.workforce_management.date_report.subtitle")}
+          actions={
+            <>
+              <ExportSlot slotRef={setExportSlot} />
+              {backButton}
+            </>
+          }
+        />
+
+        {error && (
+          <div role="alert" className="mb-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[13px] text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-400">
+            {t(error)}
           </div>
-          <Button
-            icon="pi pi-arrow-left"
-            label={t("common.back")}
-            severity="success"
-            onClick={() =>
-              navigate(`/${encWorkforceManagement}/${encWorkforceManagement}`)
-            }
-          />
-        </div>
+        )}
 
-        {/* Error message */}
-        {error && <p className="text-red-600 mb-3">{t(error)}</p>}
+        <StatGrid>
+          <StatCard index={0} icon={CalendarDays} tone="primary" label="Days" value={rows.length} loading={loading && rows.length === 0} trend={rangeHint} />
+          <StatCard index={1} icon={Truck} tone="secondary" label={t("admin.workforce_management.date_report.columns.trips")} value={totals.trips} loading={loading && rows.length === 0} trend={rangeHint} />
+          <StatCard index={2} icon={Scale} tone="blue" label={t("admin.workforce_management.date_report.columns.net")} value={totals.net} loading={loading && rows.length === 0} trend={rangeHint} />
+          <StatCard index={3} icon={Gauge} tone="amber" label={t("admin.workforce_management.date_report.columns.avg_trip")} value={totals.avg} decimals={2} loading={loading && rows.length === 0} trend="Net weight per trip" />
+        </StatGrid>
 
-        {/* DataTable */}
-        <DataTable
+        <ExpandableDataTable<ApiRow>
           value={rows}
+          dataKey="date"
           exportRows={exportRows}
+          documentsSlot={exportSlot}
+          onRefresh={() => loadData()}
+          detailFields={[
+            { key: "start", label: t("admin.workforce_management.date_report.columns.start_time"), value: (r) => formatTime(r.Start_Time) },
+            { key: "end", label: t("admin.workforce_management.date_report.columns.end_time"), value: (r) => formatTime(r.End_Time) },
+            { key: "dry", label: t("admin.workforce_management.date_report.columns.dry"), value: (r) => formatNumber(r.dry_weight) },
+            { key: "wet", label: t("admin.workforce_management.date_report.columns.wet"), value: (r) => formatNumber(r.wet_weight) },
+            { key: "mixed", label: t("admin.workforce_management.date_report.columns.mixed"), value: (r) => formatNumber(r.mix_weight) },
+          ]}
           paginator
           rows={10}
           rowsPerPageOptions={[5, 10, 25, 50]}
@@ -393,112 +425,64 @@ export default function DateReport() {
           globalFilterFields={DATE_REPORT_GLOBAL_FIELDS}
           emptyMessage={t("admin.workforce_management.date_report.empty_message")}
           className="p-datatable-sm"
-          fitWidth
         >
           <Column
             header={t("admin.workforce_management.date_report.columns.s_no")}
             body={indexTemplate}
-            style={{ width: "6%" }}
+            style={{ width: "4.5rem" }}
           />
           <Column
             field="date"
             header={t("admin.workforce_management.date_report.columns.date")}
             sortable
-            style={{ width: "14%" }}
-          />
-          <Column
-            header="Time"
-            style={{ width: "18%" }}
-            body={(r: ApiRow) => (
-              <StackCell
-                lines={[
-                  {
-                    label: t("admin.workforce_management.date_report.columns.start_time"),
-                    value: formatTime(r.Start_Time),
-                  },
-                  {
-                    label: t("admin.workforce_management.date_report.columns.end_time"),
-                    value: formatTime(r.End_Time),
-                  },
-                ]}
-              />
-            )}
+            body={(r: ApiRow) => <span className="font-semibold">{r.date}</span>}
           />
           <Column
             field="total_trip"
             header={t("admin.workforce_management.date_report.columns.trips")}
             sortable
-            style={{ width: "10%" }}
-          />
-          <Column
-            header="Waste Split"
-            style={{ width: "26%" }}
-            body={(r: ApiRow) => (
-              <StackCell
-                lines={[
-                  {
-                    label: t("admin.workforce_management.date_report.columns.dry"),
-                    value: formatNumber(r.dry_weight),
-                  },
-                  {
-                    label: t("admin.workforce_management.date_report.columns.wet"),
-                    value: formatNumber(r.wet_weight),
-                  },
-                  {
-                    label: t("admin.workforce_management.date_report.columns.mixed"),
-                    value: formatNumber(r.mix_weight),
-                  },
-                ]}
-              />
-            )}
+            style={{ width: "13%" }}
           />
           <Column
             field="total_net_weight"
             header={t("admin.workforce_management.date_report.columns.net")}
             sortable
-            style={{ width: "26%" }}
-            body={(r: ApiRow) => (
-              <StackCell
-                primary={formatNumber(r.total_net_weight)}
-                lines={[
-                  {
-                    label: t("admin.workforce_management.date_report.columns.avg_trip"),
-                    value: Number(r.average_weight_per_trip).toFixed(2),
-                  },
-                ]}
-              />
-            )}
+            style={{ width: "18%" }}
+            body={(r: ApiRow) => <span className="font-semibold tabular-nums">{formatNumber(r.total_net_weight)}</span>}
+          />
+          <Column
+            header={t("admin.workforce_management.date_report.columns.avg_trip")}
+            style={{ width: "16%" }}
+            body={(r: ApiRow) => <span className="tabular-nums">{Number(r.average_weight_per_trip).toFixed(2)}</span>}
           />
           <Column
             header={t("common.actions", "Actions")}
             exportable={false}
-            style={{ width: "6%" }}
+            style={{ width: "6.5rem" }}
             body={(r: ApiRow) => (
               <div className="flex justify-center">
-                <Button
-                  icon="pi pi-eye"
-                  rounded
-                  text
-                  severity="info"
+                <button
+                  type="button"
+                  title="View tickets for this day"
                   aria-label="View tickets"
-                  tooltip="View tickets for this day"
-                  tooltipOptions={{ position: "left" }}
                   onClick={() => setViewing(r)}
-                />
+                  className="grid h-8 w-8 place-items-center rounded-lg border border-border bg-card text-gray-600 transition-colors hover:border-green-300 hover:bg-green-50 hover:text-green-700 dark:text-gray-300"
+                >
+                  <Eye className="h-4 w-4" aria-hidden />
+                </button>
               </div>
             )}
           />
-        </DataTable>
+        </ExpandableDataTable>
       </div>
-    </div>
-    {viewing && (
-      <DayTicketsDialog
-        summary={viewing}
-        apiBase={dayWiseWeighmentApiUrl}
-        apiKey={API_KEY}
-        onClose={() => setViewing(null)}
-      />
-    )}
+      {viewing && (
+        <DayTicketsDialog
+          summary={viewing}
+          apiBase={dayWiseWeighmentApiUrl}
+          apiKey={API_KEY}
+          onClose={() => setViewing(null)}
+        />
+      )}
     </>
   );
 }

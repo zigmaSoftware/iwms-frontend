@@ -7,7 +7,8 @@ import Swal from "@/lib/notify";
 import ComponentCard from "@/components/common/ComponentCard";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import Label from "@/components/form/Label";
+import { Button } from "@/components/ui/button";
+import { Check } from "lucide-react";
 import Select from "@/components/form/Select";
 import { getEncryptedRoute } from "@/utils/routeCache";
 import { filterActiveRecords } from "@/utils/customerUtils";
@@ -18,8 +19,8 @@ import { adminApi } from "@/helpers/admin/registry";
 import { vehicleCreationSchema } from "@/schemas/masters/transportMasters/vehicleCreation.schema";
 import { requireWhenVisible } from "@/schemas/shared/visibility";
 import { parseWithSchema, type FieldErrors } from "@/schemas/shared/parseFormErrors";
-import { FieldError } from "@/components/form/FieldError";
 import { FormSelect } from "@/components/common/FormSelect";
+import { FormDrawer, FormSection, ValidatedField } from "@/components/common/kit";
 
 
 const { encTransportMaster, encVehicleCreation } = getEncryptedRoute();
@@ -38,6 +39,7 @@ const VEHICLE_CREATION_FIELDS: Record<string, string[]> = {
   insurance_expiry_date: ["insurance_expiry_date"],
   vehicle_condition: ["vehicle_condition"],
   fuel_tank_capacity: ["fuel_tank_capacity"],
+  tare_weight_kg: ["tare_weight_kg"],
   is_active: ["is_active", "status", "active_status"],
   company_id_input: ["company_id_input", "company_id", "company"],
   project_id_input: ["project_id_input", "project_id", "project"],
@@ -64,12 +66,64 @@ const isImageUrl = (url?: string | null) => {
 const resolveId = (item: { unique_id?: string; id?: string | number }) =>
   String(item?.unique_id ?? item?.id ?? "");
 
+type LookupRecord = {
+  unique_id?: string;
+  id?: string | number;
+  is_active?: boolean;
+  vehicleType?: string;
+  fuel_type?: string;
+  staffusertype_name?: string;
+  designation?: string;
+  employee_name?: string;
+} & Record<string, unknown>;
+
+const toLookupList = (value: unknown): LookupRecord[] => {
+  if (Array.isArray(value)) return value as LookupRecord[];
+  if (value && typeof value === "object" && Array.isArray((value as { results?: unknown }).results)) {
+    return (value as { results: LookupRecord[] }).results;
+  }
+  return [];
+};
+
+const messageFromError = (value: unknown, fallback: string) => {
+  const error = value as { response?: { data?: unknown }; message?: unknown };
+  return String(error.response?.data ?? error.message ?? fallback);
+};
+
 // ─── Component ────────────────────────────────────────────────────────────────
 
-export default function VehicleCreationForm() {
+export type VehicleCreationFormProps = {
+  /** "page" (default) = the routed /new and /:id/edit screens;
+   *  "drawer" = the slide-over opened from the Vehicle list. */
+  variant?: "page" | "drawer";
+  /** Drawer only: whether the panel is open (kept mounted so the close
+   *  animation can play). */
+  open?: boolean;
+  /** Drawer only: the vehicle to edit; omit to add a new one. */
+  recordId?: string | null;
+  /** Drawer only: company/project the list is currently filtered to. */
+  initialCompanyId?: string | null;
+  initialProjectId?: string | null;
+  /** Drawer only: close without saving. */
+  onCancel?: () => void;
+  /** Drawer only: called after a successful create/update. */
+  onSaved?: () => void;
+};
+
+export default function VehicleCreationForm({
+  variant = "page",
+  open = true,
+  recordId,
+  initialCompanyId,
+  initialProjectId,
+  onCancel,
+  onSaved,
+}: VehicleCreationFormProps = {}) {
+  const isDrawer = variant === "drawer";
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const { id } = useParams<{ id: string }>();
+  const params = useParams<{ id: string }>();
+  const id = isDrawer ? (recordId ?? undefined) : params.id;
   const isEdit = Boolean(id);
   const { showField, filterPayload } = useFieldVisibility(
     "transport-master",
@@ -79,7 +133,10 @@ export default function VehicleCreationForm() {
 
   // ── Company / Project (same hook used across all forms) ───────────────────
   const location = useLocation();
-  const routeState = location.state as { companyUniqueId?: string; projectId?: string } | null;
+  const pageRouteState = location.state as { companyUniqueId?: string; projectId?: string } | null;
+  const routeState = isDrawer
+    ? { companyUniqueId: initialCompanyId ?? undefined, projectId: initialProjectId ?? undefined }
+    : pageRouteState;
   const {
     companyUniqueId,
     projectId,
@@ -93,40 +150,40 @@ export default function VehicleCreationForm() {
   } = useCompanyProjectSelection({ isEdit, initialCompanyId: routeState?.companyUniqueId, initialProjectId: routeState?.projectId });
 
   // ── Record fetch ──────────────────────────────────────────────────────────
-  const [recordData, setRecordData] = useState<any>(null);
+  const [recordData, setRecordData] = useState<Record<string, unknown> | null>(null);
   const [loadingRecord, setLoadingRecord] = useState(false);
   useEffect(() => {
     if (!isEdit || !id) return;
     let cancelled = false;
     setLoadingRecord(true);
     adminApi.vehicleCreations.read(id)
-      .then((res: any) => {
+      .then((res: unknown) => {
         if (cancelled) return;
-        setRecordData(res);
+        setRecordData(res as Record<string, unknown>);
         setLoadingRecord(false);
       })
-      .catch((err: any) => {
+      .catch((err: unknown) => {
         if (cancelled) return;
         setLoadingRecord(false);
         Swal.fire({
           icon: "error",
           title: t("common.load_failed"),
-          text: String(err?.response?.data ?? err?.message ?? t("common.request_failed")),
+          text: messageFromError(err, t("common.request_failed")),
         });
       });
     return () => { cancelled = true; };
-  }, [id, isEdit]);
+  }, [id, isEdit, t]);
 
   // ── Dropdown data fetch ───────────────────────────────────────────────────
-  const [vehicleTypeData, setVehicleTypeData] = useState<any[]>([]);
-  const [fuelTypeData, setFuelTypeData] = useState<any[]>([]);
-  const [supervisorData, setSupervisorData] = useState<any[]>([]);
+  const [vehicleTypeData, setVehicleTypeData] = useState<LookupRecord[]>([]);
+  const [fuelTypeData, setFuelTypeData] = useState<LookupRecord[]>([]);
+  const [supervisorData, setSupervisorData] = useState<LookupRecord[]>([]);
   useEffect(() => {
     let cancelled = false;
     adminApi.vehicleTypes.readAll()
-      .then((res: any) => {
+      .then((res: unknown) => {
         if (cancelled) return;
-        setVehicleTypeData(Array.isArray(res) ? res : (res?.results ?? []));
+        setVehicleTypeData(toLookupList(res));
       })
       .catch(() => {});
     return () => { cancelled = true; };
@@ -135,9 +192,9 @@ export default function VehicleCreationForm() {
   useEffect(() => {
     let cancelled = false;
     adminApi.fuels.readAll()
-      .then((res: any) => {
+      .then((res: unknown) => {
         if (cancelled) return;
-        setFuelTypeData(Array.isArray(res) ? res : (res?.results ?? []));
+        setFuelTypeData(toLookupList(res));
       })
       .catch(() => {});
     return () => { cancelled = true; };
@@ -151,9 +208,9 @@ export default function VehicleCreationForm() {
     let cancelled = false;
     adminApi.staffCreation
       .readAll({ params: { company_id: companyUniqueId, project_id: projectId || undefined } })
-      .then((res: any) => {
+      .then((res: unknown) => {
         if (cancelled) return;
-        setSupervisorData(Array.isArray(res) ? res : (res?.results ?? []));
+        setSupervisorData(toLookupList(res));
       })
       .catch(() => {});
     return () => { cancelled = true; };
@@ -180,6 +237,7 @@ export default function VehicleCreationForm() {
     insuranceExpiryDate: "",
     vehicleCondition: "NEW",
     fuelTankCapacity: "",
+    tareWeightKg: "",
     isActive: "true",
   });
 
@@ -203,7 +261,7 @@ export default function VehicleCreationForm() {
   useEffect(() => {
     if (!isEdit || !recordData) return;
 
-    const res = recordData as Record<string, unknown>;
+    const res = recordData;
     const vehicleTypeId = toStr(res.vehicle_type_id);
     const fuelTypeId = toStr(res.fuel_type_id);
     const supervisorId = toStr(res.supervisor_id);
@@ -224,6 +282,7 @@ export default function VehicleCreationForm() {
       insuranceExpiryDate: toStr(res.insurance_expiry_date),
       vehicleCondition: toStr(res.vehicle_condition) || "NEW",
       fuelTankCapacity: toStr(res.fuel_tank_capacity),
+      tareWeightKg: toStr(res.tare_weight_kg),
       isActive: String(res.is_active ?? true),
     });
 
@@ -399,24 +458,40 @@ export default function VehicleCreationForm() {
     if (!previewUrl) return null;
     const label = file?.name ?? extractFileName(previewUrl);
     return (
-      <div className="flex gap-2 mt-2">
+      <div className="mt-2 flex flex-wrap gap-2">
         <button
           type="button"
           onClick={onPreview}
-          className="bg-blue-600 text-white px-3 py-1 rounded text-sm"
+          className="inline-flex items-center gap-1 rounded-md border border-blue-100 bg-blue-50 px-2.5 py-1 text-xs font-semibold text-blue-700 hover:bg-blue-100 dark:border-blue-500/20 dark:bg-blue-500/10 dark:text-blue-300"
         >
           {t("admin.vehicle_creation.preview_label")} ({label})
         </button>
         <button
           type="button"
           onClick={onRemove}
-          className="bg-red-500 text-white px-3 py-1 rounded text-sm"
+          className="inline-flex items-center gap-1 rounded-md border border-red-100 bg-red-50 px-2.5 py-1 text-xs font-semibold text-red-600 hover:bg-red-100 dark:border-red-500/20 dark:bg-red-500/10 dark:text-red-400"
         >
           {t("common.remove")}
         </button>
       </div>
     );
   };
+
+  // ── Form sections (a section with every field permission-hidden is skipped,
+  //    and the remaining ones are numbered 1, 2, 3 in order) ────────────────
+  const showAssignment = ["company_id_input", "project_id_input", "supervisor_id"].some(showField);
+  const showVehicle = [
+    "vehicle_no", "vehicle_type_id", "fuel_type_id", "vehicle_condition", "capacity",
+    "mileage_per_liter", "fuel_tank_capacity", "tare_weight_kg", "is_active",
+  ].some(showField);
+  const showCompliance = [
+    "vehicle_insurance", "insurance_expiry_date", "service_record", "rc_upload", "vehicle_insurance_file",
+  ].some(showField);
+  const visibleSections = [showAssignment, showVehicle, showCompliance];
+  /** 1-based number of the section at `position`, counting only visible ones. */
+  const sectionNumber = (position: number) =>
+    visibleSections.slice(0, position + 1).filter(Boolean).length;
+  const [submitAttempts, setSubmitAttempts] = useState(0);
 
   // ── Submit ─────────────────────────────────────────────────────────────────
   const handleSubmit = async (e: React.FormEvent) => {
@@ -434,12 +509,14 @@ export default function VehicleCreationForm() {
       insurance_expiry_date: form.insuranceExpiryDate,
       vehicle_condition: form.vehicleCondition,
       fuel_tank_capacity: form.fuelTankCapacity,
+      tare_weight_kg: form.tareWeightKg,
       is_active: form.isActive,
     };
     const schema = requireWhenVisible(vehicleCreationSchema, showField);
     const validation = parseWithSchema(schema, fieldValues);
     if (!validation.success) {
       setFieldErrors(validation.errors);
+      setSubmitAttempts((count) => count + 1);
       Swal.fire(
         t("common.warning"),
         `${t("common.please_fill")}: ${t("admin.vehicle_creation.vehicle_no")}`,
@@ -474,6 +551,7 @@ export default function VehicleCreationForm() {
       insurance_expiry_date: form.insuranceExpiryDate || null,
       vehicle_condition: form.vehicleCondition,
       fuel_tank_capacity: form.fuelTankCapacity || null,
+      tare_weight_kg: form.tareWeightKg || null,
       is_active: form.isActive === "true",
       company_id_input: companyUniqueId,
       project_id_input: projectId || null,
@@ -527,7 +605,8 @@ export default function VehicleCreationForm() {
         timer: 1500,
         showConfirmButton: false,
       });
-      navigate(ENC_LIST_PATH, { state: { companyUniqueId, projectId } });
+      if (onSaved) onSaved();
+      else navigate(ENC_LIST_PATH, { state: { companyUniqueId, projectId } });
     } catch (error) {
       Swal.fire(t("common.save_failed"), extractErr(error), "error");
     } finally {
@@ -536,327 +615,336 @@ export default function VehicleCreationForm() {
   };
 
   // ── Render ─────────────────────────────────────────────────────────────────
-  return (
-    <ComponentCard
-      title={
-        isEdit
-          ? t("admin.vehicle_creation.title_edit")
-          : t("admin.vehicle_creation.title_add")
-      }
-    >
-      <form onSubmit={handleSubmit} noValidate>
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+  const closeForm = () => {
+    if (onCancel) onCancel();
+    else navigate(ENC_LIST_PATH, { state: { companyUniqueId, projectId } });
+  };
 
+  const renderUpload = (opts: {
+    inputId: string;
+    label: string;
+    previewUrl: string;
+    isPreviewImage: boolean;
+    file: File | null;
+    onChange: (file: File | null) => void;
+    onRemove: () => void;
+  }) => (
+    <ValidatedField htmlFor={opts.inputId} label={opts.label}>
+      <input
+        id={opts.inputId}
+        type="file"
+        hidden
+        onChange={(e) => opts.onChange(e.target.files?.[0] ?? null)}
+      />
+      <div
+        role="button"
+        tabIndex={0}
+        className="cursor-pointer rounded-xl border-2 border-dashed border-gray-200 bg-gray-50 p-4 transition-colors hover:border-green-400 hover:bg-green-50/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:border-white/10 dark:bg-white/[0.03]"
+        onClick={() => document.getElementById(opts.inputId)?.click()}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            document.getElementById(opts.inputId)?.click();
+          }
+        }}
+      >
+        {opts.previewUrl ? (
+          <img
+            src={opts.isPreviewImage ? opts.previewUrl : FILE_ICON}
+            alt={opts.label}
+            className="w-full h-24 object-contain"
+          />
+        ) : (
+          <img src={FILE_ICON} alt="" className="w-12 h-12 mx-auto opacity-60" />
+        )}
+      </div>
+      {renderFileActions(
+        opts.previewUrl,
+        opts.file,
+        () => window.open(opts.previewUrl, "_blank", "noopener,noreferrer"),
+        opts.onRemove,
+      )}
+    </ValidatedField>
+  );
+
+  const sections = (
+    <div className="space-y-3 sm:space-y-4">
+      {showAssignment && (
+        <FormSection
+          index={sectionNumber(0)}
+          title={t("admin.vehicle_creation.section_assignment")}
+          description={t("admin.vehicle_creation.section_assignment_desc")}
+          columns={2}
+        >
           {/* Company */}
           {showField("company_id_input") && (
-          <div>
-            <Label htmlFor="company">
-              {t("admin.nav.company")}{" "}
-              <span className="text-red-500">*</span>
-            </Label>
-            <FormSelect
-              id="company"
-              value={companyUniqueId}
-              onChange={onCompanyChange}
-              options={companies}
-              required
-              disabled={
-                Boolean(loggedInCompanyUniqueId) ||
-                (!isSuperAdmin && !loggedInCompanyUniqueId) ||
-                companies.length === 0
-              }
-              placeholder={
-                loggedInCompanyUniqueId
-                  ? t("common.company_from_profile")
-                  : t("common.select_item_placeholder", { item: t("admin.nav.company") })
-              }
-            />
-          </div>
+            <ValidatedField htmlFor="company" label={t("admin.nav.company")} required>
+              <FormSelect
+                id="company"
+                value={companyUniqueId}
+                onChange={onCompanyChange}
+                options={companies}
+                required
+                disabled={
+                  Boolean(loggedInCompanyUniqueId) ||
+                  (!isSuperAdmin && !loggedInCompanyUniqueId) ||
+                  companies.length === 0
+                }
+                placeholder={
+                  loggedInCompanyUniqueId
+                    ? t("common.company_from_profile")
+                    : t("common.select_item_placeholder", { item: t("admin.nav.company") })
+                }
+              />
+            </ValidatedField>
           )}
-
           {/* Project */}
           {showField("project_id_input") && (
-          <div>
-            <Label htmlFor="project">
-              {t("admin.nav.project")}{" "}
-              <span className="text-red-500">*</span>
-            </Label>
-            <FormSelect
-              id="project"
-              value={projectId}
-              onChange={setProjectId}
-              options={projects}
+            <ValidatedField
+              htmlFor="project"
+              label={t("admin.nav.project")}
               required
-              disabled={!companyUniqueId || projects.length === 0}
-              placeholder={
-                companyUniqueId
-                  ? t("common.select_item_placeholder", { item: t("admin.nav.project") })
-                  : t("common.select_company_first", { defaultValue: "Select a company first" })
+              hint={
+                companyUniqueId && projects.length === 0
+                  ? t("common.no_projects_found", {
+                      defaultValue: "No projects found for the selected company.",
+                    })
+                  : undefined
               }
-            />
-            {companyUniqueId && projects.length === 0 && (
-              <p className="text-xs text-amber-600 mt-1">
-                {t("common.no_projects_found", {
-                  defaultValue: "No projects found for the selected company.",
-                })}
-              </p>
-            )}
-          </div>
+            >
+              <FormSelect
+                id="project"
+                value={projectId}
+                onChange={setProjectId}
+                options={projects}
+                required
+                disabled={!companyUniqueId || projects.length === 0}
+                placeholder={
+                  companyUniqueId
+                    ? t("common.select_item_placeholder", { item: t("admin.nav.project") })
+                    : t("common.select_company_first", { defaultValue: "Select a company first" })
+                }
+              />
+            </ValidatedField>
           )}
-
-          {/* Vehicle Type */}
-          {showField("vehicle_type_id") && (
-          <div>
-            <Label htmlFor="vehicleType">
-              {t("admin.vehicle_creation.vehicle_type")}
-            </Label>
-            <Select
-              id="vehicleType"
-              value={form.vehicleTypeId}
-              onChange={(value) => update("vehicleTypeId", value)}
-              options={vehicleTypeOptions}
-              placeholder={t("common.select_item_placeholder", {
-                item: t("admin.vehicle_creation.vehicle_type"),
-              })}
-              className="input-validate w-full"
-            />
-          </div>
-          )}
-
-          {/* Fuel Type */}
-          {showField("fuel_type_id") && (
-          <div>
-            <Label htmlFor="fuelType">
-              {t("admin.vehicle_creation.fuel_type")}
-            </Label>
-            <Select
-              id="fuelType"
-              value={form.fuelTypeId}
-              onChange={(value) => update("fuelTypeId", value)}
-              options={fuelTypeOptions}
-              placeholder={t("common.select_item_placeholder", {
-                item: t("admin.vehicle_creation.fuel_type"),
-              })}
-              className="input-validate w-full"
-            />
-          </div>
-          )}
-
           {/* Supervisor */}
           {showField("supervisor_id") && (
-          <div>
-            <Label htmlFor="supervisor">
-              {t("admin.vehicle_creation.supervisor")}
-            </Label>
-            <Select
-              id="supervisor"
-              value={form.supervisorId}
-              onChange={(value) => update("supervisorId", value)}
-              options={supervisorOptions}
-              placeholder={t("common.select_item_placeholder", {
-                item: t("admin.vehicle_creation.supervisor"),
-              })}
-              className="input-validate w-full"
-            />
-          </div>
+            <ValidatedField htmlFor="supervisor" label={t("admin.vehicle_creation.supervisor")}>
+              <Select
+                id="supervisor"
+                value={form.supervisorId}
+                onChange={(value) => update("supervisorId", value)}
+                options={supervisorOptions}
+                placeholder={t("common.select_item_placeholder", {
+                  item: t("admin.vehicle_creation.supervisor"),
+                })}
+                className="input-validate w-full"
+              />
+            </ValidatedField>
           )}
-
+        </FormSection>
+      )}
+      {showVehicle && (
+        <FormSection
+          index={sectionNumber(1)}
+          title={t("admin.vehicle_creation.section_vehicle")}
+          description={t("admin.vehicle_creation.section_vehicle_desc")}
+          columns={isDrawer ? 2 : 3}
+          hasError={Boolean(fieldErrors.vehicle_no)}
+        >
           {/* Vehicle No */}
           {showField("vehicle_no") && (
-          <div>
-            <Label htmlFor="vehicleNo">
-              {t("admin.vehicle_creation.vehicle_no")}{" "}
-              <span className="text-red-500">*</span>
-            </Label>
-            <Input
-              id="vehicleNo"
-              value={form.vehicleNo}
-              onChange={(e) => {
-                update("vehicleNo", e.target.value);
-                setFieldErrors((prev) => ({ ...prev, vehicle_no: "" }));
-              }}
-              placeholder={t("admin.vehicle_creation.vehicle_no_placeholder")}
-              className="input-validate w-full"
+            <ValidatedField
+              htmlFor="vehicleNo"
+              label={t("admin.vehicle_creation.vehicle_no")}
               required
-            />
-            <FieldError message={fieldErrors.vehicle_no} />
-          </div>
+              error={fieldErrors.vehicle_no || undefined}
+              valid={!fieldErrors.vehicle_no && form.vehicleNo.trim().length > 0}
+              shakeSignal={submitAttempts}
+            >
+              <Input
+                id="vehicleNo"
+                value={form.vehicleNo}
+                onChange={(e) => {
+                  update("vehicleNo", e.target.value);
+                  setFieldErrors((prev) => ({ ...prev, vehicle_no: "" }));
+                }}
+                placeholder={t("admin.vehicle_creation.vehicle_no_placeholder")}
+                className="input-validate w-full"
+                required
+              />
+            </ValidatedField>
           )}
-
-          {/* Capacity */}
-          {showField("capacity") && (
-          <div>
-            <Label htmlFor="capacity">
-              {t("admin.vehicle_creation.capacity")}
-            </Label>
-            <Input
-              id="capacity"
-              value={form.capacity}
-              onChange={(e) => update("capacity", e.target.value)}
-              placeholder={t("admin.vehicle_creation.capacity_placeholder")}
-              className="input-validate w-full"
-            />
-          </div>
+          {/* Vehicle Type */}
+          {showField("vehicle_type_id") && (
+            <ValidatedField htmlFor="vehicleType" label={t("admin.vehicle_creation.vehicle_type")}>
+              <Select
+                id="vehicleType"
+                value={form.vehicleTypeId}
+                onChange={(value) => update("vehicleTypeId", value)}
+                options={vehicleTypeOptions}
+                placeholder={t("common.select_item_placeholder", {
+                  item: t("admin.vehicle_creation.vehicle_type"),
+                })}
+                className="input-validate w-full"
+              />
+            </ValidatedField>
           )}
-
-          {/* Mileage Per Liter */}
-          {showField("mileage_per_liter") && (
-          <div>
-            <Label htmlFor="mileagePerLiter">
-              {t("admin.vehicle_creation.mileage_per_liter")}
-            </Label>
-            <Input
-              id="mileagePerLiter"
-              value={form.mileagePerLiter}
-              onChange={(e) => update("mileagePerLiter", e.target.value)}
-              placeholder={t("admin.vehicle_creation.mileage_placeholder")}
-              className="input-validate w-full"
-            />
-          </div>
+          {/* Fuel Type */}
+          {showField("fuel_type_id") && (
+            <ValidatedField htmlFor="fuelType" label={t("admin.vehicle_creation.fuel_type")}>
+              <Select
+                id="fuelType"
+                value={form.fuelTypeId}
+                onChange={(value) => update("fuelTypeId", value)}
+                options={fuelTypeOptions}
+                placeholder={t("common.select_item_placeholder", {
+                  item: t("admin.vehicle_creation.fuel_type"),
+                })}
+                className="input-validate w-full"
+              />
+            </ValidatedField>
           )}
-
-          {/* Fuel Tank Capacity */}
-          {showField("fuel_tank_capacity") && (
-          <div>
-            <Label htmlFor="fuelTankCapacity">
-              {t("admin.vehicle_creation.fuel_tank_capacity")}
-            </Label>
-            <Input
-              id="fuelTankCapacity"
-              value={form.fuelTankCapacity}
-              onChange={(e) => update("fuelTankCapacity", e.target.value)}
-              placeholder={t("admin.vehicle_creation.fuel_tank_capacity_placeholder")}
-              className="input-validate w-full"
-            />
-          </div>
-          )}
-
           {/* Vehicle Condition */}
           {showField("vehicle_condition") && (
-          <div>
-            <Label htmlFor="vehicleCondition">
-              {t("admin.vehicle_creation.vehicle_condition")}
-            </Label>
-            <Select
-              id="vehicleCondition"
-              value={form.vehicleCondition}
-              onChange={(value) => update("vehicleCondition", value)}
-              options={conditionOptions}
-              placeholder={t("common.select_item_placeholder", {
-                item: t("admin.vehicle_creation.vehicle_condition"),
-              })}
-              className="input-validate w-full"
-            />
-          </div>
+            <ValidatedField htmlFor="vehicleCondition" label={t("admin.vehicle_creation.vehicle_condition")}>
+              <Select
+                id="vehicleCondition"
+                value={form.vehicleCondition}
+                onChange={(value) => update("vehicleCondition", value)}
+                options={conditionOptions}
+                placeholder={t("common.select_item_placeholder", {
+                  item: t("admin.vehicle_creation.vehicle_condition"),
+                })}
+                className="input-validate w-full"
+              />
+            </ValidatedField>
           )}
-
+          {/* Capacity */}
+          {showField("capacity") && (
+            <ValidatedField htmlFor="capacity" label={t("admin.vehicle_creation.capacity")}>
+              <Input
+                id="capacity"
+                value={form.capacity}
+                onChange={(e) => update("capacity", e.target.value)}
+                placeholder={t("admin.vehicle_creation.capacity_placeholder")}
+                className="input-validate w-full"
+              />
+            </ValidatedField>
+          )}
+          {/* Mileage Per Liter */}
+          {showField("mileage_per_liter") && (
+            <ValidatedField htmlFor="mileagePerLiter" label={t("admin.vehicle_creation.mileage_per_liter")}>
+              <Input
+                id="mileagePerLiter"
+                value={form.mileagePerLiter}
+                onChange={(e) => update("mileagePerLiter", e.target.value)}
+                placeholder={t("admin.vehicle_creation.mileage_placeholder")}
+                className="input-validate w-full"
+              />
+            </ValidatedField>
+          )}
+          {/* Fuel Tank Capacity */}
+          {showField("fuel_tank_capacity") && (
+            <ValidatedField htmlFor="fuelTankCapacity" label={t("admin.vehicle_creation.fuel_tank_capacity")}>
+              <Input
+                id="fuelTankCapacity"
+                value={form.fuelTankCapacity}
+                onChange={(e) => update("fuelTankCapacity", e.target.value)}
+                placeholder={t("admin.vehicle_creation.fuel_tank_capacity_placeholder")}
+                className="input-validate w-full"
+              />
+            </ValidatedField>
+          )}
+          {/* Tare Weight — prefills the Weighbridge Weighment Entry form */}
+          {showField("tare_weight_kg") && (
+            <ValidatedField htmlFor="tareWeightKg" label={t("admin.vehicle_creation.tare_weight_kg")}>
+              <Input
+                id="tareWeightKg"
+                type="number"
+                min="0"
+                step="0.01"
+                value={form.tareWeightKg}
+                onChange={(e) => update("tareWeightKg", e.target.value)}
+                placeholder={t("admin.vehicle_creation.tare_weight_kg_placeholder")}
+                className="input-validate w-full"
+              />
+            </ValidatedField>
+          )}
           {/* Status */}
           {showField("is_active") && (
-          <div>
-            <Label htmlFor="isActive">{t("common.status")}</Label>
-            <Select
-              id="isActive"
-              value={form.isActive}
-              onChange={(value) => update("isActive", value)}
-              options={[
-                { value: "true", label: t("common.active") },
-                { value: "false", label: t("common.inactive") },
-              ]}
-              placeholder={t("common.select_status")}
-              className="input-validate w-full"
-            />
-          </div>
+            <ValidatedField htmlFor="isActive" label={t("common.status")}>
+              <Select
+                id="isActive"
+                value={form.isActive}
+                onChange={(value) => update("isActive", value)}
+                options={[
+                  { value: "true", label: t("common.active") },
+                  { value: "false", label: t("common.inactive") },
+                ]}
+                placeholder={t("common.select_status")}
+                className="input-validate w-full"
+              />
+            </ValidatedField>
           )}
-
-          {/* Service Record */}
-          {showField("service_record") && (
-          <div className="md:col-span-2">
-            <Label htmlFor="serviceRecord">
-              {t("admin.vehicle_creation.service_record")}
-            </Label>
-            <Textarea
-              id="serviceRecord"
-              value={form.serviceRecord}
-              onChange={(e) => update("serviceRecord", e.target.value)}
-              placeholder={t("admin.vehicle_creation.service_record_placeholder")}
-              className="input-validate w-full"
-            />
-          </div>
-          )}
-
+        </FormSection>
+      )}
+      {showCompliance && (
+        <FormSection
+          index={sectionNumber(2)}
+          title={t("admin.vehicle_creation.section_compliance")}
+          description={t("admin.vehicle_creation.section_compliance_desc")}
+          columns={2}
+        >
           {/* Vehicle Insurance */}
           {showField("vehicle_insurance") && (
-          <div>
-            <Label htmlFor="vehicleInsurance">
-              {t("admin.vehicle_creation.vehicle_insurance")}
-            </Label>
-            <Input
-              id="vehicleInsurance"
-              value={form.vehicleInsurance}
-              onChange={(e) => update("vehicleInsurance", e.target.value)}
-              placeholder={t("admin.vehicle_creation.vehicle_insurance_placeholder")}
-              className="input-validate w-full"
-            />
-          </div>
+            <ValidatedField htmlFor="vehicleInsurance" label={t("admin.vehicle_creation.vehicle_insurance")}>
+              <Input
+                id="vehicleInsurance"
+                value={form.vehicleInsurance}
+                onChange={(e) => update("vehicleInsurance", e.target.value)}
+                placeholder={t("admin.vehicle_creation.vehicle_insurance_placeholder")}
+                className="input-validate w-full"
+              />
+            </ValidatedField>
           )}
-
           {/* Insurance Expiry Date */}
           {showField("insurance_expiry_date") && (
-          <div>
-            <Label htmlFor="insuranceExpiryDate">
-              {t("admin.vehicle_creation.insurance_expiry_date")}
-            </Label>
-            <Input
-              id="insuranceExpiryDate"
-              type="date"
-              value={form.insuranceExpiryDate}
-              onChange={(e) => update("insuranceExpiryDate", e.target.value)}
-              className="input-validate w-full"
-            />
-          </div>
+            <ValidatedField htmlFor="insuranceExpiryDate" label={t("admin.vehicle_creation.insurance_expiry_date")}>
+              <Input
+                id="insuranceExpiryDate"
+                type="date"
+                value={form.insuranceExpiryDate}
+                onChange={(e) => update("insuranceExpiryDate", e.target.value)}
+                className="input-validate w-full"
+              />
+            </ValidatedField>
           )}
-
+          {/* Service Record */}
+          {showField("service_record") && (
+            <ValidatedField htmlFor="serviceRecord" label={t("admin.vehicle_creation.service_record")} full>
+              <Textarea
+                id="serviceRecord"
+                value={form.serviceRecord}
+                onChange={(e) => update("serviceRecord", e.target.value)}
+                placeholder={t("admin.vehicle_creation.service_record_placeholder")}
+                className="input-validate w-full"
+              />
+            </ValidatedField>
+          )}
           {/* RC Upload */}
-          {showField("rc_upload") && (
-          <div>
-            <Label htmlFor="rcUpload">
-              {t("admin.vehicle_creation.rc_upload")}
-            </Label>
-            <input
-              id="rcUpload"
-              type="file"
-              hidden
-              onChange={(e) => {
+          {showField("rc_upload") &&
+            renderUpload({
+              inputId: "rcUpload",
+              label: t("admin.vehicle_creation.rc_upload"),
+              previewUrl: rcPreviewUrl,
+              isPreviewImage: isRcPreviewImage,
+              file: rcFile,
+              onChange: (file) => {
                 setRemoveRcFile(false);
-                handleFileChange(
-                  e.target.files?.[0] ?? null,
-                  setRcFile,
-                  setRcPreviewUrl,
-                  setIsRcPreviewImage,
-                  existingRcFile,
-                  rcPreviewUrl
-                );
-              }}
-            />
-            <div
-              className="border rounded p-4 cursor-pointer bg-gray-50"
-              onClick={() => document.getElementById("rcUpload")?.click()}
-            >
-              {rcPreviewUrl ? (
-                <img
-                  src={isRcPreviewImage ? rcPreviewUrl : FILE_ICON}
-                  alt={t("admin.vehicle_creation.rc_upload")}
-                  className="w-full h-24 object-contain"
-                />
-              ) : (
-                <img src={FILE_ICON} className="w-12 h-12 mx-auto opacity-60" />
-              )}
-            </div>
-            {renderFileActions(
-              rcPreviewUrl,
-              rcFile,
-              () => window.open(rcPreviewUrl, "_blank", "noopener,noreferrer"),
-              () =>
+                handleFileChange(file, setRcFile, setRcPreviewUrl, setIsRcPreviewImage, existingRcFile, rcPreviewUrl);
+              },
+              onRemove: () =>
                 clearPreview({
                   previewUrl: rcPreviewUrl,
                   setPreviewUrl: setRcPreviewUrl,
@@ -865,53 +953,28 @@ export default function VehicleCreationForm() {
                   setExistingFile: setExistingRcFile,
                   setRemoveFlag: setRemoveRcFile,
                   inputId: "rcUpload",
-                })
-            )}
-          </div>
-          )}
-
+                }),
+            })}
           {/* Insurance File */}
-          {showField("vehicle_insurance_file") && (
-          <div>
-            <Label htmlFor="insuranceFile">
-              {t("admin.vehicle_creation.vehicle_insurance_file")}
-            </Label>
-            <input
-              id="insuranceFile"
-              type="file"
-              hidden
-              onChange={(e) => {
+          {showField("vehicle_insurance_file") &&
+            renderUpload({
+              inputId: "insuranceFile",
+              label: t("admin.vehicle_creation.vehicle_insurance_file"),
+              previewUrl: insurancePreviewUrl,
+              isPreviewImage: isInsurancePreviewImage,
+              file: insuranceFile,
+              onChange: (file) => {
                 setRemoveInsuranceFile(false);
                 handleFileChange(
-                  e.target.files?.[0] ?? null,
+                  file,
                   setInsuranceFile,
                   setInsurancePreviewUrl,
                   setIsInsurancePreviewImage,
                   existingInsuranceFile,
-                  insurancePreviewUrl
+                  insurancePreviewUrl,
                 );
-              }}
-            />
-            <div
-              className="border rounded p-4 cursor-pointer bg-gray-50"
-              onClick={() => document.getElementById("insuranceFile")?.click()}
-            >
-              {insurancePreviewUrl ? (
-                <img
-                  src={isInsurancePreviewImage ? insurancePreviewUrl : FILE_ICON}
-                  alt={t("admin.vehicle_creation.vehicle_insurance_file")}
-                  className="w-full h-24 object-contain"
-                />
-              ) : (
-                <img src={FILE_ICON} className="w-12 h-12 mx-auto opacity-60" />
-              )}
-            </div>
-            {renderFileActions(
-              insurancePreviewUrl,
-              insuranceFile,
-              () =>
-                window.open(insurancePreviewUrl, "_blank", "noopener,noreferrer"),
-              () =>
+              },
+              onRemove: () =>
                 clearPreview({
                   previewUrl: insurancePreviewUrl,
                   setPreviewUrl: setInsurancePreviewUrl,
@@ -920,34 +983,64 @@ export default function VehicleCreationForm() {
                   setExistingFile: setExistingInsuranceFile,
                   setRemoveFlag: setRemoveInsuranceFile,
                   inputId: "insuranceFile",
-                })
-            )}
-          </div>
-          )}
-        </div>
+                }),
+            })}
+        </FormSection>
+      )}
+    </div>
+  );
 
-        {/* Buttons */}
-        <div className="flex justify-end gap-3 mt-6">
-          <button
-            type="submit"
-            disabled={isSubmitting || loadingRecord}
-            className="bg-green-custom text-white px-4 py-2 rounded disabled:opacity-50 transition-colors"
-          >
-            {isSubmitting
-              ? isEdit
-                ? t("common.updating")
-                : t("common.saving")
-              : isEdit
-                ? t("common.update")
-                : t("common.save")}
-          </button>
-          <button
-            type="button"
-            onClick={() => navigate(ENC_LIST_PATH, { state: { companyUniqueId, projectId } })}
-            className="bg-red-400 text-white px-4 py-2 rounded hover:bg-red-500"
-          >
-            {t("common.cancel")}
-          </button>
+  const actions = (
+    <>
+      <Button type="button" variant="outline" onClick={closeForm} className="rounded-lg">
+        {t("common.cancel")}
+      </Button>
+      <Button type="submit" disabled={isSubmitting || loadingRecord} className="rounded-lg">
+        {isSubmitting ? (
+          <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white" aria-hidden />
+        ) : (
+          <Check className="h-4 w-4" aria-hidden />
+        )}
+        {isSubmitting
+          ? isEdit
+            ? t("common.updating")
+            : t("common.saving")
+          : isEdit
+            ? t("common.update")
+            : t("common.save")}
+      </Button>
+    </>
+  );
+
+  const title = isEdit
+    ? t("admin.vehicle_creation.title_edit")
+    : t("admin.vehicle_creation.title_add");
+
+  if (isDrawer) {
+    return (
+      <FormDrawer
+        open={open}
+        onOpenChange={(next) => {
+          if (!next) closeForm();
+        }}
+        title={title}
+        description={t("admin.vehicle_creation.drawer_desc", "Vehicle details, assignment and compliance documents.")}
+        width="lg"
+        onSubmit={handleSubmit}
+        footer={actions}
+      >
+        {sections}
+      </FormDrawer>
+    );
+  }
+
+  return (
+    <ComponentCard title={title}>
+      <form onSubmit={handleSubmit} noValidate>
+        {sections}
+        {/* Sticky on phones so Save is always reachable */}
+        <div className="sticky bottom-0 z-10 -mx-4 mt-5 flex flex-col-reverse gap-2 border-t border-gray-100 bg-white/95 px-4 py-3 backdrop-blur sm:static sm:mx-0 sm:flex-row sm:justify-end sm:border-0 sm:bg-transparent sm:px-0 sm:py-0 dark:border-white/10 dark:bg-transparent [&>*]:w-full sm:[&>*]:w-auto">
+          {actions}
         </div>
       </form>
     </ComponentCard>

@@ -1,29 +1,48 @@
 import type { TripDelayReportRecord, TripDelayStatus } from "./types";
 import { DELAY_STATUS_LABELS } from "./types";
-import { useEffect, useRef, useState } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { useLocation } from "react-router-dom";
+import { useFocusRecord } from "@/hooks/useFocusRecord";
+import { FocusRecordBanner } from "@/components/common/FocusRecordBanner";
 import Swal from "@/lib/notify";
 import { useTranslation } from "react-i18next";
 
-import { DataTable } from "@/components/common/SafeDataTable";
 import { Column } from "primereact/column";
 import { Button } from "primereact/button";
 import { InputTextarea } from "primereact/inputtextarea";
 import { Dialog } from "primereact/dialog";
 import type { DataTablePageEvent, DataTableSortEvent, SortOrder } from "primereact/datatable";
+import { CheckCircle2, Clock, Flag, TriangleAlert } from "lucide-react";
 
 import { api } from "@/api";
 import { tripDelayReportApi } from "@/helpers/admin";
 import { FilterBar } from "@/components/common/FilterBar";
 import { StackCell } from "@/components/common/TableCells";
 import { FilterSection } from "@/components/common/ListToolbar";
+import { FormSelect } from "@/components/common/FormSelect";
+import {
+  AddButton,
+  ColumnVisibilityMenu,
+  ExpandableDataTable,
+  ExportSlot,
+  PageHeader,
+  StatCard,
+  StatGrid,
+  StatusBadge,
+  useColumnVisibility,
+  type DetailField,
+  type StatusBadgeTone,
+} from "@/components/common/kit";
+import { ActionMenu, type ActionMenuItem } from "@/components/ui/ActionMenu";
 import { useCompanyProjectFilter } from "@/components/filters/useCompanyProjectFilter";
 import { useDraftFilter } from "@/components/filters/useDraftFilter";
 import { combineFilters } from "@/components/filters/useOptionFilter";
-import { getEncryptedRoute } from "@/utils/routeCache";
-import { createCrudRoutePaths } from "@/utils/routePaths";
+import { Can } from "@/contexts/ScreenPermissionContext";
 import { useScreenAccess } from "@/contexts/screenPermission";
 import { EvidenceImagePreview } from "@/components/common/EvidenceImagePreview";
+
+// "Report Delay" opens in a slide-over; loaded on first open only.
+const TripDelayReportForm = lazy(() => import("./tripDelayReportForm"));
 
 /**
  * Delays reported by drivers from the app — a puncture, a minor repair, a
@@ -32,20 +51,17 @@ import { EvidenceImagePreview } from "@/components/common/EvidenceImagePreview";
  * change the trip, so unlike Vehicle Breakdown there is nothing to reassign.
  */
 
-const STATUS_STYLES: Record<TripDelayStatus, string> = {
-  REPORTED: "bg-orange-100 text-orange-800",
-  ACKNOWLEDGED: "bg-blue-100 text-blue-800",
-  RESOLVED: "bg-green-100 text-green-800",
+const STATUS_TONES: Record<TripDelayStatus, StatusBadgeTone> = {
+  REPORTED: "warning",
+  ACKNOWLEDGED: "info",
+  RESOLVED: "success",
 };
 
-const StatusBadge = ({ value }: { value: TripDelayStatus }) => (
-  <span
-    className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-      STATUS_STYLES[value] ?? "bg-gray-100 text-gray-600"
-    }`}
-  >
+// An open (Reported) delay is live — its dot pulses.
+const DelayStatusBadge = ({ value }: { value: TripDelayStatus }) => (
+  <StatusBadge tone={STATUS_TONES[value] ?? "neutral"} pulse={value === "REPORTED"}>
     {DELAY_STATUS_LABELS[value] ?? value}
-  </span>
+  </StatusBadge>
 );
 
 const extractError = (error: any): string => {
@@ -62,6 +78,15 @@ const extractError = (error: any): string => {
   return "An unexpected error occurred.";
 };
 
+// "2026-12-01T09:30:00Z" → local "1 Dec 2026, 9:30 am"; null stays empty.
+const formatDateTime = (value: string | null | undefined) => {
+  if (!value) return null;
+  const date = new Date(value);
+  return Number.isNaN(date.getTime())
+    ? value
+    : date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+};
+
 const toRecordList = (value: unknown): TripDelayReportRecord[] => {
   if (Array.isArray(value)) return value as TripDelayReportRecord[];
   if (value && typeof value === "object" && Array.isArray((value as { results?: unknown }).results)) {
@@ -70,7 +95,7 @@ const toRecordList = (value: unknown): TripDelayReportRecord[] => {
   return [];
 };
 
-const STATUS_CHOICES = ["REPORTED", "ACKNOWLEDGED", "RESOLVED", ""] as const;
+const STATUS_CHOICES = ["REPORTED", "ACKNOWLEDGED", "RESOLVED"] as const;
 
 // Must match TripDelayReportViewSet.ordering_fields — anything else is a no-op.
 const SORTABLE_FIELDS = new Set(["created_at", "status", "delay_reason"]);
@@ -151,11 +176,7 @@ function RemarksDialog({
 /* ── Main Component ──────────────────────────────────────────────── */
 export default function TripDelayReportList() {
   const { t } = useTranslation();
-  const navigate = useNavigate();
-  const { canAdd, canEdit } = useScreenAccess();
-
-  const { encScheduleOperations, encTripDelayReport } = getEncryptedRoute();
-  const { newPath } = createCrudRoutePaths(encScheduleOperations, encTripDelayReport);
+  const { canEdit } = useScreenAccess();
 
   const [rawRows, setRawRows] = useState<TripDelayReportRecord[]>([]);
   const [loading, setLoading] = useState(false);
@@ -167,9 +188,16 @@ export default function TripDelayReportList() {
   const [first, setFirst] = useState(0);
   const [rowsPerPage, setRowsPerPage] = useState(10);
   const requestIdRef = useRef(0);
+  // "Report Delay" drawer. `key` bumps on every open so the form starts
+  // fresh, and the form stays mounted after closing so its slide-out plays.
+  const [formDrawer, setFormDrawer] = useState<{ open: boolean; key: number }>({ open: false, key: 0 });
+  const openFormDrawer = () => setFormDrawer((current) => ({ open: true, key: current.key + 1 }));
+  const closeFormDrawer = () => setFormDrawer((current) => ({ ...current, open: false }));
 
   const resetPage = () => setFirst(0);
   const location = useLocation();
+  // Opened from a notification: show just that delay report.
+  const { focusId, clearFocus } = useFocusRecord();
   const restoredState = location.state as {
     companyUniqueId?: string;
     projectId?: string;
@@ -211,9 +239,13 @@ export default function TripDelayReportList() {
       const params: Record<string, string> = {};
       if (companyUniqueId) params.company_id = companyUniqueId;
       if (projectId) params.project_id = projectId;
-      if (searchTerm.trim()) params.search = searchTerm.trim();
+      if (focusId) {
+        params.unique_id = focusId;
+      } else {
+        if (searchTerm.trim()) params.search = searchTerm.trim();
+        if (statusFilter) params.status = statusFilter;
+      }
       if (ordering) params.ordering = ordering;
-      if (statusFilter) params.status = statusFilter;
 
       const response = await tripDelayReportApi.readAllwithPaginated(page, limit, { params });
       if (requestId !== requestIdRef.current) return;
@@ -247,7 +279,7 @@ export default function TripDelayReportList() {
     }
     void loadRows(first / rowsPerPage + 1, rowsPerPage);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [companyUniqueId, projectId, companies.length, isSuperAdmin, first, rowsPerPage, searchTerm, ordering, statusFilter, t]);
+  }, [companyUniqueId, projectId, companies.length, isSuperAdmin, first, rowsPerPage, searchTerm, ordering, statusFilter, focusId, t]);
 
   useEffect(() => {
     const timeout = setTimeout(() => {
@@ -298,89 +330,202 @@ export default function TripDelayReportList() {
     }
   };
 
-  const actionTemplate = (row: TripDelayReportRecord) => (
-    <div className="flex items-center justify-center gap-3">
-      {canEdit && row.status === "REPORTED" && (
-        <button
-          title="Acknowledge"
-          onClick={() => {
-            setMode("acknowledge");
-            setTarget(row);
-          }}
-          className="text-blue-600 hover:text-blue-800 transition-colors"
-        >
-          <i className="pi pi-check-circle" />
-        </button>
-      )}
-      {canEdit && row.status !== "RESOLVED" && (
-        <button
-          title="Mark resolved"
-          onClick={() => {
-            setMode("resolve");
-            setTarget(row);
-          }}
-          className="text-green-600 hover:text-green-800 transition-colors"
-        >
-          <i className="pi pi-flag" />
-        </button>
-      )}
-    </div>
-  );
+  const actionTemplate = (row: TripDelayReportRecord) => {
+    const actions: ActionMenuItem[] = [];
+    if (canEdit && row.status === "REPORTED") {
+      actions.push({
+        key: "acknowledge",
+        label: t("admin.trip_delay_report.acknowledge", "Acknowledge"),
+        icon: <CheckCircle2 />,
+        onClick: () => {
+          setMode("acknowledge");
+          setTarget(row);
+        },
+      });
+    }
+    if (canEdit && row.status !== "RESOLVED") {
+      actions.push({
+        key: "resolve",
+        label: t("admin.trip_delay_report.mark_resolved", "Mark resolved"),
+        icon: <Flag />,
+        onClick: () => {
+          setMode("resolve");
+          setTarget(row);
+        },
+      });
+    }
+    return (
+      <div className="flex justify-center">
+        {actions.length > 0 ? <ActionMenu actions={actions} /> : <span className="text-gray-300">—</span>}
+      </div>
+    );
+  };
 
   const header = (
     <FilterBar
       searchValue={globalFilterValue}
       onSearchChange={setGlobalFilterValue}
-      searchPlaceholder="Search delays…"
+      searchPlaceholder={t("admin.trip_delay_report.search", "Search delays…")}
     />
   );
 
+  // Status is a one-line dropdown; "All" (the placeholder row) maps to "".
   const statusField = (
-    <FilterSection label="Status">
-      <div role="radiogroup" aria-label="Status" className="flex flex-wrap gap-1.5">
-        {STATUS_CHOICES.map((s) => (
-          <button
-            key={s || "all"}
-            type="button"
-            role="radio"
-            aria-checked={statusPart.draft.status === s}
-            onClick={() => statusPart.setField("status", s)}
-            className={`h-9 rounded-lg border px-3.5 text-sm font-medium transition-colors ${
-              statusPart.draft.status === s
-                ? "border-green-600 bg-green-50 text-green-800 dark:bg-green-950 dark:text-green-100"
-                : "border-gray-200 bg-white text-gray-600 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300"
-            }`}
-          >
-            {s ? DELAY_STATUS_LABELS[s] : "All"}
-          </button>
-        ))}
-      </div>
+    <FilterSection label={t("common.status")}>
+      <FormSelect
+        value={statusPart.draft.status}
+        onChange={(value) => statusPart.setField("status", value)}
+        options={STATUS_CHOICES.map((s) => ({ value: s, label: DELAY_STATUS_LABELS[s] }))}
+        placeholder={t("common.all", "All")}
+        searchable={false}
+      />
     </FilterSection>
   );
 
-  return (
-    <div className="p-3">
-      <div className="mb-6 flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-semibold text-gray-800">Trip Delays</h1>
-          <p className="text-sm text-gray-500">
-            Hold-ups reported by drivers that did not take the vehicle off the road
-          </p>
-        </div>
-        <div className="flex items-center gap-3">
-          {canAdd && (
-            <Button
-              label="Report Delay"
-              icon="pi pi-plus"
-              className="p-button-success p-button-sm"
-              onClick={() => navigate(newPath, { state: { companyUniqueId, projectId } })}
-            />
-          )}
-        </div>
-      </div>
+  /* ── Toolbar: optional columns + Export slot in the page header ── */
+  const columnState = useColumnVisibility(
+    "trip_delay_reports",
+    useMemo(
+      () => [
+        { key: "delay", label: t("admin.trip_delay_report.delay", "Delay"), locked: true },
+        { key: "reason", label: t("admin.trip_delay_report.reason", "Reason") },
+        { key: "reported_by", label: t("admin.trip_delay_report.reported_by", "Reported by") },
+        { key: "evidence", label: t("admin.trip_delay_report.evidence", "Evidence"), defaultVisible: false },
+        { key: "status", label: t("common.status"), locked: true },
+      ],
+      [t],
+    ),
+  );
+  const [exportSlot, setExportSlot] = useState<HTMLDivElement | null>(null);
 
-      <DataTable
-        value={rawRows as unknown as Record<string, unknown>[]}
+  /* ── Detail panel (fields not in the main row) ── */
+  const delayGroup = t("admin.trip_delay_report.group_delay", "Delay");
+  const reviewGroup = t("admin.trip_delay_report.group_review", "Review");
+  const detailFields: DetailField<TripDelayReportRecord>[] = [
+    {
+      key: "reason",
+      label: t("admin.trip_delay_report.reason", "Reason"),
+      group: delayGroup,
+      value: (r) => r.delay_reason_display,
+      hidden: columnState.isVisible("reason"),
+    },
+    {
+      key: "est_delay",
+      label: t("admin.trip_delay_report.est_delay", "Est. delay"),
+      group: delayGroup,
+      value: (r) => (r.estimated_delay_minutes != null ? `${r.estimated_delay_minutes} min` : null),
+      hidden: columnState.isVisible("reason"),
+    },
+    {
+      key: "reported_by",
+      label: t("admin.trip_delay_report.reported_by", "Reported by"),
+      group: delayGroup,
+      value: (r) => r.reported_by_name,
+      hidden: columnState.isVisible("reported_by"),
+    },
+    { key: "delay_time", label: t("admin.trip_delay_report.delay_time", "Delay time"), group: delayGroup, value: (r) => r.delay_time?.slice(0, 5) },
+    { key: "location", label: t("admin.trip_delay_report.location", "Location"), group: delayGroup, value: (r) => r.delay_location },
+    {
+      key: "coordinates",
+      label: t("admin.trip_delay_report.coordinates", "Coordinates"),
+      group: delayGroup,
+      value: (r) => (r.delay_lat && r.delay_lng ? `${r.delay_lat}, ${r.delay_lng}` : null),
+    },
+    {
+      key: "remarks",
+      label: t("admin.trip_delay_report.remarks", "Remarks"),
+      group: delayGroup,
+      full: true,
+      value: (r) => r.delay_remarks,
+    },
+    {
+      key: "evidence",
+      label: t("admin.trip_delay_report.evidence", "Evidence"),
+      group: delayGroup,
+      value: (r) =>
+        r.evidence_image_url ? (
+          <EvidenceImagePreview url={r.evidence_image_url} label={`Delay evidence ${r.unique_id}`} />
+        ) : null,
+      hidden: columnState.isVisible("evidence"),
+    },
+    { key: "acknowledged_by", label: t("admin.trip_delay_report.acknowledged_by", "Acknowledged by"), group: reviewGroup, value: (r) => r.acknowledged_by },
+    { key: "acknowledged_at", label: t("admin.trip_delay_report.acknowledged_at", "Acknowledged at"), group: reviewGroup, value: (r) => formatDateTime(r.acknowledged_at) },
+    { key: "resolved_at", label: t("admin.trip_delay_report.resolved_at", "Resolved at"), group: reviewGroup, value: (r) => formatDateTime(r.resolved_at) },
+    { key: "created_at", label: t("admin.trip_delay_report.reported_at", "Reported at"), group: reviewGroup, value: (r) => formatDateTime(r.created_at) },
+    {
+      key: "supervisor_remarks",
+      label: t("admin.trip_delay_report.supervisor_remarks", "Supervisor remarks"),
+      group: reviewGroup,
+      full: true,
+      value: (r) => r.supervisor_remarks,
+    },
+  ];
+
+  const countOnPage = (status: TripDelayStatus) => rawRows.filter((r) => r.status === status).length;
+  const reportedOnPage = countOnPage("REPORTED");
+
+  return (
+    <div className="p-3 sm:p-4">
+      <PageHeader
+        title={t("admin.trip_delay_report.title", "Trip Delays")}
+        subtitle={t(
+          "admin.trip_delay_report.subtitle",
+          "Hold-ups reported by drivers that did not take the vehicle off the road",
+        )}
+        actions={
+          <>
+            <ExportSlot slotRef={setExportSlot} />
+            <Can action="add">
+              <AddButton label={t("admin.trip_delay_report.report_delay", "Report Delay")} onClick={openFormDrawer} />
+            </Can>
+          </>
+        }
+      />
+
+      <FocusRecordBanner recordId={focusId} onClear={clearFocus} />
+
+      <StatGrid>
+        <StatCard
+          index={0}
+          icon={Clock}
+          tone="primary"
+          label={t("admin.trip_delay_report.stat_total", "Delays")}
+          value={totalRecords}
+          loading={loading && totalRecords === 0}
+          trend={statusFilter ? DELAY_STATUS_LABELS[statusFilter] : t("common.ui_kit.across_all_pages")}
+        />
+        <StatCard
+          index={1}
+          icon={TriangleAlert}
+          tone="amber"
+          label={DELAY_STATUS_LABELS.REPORTED}
+          value={reportedOnPage}
+          loading={loading}
+          trend={t("common.ui_kit.on_this_page")}
+          trendTone={reportedOnPage > 0 ? "amber" : "neutral"}
+        />
+        <StatCard
+          index={2}
+          icon={CheckCircle2}
+          tone="blue"
+          label={DELAY_STATUS_LABELS.ACKNOWLEDGED}
+          value={countOnPage("ACKNOWLEDGED")}
+          loading={loading}
+          trend={t("common.ui_kit.on_this_page")}
+        />
+        <StatCard
+          index={3}
+          icon={Flag}
+          tone="secondary"
+          label={DELAY_STATUS_LABELS.RESOLVED}
+          value={countOnPage("RESOLVED")}
+          loading={loading}
+          trend={t("common.ui_kit.on_this_page")}
+        />
+      </StatGrid>
+
+      <ExpandableDataTable<TripDelayReportRecord>
+        value={rawRows}
         dataKey="unique_id"
         lazy
         paginator
@@ -405,79 +550,84 @@ export default function TripDelayReportList() {
         })}
         stripedRows
         showGridlines
-        fitWidth
         className="p-datatable-sm"
-        emptyMessage="No delays reported."
+        emptyMessage={t("admin.trip_delay_report.empty", "No delays reported.")}
+        detailFields={detailFields}
+        documentsSlot={exportSlot}
+        toolbarExtras={<ColumnVisibilityMenu state={columnState} compact />}
+        onRefresh={() => loadRows(first / rowsPerPage + 1, rowsPerPage)}
       >
-        <Column header={t("common.s_no")} body={(_: any, { rowIndex }: any) => rowIndex + 1} style={{ width: "4%" }} />
+        <Column
+          header={t("common.s_no")}
+          body={(_: TripDelayReportRecord, { rowIndex }: { rowIndex: number }) => rowIndex + 1}
+          style={{ width: "4.5rem" }}
+        />
         <Column
           field="unique_id"
-          header="Delay"
-          style={{ width: "18%" }}
+          header={t("admin.trip_delay_report.delay", "Delay")}
           body={(r: TripDelayReportRecord) => (
             <StackCell
-              primary={r.unique_id}
+              primary={<span className="font-semibold">{r.unique_id}</span>}
               lines={[
-                { label: "Trip", value: r.trip_assignment_id },
+                { label: t("admin.trip_delay_report.trip", "Trip"), value: r.trip_assignment_id },
                 { icon: "pi-calendar", value: r.trip_date },
                 { icon: "pi-truck", value: r.vehicle_no },
               ]}
             />
           )}
         />
-        <Column
-          field="delay_reason"
-          header="Reason"
-          sortable
-          style={{ width: "15%" }}
-          body={(r: TripDelayReportRecord) => (
-            <StackCell
-              primary={r.delay_reason_display}
-              lines={[
-                {
-                  label: "Est. delay",
-                  value: r.estimated_delay_minutes != null ? `${r.estimated_delay_minutes} min` : null,
-                },
-              ]}
-            />
-          )}
-        />
-        <Column
-          field="delay_remarks"
-          header="Remarks"
-          style={{ width: "24%" }}
-          body={(r: TripDelayReportRecord) => <span className="wrap-break-word text-sm text-gray-700">{r.delay_remarks}</span>}
-        />
-        <Column
-          field="reported_by_name"
-          header="Reported by"
-          style={{ width: "13%" }}
-          body={(r: TripDelayReportRecord) => (
-            <StackCell
-              primary={r.reported_by_name}
-              lines={[{ icon: "pi-clock", value: r.delay_time?.slice(0, 5) }]}
-            />
-          )}
-        />
-        <Column
-          header="Evidence"
-          style={{ width: "8%" }}
-          body={(r: TripDelayReportRecord) => (
-            <EvidenceImagePreview
-              url={r.evidence_image_url}
-              label={`Delay evidence ${r.unique_id}`}
-            />
-          )}
-        />
+        {columnState.isVisible("reason") && (
+          <Column
+            field="delay_reason"
+            header={t("admin.trip_delay_report.reason", "Reason")}
+            sortable
+            body={(r: TripDelayReportRecord) => (
+              <StackCell
+                primary={r.delay_reason_display}
+                lines={[
+                  {
+                    label: t("admin.trip_delay_report.est_delay", "Est. delay"),
+                    value: r.estimated_delay_minutes != null ? `${r.estimated_delay_minutes} min` : null,
+                  },
+                ]}
+              />
+            )}
+          />
+        )}
+        {columnState.isVisible("reported_by") && (
+          <Column
+            field="reported_by_name"
+            header={t("admin.trip_delay_report.reported_by", "Reported by")}
+            body={(r: TripDelayReportRecord) => (
+              <StackCell
+                primary={r.reported_by_name}
+                lines={[{ icon: "pi-clock", value: r.delay_time?.slice(0, 5) }]}
+              />
+            )}
+          />
+        )}
+        {columnState.isVisible("evidence") && (
+          <Column
+            header={t("admin.trip_delay_report.evidence", "Evidence")}
+            style={{ width: "7rem" }}
+            body={(r: TripDelayReportRecord) => (
+              <EvidenceImagePreview url={r.evidence_image_url} label={`Delay evidence ${r.unique_id}`} />
+            )}
+          />
+        )}
         <Column
           field="status"
-          header="Status"
+          header={t("common.status")}
           sortable
-          style={{ width: "10%" }}
-          body={(r: TripDelayReportRecord) => <StatusBadge value={r.status} />}
+          style={{ width: "9rem" }}
+          body={(r: TripDelayReportRecord) => <DelayStatusBadge value={r.status} />}
         />
-        <Column header={t("common.actions")} body={actionTemplate} style={{ width: "8%" }} />
-      </DataTable>
+        <Column
+          header={t("common.actions")}
+          body={actionTemplate}
+          style={{ width: "6.5rem", textAlign: "center" }}
+        />
+      </ExpandableDataTable>
 
       {target && (
         <RemarksDialog
@@ -487,6 +637,23 @@ export default function TripDelayReportList() {
           onClose={() => setTarget(null)}
           onConfirm={handleConfirm}
         />
+      )}
+
+      {formDrawer.key > 0 && (
+        <Suspense fallback={null}>
+          <TripDelayReportForm
+            key={formDrawer.key}
+            variant="drawer"
+            open={formDrawer.open}
+            initialCompanyId={companyUniqueId}
+            initialProjectId={projectId}
+            onCancel={closeFormDrawer}
+            onSaved={() => {
+              closeFormDrawer();
+              void loadRows(first / rowsPerPage + 1, rowsPerPage);
+            }}
+          />
+        </Suspense>
       )}
     </div>
   );

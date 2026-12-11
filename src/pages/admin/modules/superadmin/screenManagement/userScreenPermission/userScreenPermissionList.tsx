@@ -1,12 +1,22 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { useCallback, useEffect, useRef, useState } from "react";
-import { useNavigate, useLocation} from "react-router-dom";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { useFormDrawerState } from "@/hooks/useFormDrawerState";
+
+// Add/Edit open in the right-hand sheet; loaded on first open only.
+const UserScreenPermissionForm = lazy(() => import("./userScreenPermissionForm"));
+import { useLocation } from "react-router-dom";
 import Swal from "@/lib/notify";
 import { confirmDeleteWithReason, withDeleteReason } from "@/utils/deleteReason";
 
-import { DataTable } from "@/components/common/SafeDataTable";
+import {
+  AddButton,
+  ExpandableDataTable,
+  ExportSlot,
+  PageHeader,
+  StatusBadge,
+  type DetailField,
+} from "@/components/common/kit";
 import { Column } from "primereact/column";
-import { Button } from "primereact/button";
 import { FilterMatchMode } from "primereact/api";
 import type {
   DataTablePageEvent,
@@ -16,13 +26,11 @@ import type {
 import { useTranslation } from "react-i18next";
 import { FilterBar } from "@/components/common/FilterBar";
 
-import "primereact/resources/themes/lara-light-cyan/theme.css";
+import "primereact/resources/themes/lara-light-indigo/theme.css";
 import "primereact/resources/primereact.min.css";
 import "primeicons/primeicons.css";
 
 import { ActionMenu } from "@/components/ui/ActionMenu";
-import { getEncryptedRoute } from "@/utils/routeCache";
-import { appendRouteQuery, createCrudRoutePaths } from "@/utils/routePaths";
 import { userScreenPermissionApi } from "@/helpers/admin";
 import { adminApi } from "@/helpers/admin/registry";
 import { recordExcelAudit } from "@/helpers/admin/commonAudit";
@@ -127,7 +135,18 @@ const unwrapSummaryRows = (
 
 export default function UserScreenPermissionList() {
   const { t } = useTranslation();
-  const navigate = useNavigate();
+  // Add/Edit open in the right-hand sheet. A permission is identified by its
+  // project ("none" = company-wide), company and permission type.
+  const { drawer, openDrawer, closeDrawer } = useFormDrawerState();
+  const [editTarget, setEditTarget] = useState<
+    { projectId: string; companyId: string; permissionType: string } | null
+  >(null);
+  const openPermissionDrawer = (
+    target: { projectId: string; companyId: string; permissionType: string } | null,
+  ) => {
+    setEditTarget(target);
+    openDrawer(target?.projectId ?? null);
+  };
 
   const [globalFilterValue, setGlobalFilterValue] = useState("");
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -166,23 +185,6 @@ export default function UserScreenPermissionList() {
     },
   });
 
-
-  const { encAdmins, encUserScreenPermission } = getEncryptedRoute();
-  const { newPath: permissionNewPath, editPath: permissionEditPath } =
-    createCrudRoutePaths(encAdmins, encUserScreenPermission);
-  const ENC_NEW_PATH = appendRouteQuery(permissionNewPath, {
-    company_unique_id: companyUniqueId,
-  });
-
-  const ENC_EDIT_PATH = (
-    projectIdValue: string,
-    companyId: string,
-    permissionType: string
-  ) =>
-    appendRouteQuery(permissionEditPath(projectIdValue), {
-      company_unique_id: companyId,
-      permission_type: permissionType,
-    });
 
   useEffect(() => {
     setFirst(0);
@@ -391,13 +393,13 @@ export default function UserScreenPermissionList() {
   const actionTemplate = (row: ProjectPermissionSummaryRow) => (
     <div className="flex justify-center">
       <ActionMenu
-        onEdit={() => {
-          const routeProjectId = row.project_id || "none";
-          navigate(
-            ENC_EDIT_PATH(routeProjectId, row.company_id, row.edit_permission_type),
-            { state: { companyUniqueId: row.company_id, projectId: row.project_id } }
-          );
-        }}
+        onEdit={() =>
+          openPermissionDrawer({
+            projectId: row.project_id || "none",
+            companyId: row.company_id,
+            permissionType: row.edit_permission_type,
+          })
+        }
         onDelete={() => void handleDelete(row)}
       />
     </div>
@@ -405,11 +407,27 @@ export default function UserScreenPermissionList() {
 
   const indexTemplate = (_: any, { rowIndex }: any) => first + rowIndex + 1;
 
+  const [exportSlot, setExportSlot] = useState<HTMLDivElement | null>(null);
+
+
   const mainScreenCountTemplate = (row: ProjectPermissionSummaryRow) =>
     t("admin.user_screen_permission.main_screens_count", { count: row.main_screen_count });
 
   const screenCountTemplate = (row: ProjectPermissionSummaryRow) =>
     t("admin.user_screen_permission.screens_count", { count: row.screen_count });
+
+  const detailFields: DetailField<ProjectPermissionSummaryRow>[] = [
+    { key: "company", label: t("admin.nav.company"), group: t("common.ui_kit.details"), value: (row) => row.company_name },
+    {
+      key: "project",
+      label: t("admin.nav.project"),
+      group: t("common.ui_kit.details"),
+      value: (row) => row.project_name || t("admin.user_screen_permission.company_wide"),
+    },
+    { key: "permission_type", label: t("admin.user_screen_permission.permission_type", "Permission Type"), group: t("common.ui_kit.details"), value: (row) => row.permission_type_label },
+    { key: "main_screens", label: t("admin.nav.main_screen"), group: t("common.ui_kit.details"), value: mainScreenCountTemplate },
+    { key: "screens", label: t("admin.nav.user_screen"), group: t("common.ui_kit.details"), value: screenCountTemplate },
+  ];
 
   /* -----------------------------------------------------------
      GLOBAL SEARCH
@@ -463,38 +481,32 @@ export default function UserScreenPermissionList() {
   ----------------------------------------------------------- */
 
   return (
-    <div className="p-3">
-      <div className="flex min-w-0 flex-wrap items-start justify-between gap-3 mb-4">
-        <div className="min-w-0 flex-1">
-          <h1 className="text-2xl font-semibold text-gray-800">
-            {t("admin.user_screen_permission.title")}
-          </h1>
-          <p className="text-sm text-gray-500">
-            {t("admin.user_screen_permission.subtitle")}
-          </p>
-        </div>
+    <div className="p-3 sm:p-4">
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept=".xlsx,.xls"
+        hidden
+        onChange={handleFileUpload}
+      />
 
-        <div className="flex flex-shrink-0 flex-wrap items-center gap-2">
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".xlsx,.xls"
-            hidden
-            onChange={handleFileUpload}
-          />
-
-          <Can action="add">
-            <Button
-              label={t("common.add_item", {
-                item: t("admin.user_screen_permission.permission_label"),
-              })}
-              icon="pi pi-plus"
-              className="p-button-success"
-              onClick={() => navigate(ENC_NEW_PATH, { state: { companyUniqueId, projectId } })}
-            />
-          </Can>
-        </div>
-      </div>
+      <PageHeader
+        title={t("admin.user_screen_permission.title")}
+        subtitle={t("admin.user_screen_permission.subtitle")}
+        actions={
+          <>
+            <ExportSlot slotRef={setExportSlot} />
+            <Can action="add">
+              <AddButton
+                label={t("common.add_item", {
+                  item: t("admin.user_screen_permission.permission_label"),
+                })}
+                onClick={() => openPermissionDrawer(null)}
+              />
+            </Can>
+          </>
+        }
+      />
 
       {uploadResult && uploadResult.errors.length > 0 && (
         <BulkRejectedPanel
@@ -511,7 +523,7 @@ export default function UserScreenPermissionList() {
         />
       )}
 
-      <DataTable
+      <ExpandableDataTable<ProjectPermissionSummaryRow>
         value={records}
         loadExportRows={loadAllExportRows}
         // This page ships its own Download Template / Upload Excel (in the
@@ -545,29 +557,40 @@ export default function UserScreenPermissionList() {
           item: t("admin.user_screen_permission.permission_label"),
         })}
         className="p-datatable-sm"
+        detailFields={detailFields}
+        documentsSlot={exportSlot}
+        onRefresh={() => setRefetchTrigger((prev) => prev + 1)}
       >
         <Column
           header={t("common.s_no")}
           body={indexTemplate}
-          style={{ width: 80 }}
+          style={{ width: "4.5rem" }}
         />
 
         <Column
           field="project_name"
           header={t("admin.nav.project")}
           sortable
-        />
-
-        <Column
-          field="company_name"
-          header={t("admin.nav.company")}
-          sortable
+          body={(row: ProjectPermissionSummaryRow) => (
+            <div className="min-w-0 leading-tight">
+              <div className="font-semibold">
+                {row.project_name || t("admin.user_screen_permission.company_wide")}
+              </div>
+              <div className="truncate text-xs text-gray-500">{row.company_name}</div>
+            </div>
+          )}
         />
 
         <Column
           field="permission_type_label"
-          header="Permission Type"
+          header={t("admin.user_screen_permission.permission_type", "Permission Type")}
           sortable
+          style={{ width: "11rem" }}
+          body={(row: ProjectPermissionSummaryRow) => (
+            <StatusBadge tone={row.edit_permission_type === "field" ? "info" : "secondary"}>
+              {row.permission_type_label}
+            </StatusBadge>
+          )}
         />
 
         <Column
@@ -575,6 +598,7 @@ export default function UserScreenPermissionList() {
           body={mainScreenCountTemplate}
           sortable
           sortField="main_screen_count"
+          style={{ width: "9rem" }}
         />
 
         <Column
@@ -582,14 +606,34 @@ export default function UserScreenPermissionList() {
           body={screenCountTemplate}
           sortable
           sortField="screen_count"
+          style={{ width: "9rem" }}
         />
 
         <Column
           header={t("common.actions")}
           body={actionTemplate}
-          style={{ width: 150 }}
+          style={{ width: "6.5rem", textAlign: "center" }}
         />
-      </DataTable>
+      </ExpandableDataTable>
+
+      {drawer.key > 0 && (
+        <Suspense fallback={null}>
+          <UserScreenPermissionForm
+            key={drawer.key}
+            variant="drawer"
+            open={drawer.open}
+            recordId={editTarget?.projectId ?? null}
+            initialCompanyId={editTarget?.companyId ?? companyUniqueId}
+            initialProjectId={editTarget ? (editTarget.projectId === "none" ? "" : editTarget.projectId) : projectId}
+            initialPermissionType={editTarget?.permissionType ?? null}
+            onCancel={closeDrawer}
+            onSaved={() => {
+              closeDrawer();
+              setRefetchTrigger((n) => n + 1);
+            }}
+          />
+        </Suspense>
+      )}
 
       <BulkUploadResultDialog
         visible={resultOpen}

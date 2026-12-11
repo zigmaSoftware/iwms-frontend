@@ -4,10 +4,9 @@ import { createCrudRoutePaths } from "@/utils/routePaths";
 import { useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import Swal from "@/lib/notify";
-import { ImageIcon, Upload, X } from "lucide-react";
+import { Check, ImageIcon, Upload, X } from "lucide-react";
 import ComponentCard from "@/components/common/ComponentCard";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import {
   Select,
@@ -20,9 +19,10 @@ import { useTranslation } from "react-i18next";
 
 
 import { companyApi } from "@/helpers/admin";
+import { API_ROOT } from "@/api";
 import { companySchema } from "@/schemas/superadminMasters/company.schema";
 import { parseWithSchema, type FieldErrors } from "@/schemas/shared/parseFormErrors";
-import { FieldError } from "@/components/form/FieldError";
+import { FormDrawer, FormSection, ValidatedField } from "@/components/common/kit";
 
 
 const { encSuperAdminMaster: encSuperAdminMasters, encCompanyCreation } = getEncryptedRoute();
@@ -33,18 +33,36 @@ const MAX_LOGO_SIZE = 2 * 1024 * 1024;
 const resolveMediaUrl = (value?: string | null) => {
   if (!value) return "";
   if (/^https?:\/\//i.test(value)) return value;
-  const apiRoot = import.meta.env.VITE_PROD === "true"
-    ? import.meta.env.VITE_API_PROD
-    : import.meta.env.VITE_API_LOCAL;
+  
   try {
-    const origin = new URL(apiRoot).origin;
+    const origin = new URL(API_ROOT).origin;
     return `${origin}${value.startsWith("/") ? value : `/${value}`}`;
   } catch {
     return value;
   }
 };
 
-function CompanyListForm() {
+export type CompanyFormProps = {
+  /** "page" (default) = routed /new and /:id/edit; "drawer" = slide-over from the list. */
+  variant?: "page" | "drawer";
+  /** Drawer only: whether the panel is open (stays mounted so it can animate out). */
+  open?: boolean;
+  /** Drawer only: record to edit; omit to add. */
+  recordId?: string | null;
+  /** Drawer only: close without saving. */
+  onCancel?: () => void;
+  /** Drawer only: called after a successful create/update. */
+  onSaved?: () => void;
+};
+
+function CompanyListForm({
+  variant = "page",
+  open = true,
+  recordId,
+  onCancel,
+  onSaved,
+}: CompanyFormProps = {}) {
+  const isDrawer = variant === "drawer";
   const { t } = useTranslation();
   const [name, setName] = useState("");
   const [logoFile, setLogoFile] = useState<File | null>(null);
@@ -52,9 +70,11 @@ function CompanyListForm() {
   const [isActive, setIsActive] = useState(true); // default active on create
   const [loading, setLoading] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
+  const [submitAttempts, setSubmitAttempts] = useState(0);
   const logoInputRef = useRef<HTMLInputElement | null>(null);
   const navigate = useNavigate();
-  const { id } = useParams();
+  const params = useParams();
+  const id = isDrawer ? (recordId ?? undefined) : params.id;
   const isEdit = Boolean(id);
 
   // Fetch existing data if editing
@@ -93,6 +113,7 @@ function CompanyListForm() {
     const validation = parseWithSchema(companySchema, fieldValues);
     if (!validation.success) {
       setFieldErrors(validation.errors);
+      setSubmitAttempts((count) => count + 1);
       Swal.fire({
         icon: "warning",
         title: t("common.warning"),
@@ -141,7 +162,8 @@ function CompanyListForm() {
         });
       }
 
-      navigate(ENC_LIST_PATH);
+      if (onSaved) onSaved();
+      else navigate(ENC_LIST_PATH);
     } catch (error: unknown) {
       console.error("Failed to save:", error);
 
@@ -169,164 +191,206 @@ function CompanyListForm() {
     }
   };
 
-  return (
-    <ComponentCard
-      title={
-        isEdit
-          ? t("common.edit_item", { item: t("admin.nav.company") })
-          : t("common.add_item", { item: t("admin.nav.company") })
-      }
-    >
-      <form onSubmit={handleSubmit} noValidate>
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-          {/* Company Name */}
-          <div>
-            <Label htmlFor="companyName">
-              {t("common.item_name", { item: t("admin.nav.company") })}{" "}
-              <span className="text-red-500">*</span>
-            </Label>
-            <Input
-              id="companyName"
-              type="text"
-              value={name}
-              onChange={(e) => {
-                setName(e.target.value);
-                setFieldErrors((prev) => ({ ...prev, name: "" }));
-              }}
-              placeholder={t("common.enter_item_name", {
-                item: t("admin.nav.company"),
-              })}
-              className="input-validate w-full"
-              required
-            />
-            <FieldError message={fieldErrors.name} />
-          </div>
+  const closeForm = () => {
+    if (onCancel) onCancel();
+    else navigate(ENC_LIST_PATH);
+  };
 
-          {/* Active Status */}
-          <div>
-            <Label htmlFor="isActive">
-              {t("common.status")} <span className="text-red-500">*</span>
-            </Label>
-            <Select
-              value={isActive ? "true" : "false"}
-              onValueChange={(val) => setIsActive(val === "true")}
-            >
-              <SelectTrigger className="input-validate w-full" id="isActive">
-                <SelectValue placeholder={t("common.select_status")} />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="true">{t("common.active")}</SelectItem>
-                <SelectItem value="false">{t("common.inactive")}</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
+  const sections = (
+    <div className="space-y-3 sm:space-y-4">
+      <FormSection
+        index={1}
+        title={t("admin.company_form.section_details", "Company details")}
+        description={t("admin.company_form.section_details_desc", "Name and status")}
+        columns={2}
+        hasError={Boolean(fieldErrors.name)}
+      >
+        <ValidatedField
+          label={t("common.item_name", { item: t("admin.nav.company") })}
+          htmlFor="companyName"
+          required
+          error={fieldErrors.name || undefined}
+          valid={!fieldErrors.name && name.trim().length > 0}
+          shakeSignal={submitAttempts}
+        >
+          <Input
+            id="companyName"
+            type="text"
+            value={name}
+            onChange={(e) => {
+              setName(e.target.value);
+              setFieldErrors((prev) => ({ ...prev, name: "" }));
+            }}
+            placeholder={t("common.enter_item_name", {
+              item: t("admin.nav.company"),
+            })}
+            className="input-validate w-full"
+            required
+          />
+        </ValidatedField>
 
-          {/* Company Logo */}
-          <div className="md:col-span-2">
-            <Label htmlFor="companyLogo">
-              {t("admin.company.logo", { defaultValue: "Company Logo" })}
-            </Label>
+        <ValidatedField label={t("common.status")} htmlFor="isActive" required>
+          <Select
+            value={isActive ? "true" : "false"}
+            onValueChange={(val) => setIsActive(val === "true")}
+          >
+            <SelectTrigger className="input-validate w-full" id="isActive">
+              <SelectValue placeholder={t("common.select_status")} />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="true">{t("common.active")}</SelectItem>
+              <SelectItem value="false">{t("common.inactive")}</SelectItem>
+            </SelectContent>
+          </Select>
+        </ValidatedField>
+      </FormSection>
 
-            <div className="mt-2 flex flex-col gap-4 rounded-lg border border-dashed border-gray-300 bg-gray-50 p-4 md:flex-row md:items-center">
-              <div className="flex h-20 w-20 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-gray-200 bg-white">
-                {logoPreview ? (
-                  <img
-                    src={logoPreview}
-                    alt="Company logo preview"
-                    className="h-full w-full object-contain"
-                  />
-                ) : (
-                  <ImageIcon className="h-8 w-8 text-gray-400" />
-                )}
-              </div>
-
-              <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-3">
-                  <label
-                    htmlFor="companyLogo"
-                    className="inline-flex cursor-pointer items-center gap-2 rounded-md border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-700 shadow-sm transition hover:bg-gray-50"
-                  >
-                    <Upload className="h-4 w-4" />
-                    {logoFile ? "Change Logo" : "Upload Logo"}
-                  </label>
-
-                  {logoFile ? (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setLogoFile(null);
-                        setLogoPreview("");
-                        if (logoInputRef.current) logoInputRef.current.value = "";
-                      }}
-                      className="inline-flex items-center gap-1 rounded-md border border-red-200 bg-white px-3 py-2 text-sm font-medium text-red-600 hover:bg-red-50"
-                    >
-                      <X className="h-4 w-4" />
-                      Remove
-                    </button>
-                  ) : null}
-                </div>
-
-                <p className="mt-2 truncate text-sm text-gray-600">
-                  {logoFile?.name || "PNG, JPG, JPEG or WEBP up to 2 MB"}
-                </p>
-              </div>
-
-              <input
-                ref={logoInputRef}
-                id="companyLogo"
-                type="file"
-                accept="image/png,image/jpeg,image/jpg,image/webp"
-                className="sr-only"
-                onChange={(event) => {
-                  const file = event.target.files?.[0] ?? null;
-                  if (!file) {
-                    setLogoFile(null);
-                    return;
-                  }
-
-                  if (!file.type.startsWith("image/")) {
-                    Swal.fire({
-                      icon: "warning",
-                      title: t("common.warning"),
-                      text: "Please choose a valid image file.",
-                    });
-                    event.target.value = "";
-                    setLogoFile(null);
-                    return;
-                  }
-
-                  if (file.size > MAX_LOGO_SIZE) {
-                    Swal.fire({
-                      icon: "warning",
-                      title: t("common.warning"),
-                      text: "Company logo must be 2 MB or smaller.",
-                    });
-                    event.target.value = "";
-                    setLogoFile(null);
-                    return;
-                  }
-
-                  setLogoFile(file);
-                }}
+      <FormSection
+        index={2}
+        title={t("admin.company.logo", { defaultValue: "Company Logo" })}
+        description={t("admin.company_form.section_logo_desc", "Shown in the app header for this company")}
+        columns={1}
+      >
+        <ValidatedField full>
+        <div className="flex flex-col gap-4 rounded-lg border border-dashed border-gray-300 bg-gray-50 p-4 sm:flex-row sm:items-center dark:border-white/15 dark:bg-white/[0.03]">
+          <div className="flex h-20 w-20 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-gray-200 bg-white">
+            {logoPreview ? (
+              <img
+                src={logoPreview}
+                alt="Company logo preview"
+                className="h-full w-full object-contain"
               />
-            </div>
+            ) : (
+              <ImageIcon className="h-8 w-8 text-gray-400" />
+            )}
           </div>
-        </div>
 
-        {/* Buttons */}
-        <div className="flex justify-end gap-3 mt-6">
-          <Button type="submit" disabled={loading}>
-            {loading
-              ? isEdit
-                ? t("common.updating")
-                : t("common.saving")
-              : isEdit
-                ? t("common.update")
-                : t("common.save")}
-          </Button>
-          <Button type="button" variant="destructive" onClick={() => navigate(ENC_LIST_PATH)}>
-            {t("common.cancel")}
-          </Button>
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-3">
+              <label
+                htmlFor="companyLogo"
+                className="inline-flex cursor-pointer items-center gap-2 rounded-md border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-700 shadow-sm transition hover:bg-gray-50"
+              >
+                <Upload className="h-4 w-4" />
+                {logoFile ? "Change Logo" : "Upload Logo"}
+              </label>
+
+              {logoFile ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLogoFile(null);
+                    setLogoPreview("");
+                    if (logoInputRef.current) logoInputRef.current.value = "";
+                  }}
+                  className="inline-flex items-center gap-1 rounded-md border border-red-200 bg-white px-3 py-2 text-sm font-medium text-red-600 hover:bg-red-50"
+                >
+                  <X className="h-4 w-4" />
+                  Remove
+                </button>
+              ) : null}
+            </div>
+
+            <p className="mt-2 truncate text-sm text-gray-600">
+              {logoFile?.name || "PNG, JPG, JPEG or WEBP up to 2 MB"}
+            </p>
+          </div>
+
+          <input
+            ref={logoInputRef}
+            id="companyLogo"
+            type="file"
+            accept="image/png,image/jpeg,image/jpg,image/webp"
+            className="sr-only"
+            onChange={(event) => {
+              const file = event.target.files?.[0] ?? null;
+              if (!file) {
+                setLogoFile(null);
+                return;
+              }
+
+              if (!file.type.startsWith("image/")) {
+                Swal.fire({
+                  icon: "warning",
+                  title: t("common.warning"),
+                  text: "Please choose a valid image file.",
+                });
+                event.target.value = "";
+                setLogoFile(null);
+                return;
+              }
+
+              if (file.size > MAX_LOGO_SIZE) {
+                Swal.fire({
+                  icon: "warning",
+                  title: t("common.warning"),
+                  text: "Company logo must be 2 MB or smaller.",
+                });
+                event.target.value = "";
+                setLogoFile(null);
+                return;
+              }
+
+              setLogoFile(file);
+            }}
+          />
+        </div>
+        </ValidatedField>
+      </FormSection>
+    </div>
+  );
+
+  const actions = (
+    <>
+      <Button type="button" variant="outline" onClick={closeForm} className="rounded-lg">
+        {t("common.cancel")}
+      </Button>
+      <Button type="submit" disabled={loading} className="rounded-lg">
+        {loading ? (
+          <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white" aria-hidden />
+        ) : (
+          <Check className="h-4 w-4" aria-hidden />
+        )}
+        {loading
+          ? isEdit
+            ? t("common.updating")
+            : t("common.saving")
+          : isEdit
+            ? t("common.update")
+            : t("common.save")}
+      </Button>
+    </>
+  );
+
+  const title = isEdit
+    ? t("common.edit_item", { item: t("admin.nav.company") })
+    : t("common.add_item", { item: t("admin.nav.company") });
+
+  if (isDrawer) {
+    return (
+      <FormDrawer
+        open={open}
+        onOpenChange={(next) => {
+          if (!next) closeForm();
+        }}
+        title={title}
+        description={t("admin.company_form.drawer_desc", "Required fields are marked *.")}
+        width="md"
+        onSubmit={(e) => void handleSubmit(e)}
+        footer={actions}
+      >
+        {sections}
+      </FormDrawer>
+    );
+  }
+
+  return (
+    <ComponentCard title={title}>
+      <form onSubmit={handleSubmit} noValidate>
+        {sections}
+        {/* Sticky on phones so Save is always reachable */}
+        <div className="sticky bottom-0 z-10 -mx-4 mt-5 flex flex-col-reverse gap-2 border-t border-gray-100 bg-white/95 px-4 py-3 backdrop-blur sm:static sm:mx-0 sm:flex-row sm:justify-end sm:border-0 sm:bg-transparent sm:px-0 sm:py-0 dark:border-white/10 dark:bg-transparent [&>*]:w-full sm:[&>*]:w-auto">
+          {actions}
         </div>
       </form>
     </ComponentCard>

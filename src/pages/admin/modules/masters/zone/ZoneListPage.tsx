@@ -1,21 +1,29 @@
-import { appendRouteQuery, createCrudRoutePaths } from "@/utils/routePaths";
-import { useEffect, useState } from "react";
-import { useNavigate, useLocation } from "react-router-dom";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { useLocation } from "react-router-dom";
 import Swal from "@/lib/notify";
 import { confirmDeleteWithReason, withDeleteReason } from "@/utils/deleteReason";
 
-import { DataTable } from "@/components/common/SafeDataTable";
+import {
+  AddButton,
+  ColumnVisibilityMenu,
+  ExpandableDataTable,
+  ExportSlot,
+  PageHeader,
+  StatCard,
+  StatGrid,
+  useColumnVisibility,
+  type DetailField,
+} from "@/components/common/kit";
+import { Building2, CheckCircle2, CircleSlash, Layers } from "lucide-react";
 import { Column } from "primereact/column";
-import { Button } from "primereact/button";
 import { FilterMatchMode } from "primereact/api";
 import { useTranslation } from "react-i18next";
 
-import "primereact/resources/themes/lara-light-cyan/theme.css";
+import "primereact/resources/themes/lara-light-indigo/theme.css";
 import "primereact/resources/primereact.min.css";
 import "primeicons/primeicons.css";
 
 import { ActionMenu } from "@/components/ui/ActionMenu";
-import { getEncryptedRoute } from "@/utils/routeCache";
 import { Switch } from "@/components/ui/switch";
 import { zoneApi } from "@/helpers/admin";
 import { useCompanyProjectFilter } from "@/components/filters/useCompanyProjectFilter";
@@ -31,6 +39,9 @@ import {
   getAdminScreenExcelFilename,
 } from "@/utils/exportExcel";
 import type { ZoneListRecord } from "./types";
+
+// Add/Edit open in a slide-over; loaded on first open only.
+const ZoneForm = lazy(() => import("./ZoneForm"));
 
 const ZONE_COLUMN_FIELDS: Record<string, string[]> = {
   city_name: ["city_id"],
@@ -54,6 +65,17 @@ export default function ZoneList() {
   const [isLoading, setIsLoading] = useState(false);
   const [isUpdating, setIsUpdating] = useState(false);
   const [pendingStatusId, setPendingStatusId] = useState<string | null>(null);
+  const requestIdRef = useRef(0);
+  // Add/Edit drawer. `key` bumps on every open so the form starts fresh, and
+  // the form stays mounted after closing so its slide-out can play.
+  const [formDrawer, setFormDrawer] = useState<{ open: boolean; id: string | null; key: number }>({
+    open: false,
+    id: null,
+    key: 0,
+  });
+  const openFormDrawer = (id: string | null) =>
+    setFormDrawer((current) => ({ open: true, id, key: current.key + 1 }));
+  const closeFormDrawer = () => setFormDrawer((current) => ({ ...current, open: false }));
 
   const {
     filters,
@@ -80,56 +102,42 @@ export default function ZoneList() {
   const { companyId: companyUniqueId, projectId } = companyProject;
   const { companies, isSuperAdmin } = companyProject.selection;
 
-  const navigate = useNavigate();
+  const loadZones = async () => {
+    const requestId = ++requestIdRef.current;
+    setIsLoading(true);
+    try {
+      const params: Record<string, string> = {};
+      if (companyUniqueId) params.company_id = companyUniqueId;
+      if (projectId) params.project_id = projectId;
 
-  const { encMasters, encZones } = getEncryptedRoute();
-
-  const { newPath: zoneNewPath, editPath: ENC_EDIT_PATH } =
-    createCrudRoutePaths(encMasters, encZones);
-  const ENC_NEW_PATH = (
-    companyId?: string | null,
-    selectedProjectId?: string | null,
-  ) =>
-    appendRouteQuery(zoneNewPath, {
-      company_unique_id: companyId,
-      project_id: selectedProjectId,
-    });
+      const data = await zoneApi.readAll({ params });
+      if (requestId === requestIdRef.current) setAllZones(data as ZoneListRecord[]);
+    } catch (error) {
+      if (requestId === requestIdRef.current) {
+        const errorData = (error as { response?: { data?: unknown } })
+          ?.response?.data;
+        Swal.fire({
+          icon: "error",
+          title: t("common.error"),
+          text: String(errorData ?? error),
+        });
+      }
+    } finally {
+      if (requestId === requestIdRef.current) setIsLoading(false);
+    }
+  };
 
   useEffect(() => {
     if (isSuperAdmin && companies.length === 0) return;
     if (!companyUniqueId && !isSuperAdmin) return;
 
-    let mounted = true;
-
-    const loadZones = async () => {
-      setIsLoading(true);
-      try {
-        const params: Record<string, string> = {};
-        if (companyUniqueId) params.company_id = companyUniqueId;
-        if (projectId) params.project_id = projectId;
-
-        const data = await zoneApi.readAll({ params });
-        if (mounted) setAllZones(data as ZoneListRecord[]);
-      } catch (error) {
-        if (mounted) {
-          const errorData = (error as { response?: { data?: unknown } })
-            ?.response?.data;
-          Swal.fire({
-            icon: "error",
-            title: t("common.error"),
-            text: String(errorData ?? error),
-          });
-        }
-      } finally {
-        if (mounted) setIsLoading(false);
-      }
-    };
-
     void loadZones();
 
     return () => {
-      mounted = false;
+      // Drop the in-flight response (same as the old `mounted` flag).
+      requestIdRef.current += 1;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [t, companyUniqueId, projectId, isSuperAdmin, companies.length]);
 
   // Company/project scoping is now applied server-side (tenant users are
@@ -187,8 +195,19 @@ export default function ZoneList() {
             : item,
         ),
       );
+      Swal.fire({
+        icon: "success",
+        title: t("common.updated_success"),
+        timer: 1500,
+        showConfirmButton: false,
+      });
     } catch (error) {
       console.error("Status update failed:", error);
+      Swal.fire({
+        icon: "error",
+        title: t("common.error"),
+        text: t("common.update_status_failed"),
+      });
     } finally {
       setPendingStatusId(null);
       setIsUpdating(false);
@@ -235,7 +254,7 @@ export default function ZoneList() {
   const actionTemplate = (row: ZoneListRecord) => (
     <div className="flex justify-center">
       <ActionMenu
-        onEdit={() => navigate(ENC_EDIT_PATH(row.unique_id))}
+        onEdit={() => openFormDrawer(row.unique_id)}
         onDelete={() => void handleDelete(row.unique_id)}
       />
     </div>
@@ -247,40 +266,95 @@ export default function ZoneList() {
   ) => rowIndex + 1;
 
   // ===========================
+  //   Toolbar: optional columns + Export slot in the page header
+  // ===========================
+  const columnState = useColumnVisibility(
+    "zones",
+    useMemo(
+      () => [
+        { key: "zone_name", label: t("admin.nav.zone"), locked: true },
+        { key: "location", label: t("common.location") },
+        { key: "is_active", label: t("common.status"), locked: true },
+      ],
+      [t],
+    ),
+  );
+  const [exportSlot, setExportSlot] = useState<HTMLDivElement | null>(null);
+
+  // ===========================
+  //   Detail panel (fields not in the main row)
+  // ===========================
+  const locationInRow = columnState.isVisible("location");
+  const detailFields: DetailField<ZoneListRecord>[] = [
+    { key: "city", label: t("admin.nav.city"), group: t("common.location"), value: (row) => cap(row.city_name), hidden: !showCol("city_name") || locationInRow },
+    { key: "district", label: t("admin.nav.district"), group: t("common.location"), value: (row) => cap(row.district_name), field: "district_name", hidden: locationInRow },
+    { key: "state", label: t("admin.nav.state"), group: t("common.location"), value: (row) => cap(row.state_name), field: "state_name" },
+    { key: "company", label: t("common.company"), group: t("common.ui_kit.details"), value: (row) => row.company_name },
+    { key: "project", label: t("common.project"), group: t("common.ui_kit.details"), value: (row) => row.project_name },
+  ];
+
+  const activeCount = zones.filter((row) => row.is_active).length;
+  const cityCount = new Set(zones.map((row) => row.city_name).filter(Boolean)).size;
+  const statsLoading = isLoading && zones.length === 0;
+
+  // ===========================
   //   UI
   // ===========================
   return (
-    <div className="p-3">
-      <div className="flex min-w-0 flex-wrap items-start justify-between gap-3 mb-4">
-        <div className="min-w-0 flex-1">
-          <h1 className="text-2xl font-semibold text-gray-800 mb-1">
-            {t("admin.nav.zone")}
-          </h1>
-          <p className="text-sm text-gray-500">
-            {t("common.manage_item_records", { item: t("admin.nav.zone") })}
-          </p>
-        </div>
+    <div className="p-3 sm:p-4">
+      <PageHeader
+        title={t("admin.nav.zone")}
+        subtitle={t("common.manage_item_records", { item: t("admin.nav.zone") })}
+        actions={
+          <>
+            <ExportSlot slotRef={setExportSlot} />
+            <Can action="add">
+              <AddButton
+                label={t("common.add_item", { item: t("admin.nav.zone") })}
+                onClick={() => openFormDrawer(null)}
+              />
+            </Can>
+          </>
+        }
+      />
 
-        <div className="flex items-center gap-3">
-          <Can action="add">
-            <Button
-              label={t("common.add_item", { item: t("admin.nav.zone") })}
-              icon="pi pi-plus"
-              className="p-button-success"
-              onClick={() =>
-                navigate(ENC_NEW_PATH(companyUniqueId, projectId), {
-                  state: {
-                    companyUniqueId,
-                    projectId,
-                  },
-                })
-              }
-            />
-          </Can>
-        </div>
-      </div>
+      <StatGrid>
+        <StatCard
+          index={0}
+          icon={Layers}
+          tone="primary"
+          label={`${t("common.ui_kit.total")} · ${t("admin.nav.zone")}`}
+          value={zones.length}
+          loading={statsLoading}
+        />
+        <StatCard
+          index={1}
+          icon={CheckCircle2}
+          tone="secondary"
+          label={t("common.ui_kit.active")}
+          value={activeCount}
+          loading={statsLoading}
+        />
+        <StatCard
+          index={2}
+          icon={CircleSlash}
+          tone="amber"
+          label={t("common.ui_kit.inactive")}
+          value={zones.length - activeCount}
+          loading={statsLoading}
+          trendTone={zones.length - activeCount > 0 ? "amber" : "neutral"}
+        />
+        <StatCard
+          index={3}
+          icon={Building2}
+          tone="blue"
+          label={t("admin.nav.city")}
+          value={cityCount}
+          loading={statsLoading}
+        />
+      </StatGrid>
 
-      <DataTable
+      <ExpandableDataTable<ZoneListRecord>
         header={
           <FilterBar
             searchValue={globalFilterValue}
@@ -314,48 +388,74 @@ export default function ZoneList() {
           "project_name",
         ]}
         className="p-datatable-sm"
+        detailFields={detailFields}
+        documentsSlot={exportSlot}
+        toolbarExtras={<ColumnVisibilityMenu state={columnState} compact />}
+        onRefresh={() => loadZones()}
       >
         <Column
           header={t("common.s_no")}
           body={indexTemplate}
-          style={{ width: "80px" }}
+          style={{ width: "4.5rem" }}
         />
-
-        {locationColumn<ZoneListRecord>({
-          header: t("common.location"),
-          levels: [
-            showCol("city_name") && {
-              label: t("admin.nav.city"),
-              value: (row) => cap(row.city_name),
-            },
-          ],
-        })}
 
         {showCol("zone_name") && (
           <Column
             field="zone_name"
             header={t("admin.nav.zone")}
             sortable
-            filter
-            showFilterMatchModes={false}
-            body={(row) => cap(row.zone_name)}
+            body={(row: ZoneListRecord) => <span className="font-semibold">{cap(row.zone_name)}</span>}
           />
         )}
+
+        {locationInRow && locationColumn<ZoneListRecord>({
+          header: t("common.location"),
+          levels: [
+            showCol("city_name") && {
+              label: t("admin.nav.city"),
+              value: (row) => cap(row.city_name),
+            },
+            // Second level like Ward (City + Zone): a zone without a city
+            // still shows where it is instead of "-".
+            {
+              label: t("admin.nav.district"),
+              value: (row) => cap(row.district_name),
+            },
+          ],
+        })}
 
         {showCol("is_active") && (
           <Column
             header={t("common.status")}
             body={statusTemplate}
-            style={{ width: "140px" }}
+            style={{ width: "7.5rem" }}
           />
         )}
 
         <Column
           header={t("common.actions")}
           body={actionTemplate}
-          style={{ width: "150px", textAlign: "center" }}
+          style={{ width: "6.5rem", textAlign: "center" }}
         />
-      </DataTable>
+      </ExpandableDataTable>
+
+      {formDrawer.key > 0 && (
+        <Suspense fallback={null}>
+          <ZoneForm
+            key={formDrawer.key}
+            variant="drawer"
+            open={formDrawer.open}
+            recordId={formDrawer.id}
+            initialCompanyId={companyUniqueId}
+            initialProjectId={projectId}
+            onCancel={closeFormDrawer}
+            onSaved={() => {
+              closeFormDrawer();
+              void loadZones();
+            }}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

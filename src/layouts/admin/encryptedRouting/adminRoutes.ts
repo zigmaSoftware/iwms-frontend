@@ -47,7 +47,6 @@ const UserTypeList = lazy(() => import("@/pages/admin/modules/superadmin/roleMan
 const UserTypeForm = lazy(() => import("@/pages/admin/modules/superadmin/roleManagement/userType/user-typeForm"));
 const CustomerCreationList = lazy(() => import("@/pages/admin/modules/masters/customerMasters/customerCreations/customerCreationListPage"));
 const CustomerCreationForm = lazy(() => import("@/pages/admin/modules/masters/customerMasters/customerCreations/customerCreationForm"));
-const ApartmentListPage = lazy(() => import("@/pages/admin/modules/masters/customerMasters/customerCreations/apartmentListpage"));
 const HouseholdPickupEventList = lazy(() => import("@/pages/admin/modules/masters/customerMasters/householdPickupEvent/householdPickupEventList"));
 const HouseholdPickupEventForm = lazy(() => import("@/pages/admin/modules/masters/customerMasters/householdPickupEvent/householdPickupEventForm"));
 const TripSummary = lazy(() => import("@/pages/admin/modules/reports/tripsummary/tripsummary"));
@@ -55,12 +54,23 @@ const MonthlyDistance = lazy(() => import("@/pages/admin/modules/reports/monthly
 const WasteSummary = lazy(() => import("@/pages/admin/modules/reports/wasteCollectedSummary/wastesummary"));
 const MonthlyWasteComparisonListPage = lazy(() => import("@/pages/admin/modules/reports/wasteReports/monthlyWasteComparison/MonthlyWasteComparisonListPage"));
 const ComplaintsReportPage = lazy(() => import("@/pages/admin/modules/reports/complaintReports/ComplaintsReportPage"));
+const TripFirstCollectionDelayPage = lazy(() => import("@/pages/admin/modules/reports/tripFirstCollectionDelay/TripFirstCollectionDelayPage"));
 const TicketList = lazy(() => import("@/pages/admin/modules/core_modules/complaintManagement/tickets/TicketList"));
 const TicketForm = lazy(() => import("@/pages/admin/modules/core_modules/complaintManagement/tickets/TicketForm"));
 const TicketDetail = lazy(() => import("@/pages/admin/modules/core_modules/complaintManagement/tickets/TicketDetail"));
 const FeedbackList = lazy(() => import("@/pages/admin/modules/core_modules/complaintManagement/feedback/FeedbackList"));
 const FuelList = lazy(() => import("@/pages/admin/modules/masters/transportMasters/fuel/fuelListPage"));
 const FuelForm = lazy(() => import("@/pages/admin/modules/masters/transportMasters/fuel/fuelForm"));
+const SpareCategoryList = lazy(() => import("@/pages/admin/modules/masters/transportMasters/spareCategory/SpareCategoryList"));
+const SpareCategoryForm = lazy(() => import("@/pages/admin/modules/masters/transportMasters/spareCategory/SpareCategoryForm"));
+const SpareItemCreationListPage = lazy(() => import("@/pages/admin/modules/masters/transportMasters/spareItem/SpareItemCreationListPage"));
+const SpareItemCreationForm = lazy(() => import("@/pages/admin/modules/masters/transportMasters/spareItem/SpareItemCreationForm"));
+const SpareStockListPage = lazy(() => import("@/pages/admin/modules/masters/transportMasters/spareStock/SpareStockListPage"));
+const SpareStockForm = lazy(() => import("@/pages/admin/modules/masters/transportMasters/spareStock/SpareStockForm"));
+const SpareIssueCreationListPage = lazy(() => import("@/pages/admin/modules/masters/transportMasters/spareIssue/SpareIssueCreationListPage"));
+const SpareIssueCreationForm = lazy(() => import("@/pages/admin/modules/masters/transportMasters/spareIssue/SpareIssueCreationForm"));
+const VehicleServiceListPage = lazy(() => import("@/pages/admin/modules/masters/transportMasters/vehicleService/VehicleServiceListPage"));
+const VehicleServiceForm = lazy(() => import("@/pages/admin/modules/masters/transportMasters/vehicleService/VehicleServiceForm"));
 const VehicleTypeCreation = lazy(() => import("@/pages/admin/modules/masters/transportMasters/vehicleTypecreation/vehicle-typeCreationList"));
 const VehicleTypeCreationForm = lazy(() => import("@/pages/admin/modules/masters/transportMasters/vehicleTypecreation/vechicle-typeCreationForm"));
 const VehicleCreationListPage = lazy(() => import("@/pages/admin/modules/masters/transportMasters/vehicleCreation/vehicleCreationListPage"));
@@ -127,8 +137,12 @@ const BinCollectionEventForm = lazy(() => import("@/pages/admin/modules/core_mod
 const VehicleBreakdownList = lazy(() => import("@/pages/admin/modules/core_modules/dailyOperations/vehicleBreakdown/vehicleBreakdownList"));
 const TripDelayReportList = lazy(() => import("@/pages/admin/modules/core_modules/dailyOperations/tripDelayReport/tripDelayReportList"));
 const TripDelayReportForm = lazy(() => import("@/pages/admin/modules/core_modules/dailyOperations/tripDelayReport/tripDelayReportForm"));
+const TripWeighmentList = lazy(() => import("@/pages/admin/modules/core_modules/dailyOperations/tripWeighment/tripWeighmentList"));
+const TripWeighmentForm = lazy(() => import("@/pages/admin/modules/core_modules/dailyOperations/tripWeighment/tripWeighmentForm"));
 const TripRetripRequestList = lazy(() => import("@/pages/admin/modules/core_modules/dailyOperations/tripRetripRequest/tripRetripRequestList"));
 const TripRetripRequestForm = lazy(() => import("@/pages/admin/modules/core_modules/dailyOperations/tripRetripRequest/tripRetripRequestForm"));
+const ExtraCollectionRequestList = lazy(() => import("@/pages/admin/modules/core_modules/dailyOperations/extraCollectionRequest/extraCollectionRequestList"));
+const ExtraCollectionRequestForm = lazy(() => import("@/pages/admin/modules/core_modules/dailyOperations/extraCollectionRequest/extraCollectionRequestForm"));
 const VehicleBreakdownForm = lazy(() => import("@/pages/admin/modules/core_modules/dailyOperations/vehicleBreakdown/vehicleBreakdownForm"));
 const DailyWasteComparisonList = lazy(() => import("@/pages/admin/modules/reports/wasteReports/dailyWasteComparison/dailyWasteComparisonList"));
 const CommonAuditList = lazy(() => import("@/pages/admin/modules/superadmin/audits/commonAudit/commonAuditList"));
@@ -252,6 +266,11 @@ export const ROUTES: RouteMap = {
   },
   "transport-master": {
     fuel: { list: FuelList, form: FuelForm },
+    "spare-category": { list: SpareCategoryList, form: SpareCategoryForm },
+    "spare-item": { list: SpareItemCreationListPage, form: SpareItemCreationForm },
+    "spare-stocks": { list: SpareStockListPage, form: SpareStockForm },
+    "spare-issues": { list: SpareIssueCreationListPage, form: SpareIssueCreationForm },
+    "vehicle-services": { list: VehicleServiceListPage, form: VehicleServiceForm },
     "vehicle-type": {
       list: VehicleTypeCreation,
       form: VehicleTypeCreationForm,
@@ -304,8 +323,12 @@ export const ROUTES: RouteMap = {
     },
     // Raised from the driver app or, on the crew's behalf, from the web form.
     "retrip-requests": { list: TripRetripRequestList, form: TripRetripRequestForm },
+    // A crew with spare room asks for nearby stops (driver app or this web form).
+    "extra-collection-requests": { list: ExtraCollectionRequestList, form: ExtraCollectionRequestForm },
     // Filed from the driver app or, by an admin/supervisor, from the web form.
     "trip-delay-reports": { list: TripDelayReportList, form: TripDelayReportForm },
+    // Weighbridge reading split equally over a trip's collected secondary bins.
+    "trip-weighments": { list: TripWeighmentList, form: TripWeighmentForm },
     "scheduler-config": { component: SchedulerConfigPage },
   },
   // Legacy name — kept alive only for the reporting sub-resources, matching
@@ -316,7 +339,6 @@ export const ROUTES: RouteMap = {
       list: CustomerCreationList,
       form: CustomerCreationForm,
     },
-    "apartment-list": { list: ApartmentListPage },
     "customer-access-configuration": { list: CustomerAccessConfigList },
     "household-pickup-event": {
       list: HouseholdPickupEventList,
@@ -382,6 +404,7 @@ export const ROUTES: RouteMap = {
     "monthly-waste-comparison": { list: MonthlyWasteComparisonListPage },
     "daily-waste-comparisons": { list: DailyWasteComparisonList },
     "complaints-report": { list: ComplaintsReportPage },
+    "trip-first-collection-delay": { list: TripFirstCollectionDelayPage },
   },
 };
 
@@ -449,4 +472,29 @@ export const MODULE_ALIASES: Record<string, string[]> = {
   "daily-trip-household-collections": ["daily-trip-household-collection"],
   "bin-collection-events": ["bin-collection-event"],
   "daily-trip-logs": ["daily-trip-log"],
+};
+
+/** The route a decrypted master/module pair opens, trying legacy aliases. */
+export const resolveRouteConfig = (
+  master: string,
+  moduleName: string,
+): RouteConfig | undefined => {
+  const masterCandidates = [master, ...(MASTER_ALIASES[master] ?? [])];
+  const moduleCandidates = [moduleName, ...(MODULE_ALIASES[moduleName] ?? [])];
+
+  for (const masterCandidate of masterCandidates) {
+    const routeGroup = ROUTES[masterCandidate];
+    if (!routeGroup) {
+      continue;
+    }
+
+    for (const moduleCandidate of moduleCandidates) {
+      const routeConfig = routeGroup[moduleCandidate];
+      if (routeConfig) {
+        return routeConfig;
+      }
+    }
+  }
+
+  return undefined;
 };

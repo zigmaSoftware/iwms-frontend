@@ -7,7 +7,6 @@ import Swal from "@/lib/notify";
 import { useTranslation } from "react-i18next";
 
 import ComponentCard from "@/components/common/ComponentCard";
-import Label from "@/components/form/Label";
 import Select from "@/components/form/Select";
 import { Input } from "@/components/ui/input";
 
@@ -18,8 +17,10 @@ import type { WasteCollectionStatus } from "./types";
 import { normalizeList } from "@/utils/forms";
 import { wasteCollectedDataSchema } from "@/schemas/wasteManagementMasters/wasteCollectedData/wasteCollectedData.schema";
 import { parseWithSchema, type FieldErrors } from "@/schemas/shared/parseFormErrors";
-import { FieldError } from "@/components/form/FieldError";
 import { FormSelect } from "@/components/common/FormSelect";
+import { FormDrawer, FormSection, ValidatedField } from "@/components/common/kit";
+import { AutoDetectLocationButton } from "@/components/common/AutoDetectLocationButton";
+import type { DetectedCoordinates } from "@/utils/geolocation";
 
 
 type WasteTypeOption = { unique_id: string; waste_type_name: string };
@@ -89,13 +90,49 @@ const wasteTypeToField = (name: string): "wet_waste" | "dry_waste" | "mixed_wast
   return null;
 };
 
-export default function WasteCollectedForm() {
+export type WasteCollectedFormProps = {
+  /** "page" (default) = the routed new/edit screens; "drawer" = the
+   *  slide-over opened from the list. */
+  variant?: "page" | "drawer";
+  /** Drawer only: whether the panel is open (stays mounted for the close animation). */
+  open?: boolean;
+  /** Drawer only: the record to edit; omit to add a new one. */
+  recordId?: string | null;
+  /** Drawer only: company/project the list is currently filtered to. */
+  initialCompanyId?: string | null;
+  initialProjectId?: string | null;
+  /** Drawer only: close without saving. */
+  onCancel?: () => void;
+  /** Drawer only: called after a successful create/update. */
+  onSaved?: () => void;
+};
+
+export default function WasteCollectedForm({
+  variant = "page",
+  open = true,
+  recordId,
+  initialCompanyId,
+  initialProjectId,
+  onCancel,
+  onSaved,
+}: WasteCollectedFormProps = {}) {
+  const isDrawer = variant === "drawer";
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const { id } = useParams<{ id?: string }>();
+  const params = useParams<{ id?: string }>();
+  const id = isDrawer ? (recordId ?? undefined) : params.id;
   const location = useLocation();
-  const routeState = location.state as { companyUniqueId?: string; projectId?: string } | null;
+  const pageRouteState = location.state as { companyUniqueId?: string; projectId?: string } | null;
+  // Memoised: a fresh object each render would re-run the selection effects.
+  const routeState = useMemo(
+    () =>
+      isDrawer
+        ? { companyUniqueId: initialCompanyId ?? undefined, projectId: initialProjectId ?? undefined }
+        : pageRouteState,
+    [isDrawer, initialCompanyId, initialProjectId, pageRouteState],
+  );
   const isEdit = Boolean(id);
+  const [submitAttempts, setSubmitAttempts] = useState(0);
 
   const {
     companyUniqueId, projectId, projects, companies,
@@ -121,6 +158,22 @@ export default function WasteCollectedForm() {
   const [status, setStatus] = useState<WasteCollectionStatus>("Pending");
   const [collectionDate, setCollectionDate] = useState("");
   const [wardId, setWardId] = useState("");
+  const [latitude, setLatitude] = useState("");
+  const [longitude, setLongitude] = useState("");
+  // One photo per waste type (keyed by wet_waste / dry_waste / ...), like the mobile app.
+  const [wasteImageFiles, setWasteImageFiles] = useState<Record<string, File | null>>({});
+  const [existingWasteImageUrls, setExistingWasteImageUrls] = useState<Record<string, string>>({});
+  const wasteImagePreviewUrls = useMemo(() => {
+    const urls: Record<string, string> = {};
+    Object.entries(wasteImageFiles).forEach(([field, file]) => {
+      if (file) urls[field] = URL.createObjectURL(file);
+    });
+    return urls;
+  }, [wasteImageFiles]);
+  useEffect(
+    () => () => { Object.values(wasteImagePreviewUrls).forEach((url) => URL.revokeObjectURL(url)); },
+    [wasteImagePreviewUrls],
+  );
 
   /* ── dropdown / derived data ── */
   const [allCustomers, setAllCustomers] = useState<Customer[]>([]);
@@ -277,6 +330,13 @@ export default function WasteCollectedForm() {
         });
         setStatus((res.status as WasteCollectionStatus) ?? "Pending");
         setCollectionDate(res.collection_date ? String(res.collection_date) : "");
+        setLatitude(res.latitude != null ? String(res.latitude) : "");
+        setLongitude(res.longitude != null ? String(res.longitude) : "");
+        const savedWasteImages: Record<string, string> = {};
+        (Array.isArray(res.waste_images) ? res.waste_images : []).forEach((img: any) => {
+          if (img?.field && img?.url) savedWasteImages[String(img.field)] = String(img.url);
+        });
+        setExistingWasteImageUrls(savedWasteImages);
         const recWardId = String(res.ward_id ?? res.ward?.unique_id ?? "");
         if (recWardId) setWardId(recWardId);
         applyCompanyProjectFromRecord(res as unknown as Record<string, unknown>);
@@ -451,6 +511,18 @@ export default function WasteCollectedForm() {
     (parseFloat(wasteAmounts.sanitary_waste) || 0);
 
   const customerWardName = selectedCustomer?.ward_name || "";
+  // Without QR customers have no location, so collection lat/long is not asked for.
+  const isWithoutQrCustomer = Boolean(selectedCustomer?.is_without_qr);
+
+  const handleLocationDetected = (coordinates: DetectedCoordinates) => {
+    setLatitude(String(coordinates.latitude));
+    setLongitude(String(coordinates.longitude));
+    setFieldErrors((previous) => ({
+      ...previous,
+      latitude: "",
+      longitude: "",
+    }));
+  };
 
   /* ── submit ── */
   const handleSubmit = async (e: React.FormEvent) => {
@@ -466,6 +538,7 @@ export default function WasteCollectedForm() {
     const validation = parseWithSchema(wasteCollectedDataSchema, fieldValues);
     if (!validation.success) {
       setFieldErrors(validation.errors);
+      setSubmitAttempts((count) => count + 1);
       Swal.fire(
         t("common.warning"),
         validation.errors.customer_id ?? t("admin.waste_collected_data.customer_required"),
@@ -493,18 +566,39 @@ export default function WasteCollectedForm() {
       status,
       collection_date: collectionDate || undefined,
       ward_id: wardId || undefined,
+      latitude: latitude || undefined,
+      longitude: longitude || undefined,
     };
 
     setIsSubmitting(true);
     try {
+      // With a photo the request goes as multipart; otherwise plain JSON as before.
+      let formPayload: FormData | null = null;
+      const imagesToUpload = visibleWasteTypes
+        .map((wt) => ({ wt, field: wasteTypeToField(wt.waste_type_name) }))
+        .filter(({ field }) => field && wasteImageFiles[field]);
+      if (imagesToUpload.length > 0) {
+        formPayload = new FormData();
+        Object.entries(payload).forEach(([key, value]) => {
+          if (value !== undefined && value !== null) formPayload!.append(key, String(value));
+        });
+        imagesToUpload.forEach(({ wt, field }) => {
+          formPayload!.append(`${field}_image`, wasteImageFiles[field!] as File);
+          // Real waste type id only when it came from the trip assignment.
+          if (assignmentWasteTypes.length > 0) formPayload!.append(`${field}_type_id`, wt.unique_id);
+        });
+      }
       if (isEdit && id) {
-        await wasteCollectionApi.update(id, payload);
+        if (formPayload) await wasteCollectionApi.uploadUpdate(id, formPayload);
+        else await wasteCollectionApi.update(id, payload);
         Swal.fire(t("common.success"), t("common.updated_success"), "success");
       } else {
-        await wasteCollectionApi.create(payload);
+        if (formPayload) await wasteCollectionApi.upload(formPayload);
+        else await wasteCollectionApi.create(payload);
         Swal.fire(t("common.success"), t("admin.waste_collected_data.save_success"), "success");
       }
-      navigate(LIST_PATH, { state: { companyUniqueId, projectId } });
+      if (onSaved) onSaved();
+      else navigate(LIST_PATH, { state: { companyUniqueId, projectId } });
     } catch (err: any) {
       Swal.fire(t("common.save_failed"), extractError(err) ?? t("common.save_failed_desc"), "error");
     } finally {
@@ -512,223 +606,324 @@ export default function WasteCollectedForm() {
     }
   };
 
+  const closeForm = () => {
+    if (onCancel) onCancel();
+    else navigate(LIST_PATH, { state: { companyUniqueId, projectId } });
+  };
+
+  const readOnlyClass = "bg-gray-100 dark:bg-white/5";
+
+  const sections = (
+    <div className="space-y-3 sm:space-y-4">
+      <FormSection
+        index={1}
+        title={t("admin.waste_collected_data.section_trip", "Organisation & trip")}
+        description={t("admin.waste_collected_data.section_trip_desc", "Company, project, date and the trip this collection belongs to")}
+        columns={2}
+      >
+        <ValidatedField label={t("admin.nav.company")}>
+          <FormSelect
+            value={companyUniqueId}
+            onChange={(v) => { onCompanyChange(v); setCustomerId(""); setTripAssignmentId(""); }}
+            options={companies}
+            disabled={Boolean(loggedInCompanyUniqueId) || (!isSuperAdmin && !loggedInCompanyUniqueId) || companies.length === 0}
+            placeholder={
+              loggedInCompanyUniqueId
+                ? t("common.company_from_profile")
+                : t("common.select_item_placeholder", { item: t("admin.nav.company") })
+            }
+          />
+        </ValidatedField>
+
+        <ValidatedField label={t("admin.nav.project")}>
+          <FormSelect
+            value={projectId}
+            onChange={(v) => { setProjectId(v); setCustomerId(""); setTripAssignmentId(""); }}
+            options={projects}
+            disabled={!companyUniqueId || projects.length === 0}
+            placeholder={
+              companyUniqueId
+                ? t("common.select_item_placeholder", { item: t("admin.nav.project") })
+                : "Select a company first"
+            }
+          />
+        </ValidatedField>
+
+        <ValidatedField label={t("admin.waste_collected_data.collection_date", "Collection Date")}>
+          <Input
+            type="date"
+            value={collectionDate}
+            onChange={(e) => {
+              setCollectionDate(e.target.value);
+              userChangedTripRef.current = true;
+              setTripAssignmentId("");
+              setCustomerId("");
+            }}
+          />
+        </ValidatedField>
+
+        <ValidatedField label="Trip Assignment">
+          <Select
+            value={tripAssignmentId}
+            onChange={(v) => {
+              userChangedTripRef.current = true;
+              setTripAssignmentId(v === "__none__" ? "" : v);
+            }}
+            options={[{ value: "__none__", label: "None (no assignment)" }, ...tripAssignmentOptionsWithCurrent]}
+            placeholder="Select Trip Assignment (optional)"
+            disabled={!projectId}
+          />
+        </ValidatedField>
+      </FormSection>
+
+      <FormSection
+        index={2}
+        title={t("admin.waste_collected_data.section_customer", "Customer")}
+        description={t("admin.waste_collected_data.section_customer_desc", "Household served; address details fill in from the customer record")}
+        columns={2}
+        hasError={Boolean(fieldErrors.customer_id || fieldErrors.latitude || fieldErrors.longitude)}
+      >
+        {/* Customer — filtered to the assignment's household stops */}
+        <ValidatedField
+          label={t("admin.waste_collected_data.customer")}
+          required
+          error={fieldErrors.customer_id || undefined}
+          valid={!fieldErrors.customer_id && Boolean(customerId)}
+          shakeSignal={submitAttempts}
+          full
+        >
+          <Select
+            value={customerId}
+            onChange={(value) => {
+              setCustomerId(value);
+              setLatitude("");
+              setLongitude("");
+              setFieldErrors((prev) => ({ ...prev, customer_id: "" }));
+            }}
+            options={customerOptionsWithCurrent}
+            placeholder={
+              fetchingCustomers || loadingAssignmentData
+                ? "Loading..."
+                : customerOptionsWithCurrent.length === 0 && tripAssignmentId
+                  ? "No customers in this trip"
+                  : "Select customer"
+            }
+            disabled={fetchingCustomers || loadingAssignmentData || !projectId}
+          />
+        </ValidatedField>
+
+        <ValidatedField label={t("admin.waste_collected_data.customer_address")} full>
+          <Input
+            disabled
+            className={readOnlyClass}
+            value={
+              selectedCustomer
+                ? [selectedCustomer.building_no, selectedCustomer.street, selectedCustomer.area]
+                    .filter(Boolean).join(", ")
+                : ""
+            }
+          />
+        </ValidatedField>
+        <ValidatedField label={t("admin.waste_collected_data.customer_state")}>
+          <Input disabled className={readOnlyClass} value={selectedCustomer?.state_name || ""} />
+        </ValidatedField>
+        <ValidatedField label={t("admin.waste_collected_data.customer_district")}>
+          <Input disabled className={readOnlyClass} value={selectedCustomer?.district_name || ""} />
+        </ValidatedField>
+        <ValidatedField label={t("admin.waste_collected_data.customer_city")}>
+          <Input disabled className={readOnlyClass} value={selectedCustomer?.city_name || ""} />
+        </ValidatedField>
+        <ValidatedField label={t("admin.waste_collected_data.customer_panchayat")}>
+          <Input disabled className={readOnlyClass} value={selectedCustomer?.panchayat_name || ""} />
+        </ValidatedField>
+        <ValidatedField label={t("admin.waste_collected_data.customer_zone")}>
+          <Input disabled className={readOnlyClass} value={selectedCustomer?.zone_name || ""} />
+        </ValidatedField>
+        <ValidatedField label={t("admin.waste_collected_data.customer_ward")}>
+          <Input disabled className={readOnlyClass} value={customerWardName} />
+        </ValidatedField>
+
+        {!isWithoutQrCustomer && (
+          <>
+            <ValidatedField
+              label="Collection Latitude"
+              error={fieldErrors.latitude || undefined}
+              shakeSignal={submitAttempts}
+            >
+              <Input
+                type="number"
+                step="0.000001"
+                value={latitude}
+                onChange={(event) => {
+                  setLatitude(event.target.value);
+                  setFieldErrors((prev) => ({ ...prev, latitude: "" }));
+                }}
+                placeholder="e.g., 13.082700"
+              />
+            </ValidatedField>
+            <ValidatedField
+              label="Collection Longitude"
+              error={fieldErrors.longitude || undefined}
+              shakeSignal={submitAttempts}
+            >
+              <Input
+                type="number"
+                step="0.000001"
+                value={longitude}
+                onChange={(event) => {
+                  setLongitude(event.target.value);
+                  setFieldErrors((prev) => ({ ...prev, longitude: "" }));
+                }}
+                placeholder="e.g., 80.270700"
+              />
+            </ValidatedField>
+            <div className="flex items-end sm:col-span-full">
+              <AutoDetectLocationButton
+                onDetected={handleLocationDetected}
+                label="Capture collection location"
+              />
+            </div>
+          </>
+        )}
+      </FormSection>
+
+      <FormSection
+        index={3}
+        title={t("admin.waste_collected_data.section_waste", "Waste collected")}
+        description={
+          assignmentWasteTypes.length > 0
+            ? t("admin.waste_collected_data.section_waste_desc_trip", "Amounts and photos for the trip assignment's waste types")
+            : t("admin.waste_collected_data.section_waste_desc", "Amount and a photo for each waste type")
+        }
+        columns={2}
+        hasError={visibleWasteTypes.some((wt) => {
+          const field = wasteTypeToField(wt.waste_type_name);
+          return Boolean(field && fieldErrors[field]);
+        })}
+      >
+        {visibleWasteTypes.map((wt) => {
+          const field = wasteTypeToField(wt.waste_type_name);
+          if (!field) return null;
+          return (
+            <div key={wt.unique_id} className="space-y-2 rounded-lg border border-dashed border-gray-200 p-3 dark:border-white/10">
+              <ValidatedField
+                label={`${wt.waste_type_name} (kg)`}
+                error={fieldErrors[field] || undefined}
+                shakeSignal={submitAttempts}
+              >
+                <Input
+                  type="number"
+                  min={0}
+                  step="0.01"
+                  value={wasteAmounts[field] ?? ""}
+                  onChange={(e) => {
+                    setWasteAmounts((prev) => ({
+                      ...prev,
+                      [field]: e.target.value,
+                    }));
+                    setFieldErrors((prev) => ({ ...prev, [field]: "" }));
+                  }}
+                />
+              </ValidatedField>
+              <ValidatedField label={`${wt.waste_type_name} Image`}>
+                <Input
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  capture="environment"
+                  onChange={(event) => {
+                    const file = event.target.files?.[0] ?? null;
+                    setWasteImageFiles((prev) => ({ ...prev, [field]: file }));
+                  }}
+                  className="cursor-pointer file:mr-3 file:font-semibold file:text-green-700"
+                />
+              </ValidatedField>
+              {wasteImagePreviewUrls[field] ? (
+                <img
+                  src={wasteImagePreviewUrls[field]}
+                  alt={`Selected ${wt.waste_type_name}`}
+                  className="h-28 w-auto rounded-md border border-gray-200 object-cover"
+                />
+              ) : existingWasteImageUrls[field] ? (
+                <a href={existingWasteImageUrls[field]} target="_blank" rel="noreferrer">
+                  <img
+                    src={existingWasteImageUrls[field]}
+                    alt={wt.waste_type_name}
+                    className="h-28 w-auto rounded-md border border-gray-200 object-cover"
+                  />
+                </a>
+              ) : null}
+            </div>
+          );
+        })}
+
+        {/* Total — A5: includes sanitary_waste */}
+        <ValidatedField label={`${t("admin.waste_collected_data.total_quantity")} (kg)`}>
+          <Input disabled className={`${readOnlyClass} font-semibold`} value={totalQuantity.toFixed(2)} />
+        </ValidatedField>
+
+        {/* Status — A5 */}
+        <ValidatedField label={t("common.status")}>
+          <Select
+            value={status}
+            onChange={(v) => setStatus(v as WasteCollectionStatus)}
+            options={STATUS_OPTIONS}
+            placeholder="Select status"
+          />
+        </ValidatedField>
+      </FormSection>
+    </div>
+  );
+
+  const actions = (
+    <>
+      <button
+        type="button"
+        onClick={closeForm}
+        className="rounded-lg border border-gray-200 px-4 py-2 text-sm font-semibold text-gray-700 transition-colors hover:bg-gray-50 dark:border-white/10 dark:text-gray-200 dark:hover:bg-white/5"
+      >
+        {t("common.cancel")}
+      </button>
+      <button
+        type="submit"
+        disabled={isSubmitting || loadingRecord}
+        className="bg-green-custom inline-flex items-center justify-center gap-2 rounded-lg px-5 py-2 text-sm font-semibold text-white transition-[transform,background-color] active:scale-[0.98] disabled:opacity-50"
+      >
+        {isSubmitting ? (
+          <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white" aria-hidden />
+        ) : null}
+        {isSubmitting ? t("common.saving") : isEdit ? t("common.update") : t("common.save")}
+      </button>
+    </>
+  );
+
+  const title = isEdit ? t("admin.waste_collected_data.title_edit") : t("admin.waste_collected_data.title_add");
+
+  if (isDrawer) {
+    return (
+      <FormDrawer
+        open={open}
+        onOpenChange={(next) => {
+          if (!next) closeForm();
+        }}
+        title={title}
+        description={t("admin.waste_collected_data.drawer_desc", "Record waste collected from a household; required fields are marked *.")}
+        width="lg"
+        onSubmit={handleSubmit}
+        footer={actions}
+      >
+        {sections}
+      </FormDrawer>
+    );
+  }
+
   return (
     <div className="p-3">
-      <ComponentCard
-        title={isEdit ? t("admin.waste_collected_data.title_edit") : t("admin.waste_collected_data.title_add")}
-      >
-        <form onSubmit={handleSubmit} className="space-y-6">
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-
-            {/* Company */}
-            <div>
-              <Label>{t("admin.nav.company")}</Label>
-              <FormSelect
-                value={companyUniqueId}
-                onChange={(v) => { onCompanyChange(v); setCustomerId(""); setTripAssignmentId(""); }}
-                options={companies}
-                disabled={Boolean(loggedInCompanyUniqueId) || (!isSuperAdmin && !loggedInCompanyUniqueId) || companies.length === 0}
-                placeholder={
-                  loggedInCompanyUniqueId
-                    ? t("common.company_from_profile")
-                    : t("common.select_item_placeholder", { item: t("admin.nav.company") })
-                }
-              />
-            </div>
-
-            {/* Project */}
-            <div>
-              <Label>{t("admin.nav.project")}</Label>
-              <FormSelect
-                value={projectId}
-                onChange={(v) => { setProjectId(v); setCustomerId(""); setTripAssignmentId(""); }}
-                options={projects}
-                disabled={!companyUniqueId || projects.length === 0}
-                placeholder={
-                  companyUniqueId
-                    ? t("common.select_item_placeholder", { item: t("admin.nav.project") })
-                    : "Select a company first"
-                }
-              />
-            </div>
-
-            {/* Collection Date */}
-            <div>
-              <Label>{t("admin.waste_collected_data.collection_date", "Collection Date")}</Label>
-              <Input
-                type="date"
-                value={collectionDate}
-                onChange={(e) => {
-                  setCollectionDate(e.target.value);
-                  userChangedTripRef.current = true;
-                  setTripAssignmentId("");
-                  setCustomerId("");
-                }}
-              />
-            </div>
-
-            {/* Trip Assignment */}
-            <div>
-              <Label>Trip Assignment</Label>
-              <Select
-                value={tripAssignmentId}
-                onChange={(v) => {
-                  userChangedTripRef.current = true;
-                  setTripAssignmentId(v === "__none__" ? "" : v);
-                }}
-                options={[{ value: "__none__", label: "None (no assignment)" }, ...tripAssignmentOptionsWithCurrent]}
-                placeholder="Select Trip Assignment (optional)"
-                disabled={!projectId}
-              />
-            </div>
-
-            {/* Customer — filtered to assignment's household stops */}
-            <div>
-              <Label>
-                {t("admin.waste_collected_data.customer")}
-                <span className="text-red-500"> *</span>
-              </Label>
-              <Select
-                value={customerId}
-                onChange={(value) => {
-                  setCustomerId(value);
-                  setFieldErrors((prev) => ({ ...prev, customer_id: "" }));
-                }}
-                options={customerOptionsWithCurrent}
-                placeholder={
-                  fetchingCustomers || loadingAssignmentData
-                    ? "Loading..."
-                    : customerOptionsWithCurrent.length === 0 && tripAssignmentId
-                      ? "No customers in this trip"
-                      : "Select customer"
-                }
-                disabled={fetchingCustomers || loadingAssignmentData || !projectId}
-              />
-              <FieldError message={fieldErrors.customer_id} />
-            </div>
-
-            {/* Status — A5 */}
-            <div>
-              <Label>{t("common.status")}</Label>
-              <Select
-                value={status}
-                onChange={(v) => setStatus(v as WasteCollectionStatus)}
-                options={STATUS_OPTIONS}
-                placeholder="Select status"
-              />
-            </div>
-
-            {/* Address */}
-            <div>
-              <Label>{t("admin.waste_collected_data.customer_address")}</Label>
-              <Input
-                disabled
-                className="bg-gray-100"
-                value={
-                  selectedCustomer
-                    ? [selectedCustomer.building_no, selectedCustomer.street, selectedCustomer.area]
-                        .filter(Boolean).join(", ")
-                    : ""
-                }
-              />
-            </div>
-
-            {/* State */}
-            <div>
-              <Label>{t("admin.waste_collected_data.customer_state")}</Label>
-              <Input disabled className="bg-gray-100" value={selectedCustomer?.state_name || ""} />
-            </div>
-
-            {/* District */}
-            <div>
-              <Label>{t("admin.waste_collected_data.customer_district")}</Label>
-              <Input disabled className="bg-gray-100" value={selectedCustomer?.district_name || ""} />
-            </div>
-
-            {/* City */}
-            <div>
-              <Label>{t("admin.waste_collected_data.customer_city")}</Label>
-              <Input disabled className="bg-gray-100" value={selectedCustomer?.city_name || ""} />
-            </div>
-
-            {/* Panchayat */}
-            <div>
-              <Label>{t("admin.waste_collected_data.customer_panchayat")}</Label>
-              <Input disabled className="bg-gray-100" value={selectedCustomer?.panchayat_name || ""} />
-            </div>
-
-            {/* Zone */}
-            <div>
-              <Label>{t("admin.waste_collected_data.customer_zone")}</Label>
-              <Input disabled className="bg-gray-100" value={selectedCustomer?.zone_name || ""} />
-            </div>
-
-            {/* Ward */}
-            <div>
-              <Label>{t("admin.waste_collected_data.customer_ward")}</Label>
-              <Input disabled className="bg-gray-100" value={customerWardName} />
-            </div>
-
-          </div>
-
-          {/* Waste Type inputs — dynamic based on trip assignment */}
-          <div>
-            <h3 className="mb-3 text-sm font-semibold text-gray-700">
-              Waste Collection
-              {assignmentWasteTypes.length > 0 && (
-                <span className="ml-2 text-xs font-normal text-gray-400">
-                  (types from trip assignment)
-                </span>
-              )}
-            </h3>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-              {visibleWasteTypes.map((wt) => {
-                const field = wasteTypeToField(wt.waste_type_name);
-                if (!field) return null;
-                return (
-                  <div key={wt.unique_id}>
-                    <Label>{wt.waste_type_name} (kg)</Label>
-                    <Input
-                      type="number"
-                      min={0}
-                      step="0.01"
-                      value={wasteAmounts[field] ?? ""}
-                      onChange={(e) => {
-                        setWasteAmounts((prev) => ({
-                          ...prev,
-                          [field]: e.target.value,
-                        }));
-                        setFieldErrors((prev) => ({ ...prev, [field]: "" }));
-                      }}
-                    />
-                    <FieldError message={fieldErrors[field]} />
-                  </div>
-                );
-              })}
-
-              {/* Total — A5: now includes sanitary_waste */}
-              <div>
-                <Label>{t("admin.waste_collected_data.total_quantity")} (kg)</Label>
-                <Input disabled className="bg-gray-100" value={totalQuantity.toFixed(2)} />
-              </div>
-            </div>
-          </div>
-
-          <div className="flex justify-end gap-3">
-            <button
-              type="submit"
-              disabled={isSubmitting || loadingRecord}
-              className="rounded-lg bg-green-custom px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-50"
-            >
-              {isSubmitting ? t("common.saving") : isEdit ? t("common.update") : t("common.save")}
-            </button>
-            <button
-              type="button"
-              onClick={() => navigate(LIST_PATH, { state: { companyUniqueId, projectId } })}
-              className="rounded-lg bg-red-400 px-5 py-2.5 text-sm font-semibold text-white"
-            >
-              {t("common.cancel")}
-            </button>
+      <ComponentCard title={title}>
+        <form onSubmit={handleSubmit} noValidate>
+          {sections}
+          {/* Sticky on phones so Save is always reachable */}
+          <div className="sticky bottom-0 z-10 -mx-4 mt-5 flex flex-col-reverse gap-2 border-t border-gray-100 bg-white/95 px-4 py-3 backdrop-blur sm:static sm:mx-0 sm:flex-row sm:justify-end sm:border-0 sm:bg-transparent sm:px-0 sm:py-0 dark:border-white/10 dark:bg-transparent [&>*]:w-full sm:[&>*]:w-auto">
+            {actions}
           </div>
         </form>
       </ComponentCard>

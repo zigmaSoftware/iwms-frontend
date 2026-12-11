@@ -7,12 +7,12 @@ import type {
   UserScreenColumnRecord,
 } from "./types";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import Swal from "@/lib/notify";
 import { confirmDeleteWithReason, withDeleteReason } from "@/utils/deleteReason";
 
 import ComponentCard from "@/components/common/ComponentCard";
-import { Label } from "@/components/ui/label";
+import { FormDrawer, useDrawerForm, type DrawerFormProps } from "@/components/common/kit";
 import { Button } from "@/components/ui/button";
 import {
   Select,
@@ -35,7 +35,8 @@ import { api } from "@/api";
 import PermissionSection, { type PermissionSectionData } from "./PermissionSection";
 import { userScreenPermissionSchema } from "@/schemas/superadmin/screenManagement/userScreenPermission.schema";
 import { parseWithSchema, type FieldErrors } from "@/schemas/shared/parseFormErrors";
-import { FieldError } from "@/components/form/FieldError";
+import { FormSection, ValidatedField } from "@/components/common/kit";
+import { Check } from "lucide-react";
 import { PageLoader } from "@/components/ui/PageLoader";
 
 const { encAdmins, encUserScreenPermission } = getEncryptedRoute();
@@ -99,21 +100,40 @@ const PERMISSION_TYPE_OPTIONS: Array<{ value: PermissionType; label: string }> =
  * wherever projectId state is set. */
 const COMPANY_WIDE_VALUE = "__company_wide__";
 
-export default function UserScreenPermissionForm() {
+export default function UserScreenPermissionForm(
+  props: DrawerFormProps & {
+    /** Drawer only: "screen" | "field" (the routed page reads ?permission_type=). */
+    initialPermissionType?: string | null;
+  } = {},
+) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const params = useParams();
-  const location = useLocation();
+  // Page (routed) or right-hand sheet (from the list): same form either way.
+  const drawerForm = useDrawerForm(props, ENC_LIST_PATH);
+  const { isDrawer } = drawerForm;
+  const { onCancel } = props;
+  /** Leave without saving (Cancel, access denied). */
+  const exitToList = useCallback(() => {
+    if (isDrawer && onCancel) onCancel();
+    else navigate(ENC_LIST_PATH);
+  }, [isDrawer, navigate, onCancel]);
 
-  const routeProjectId = params.id;
+  // In the sheet the record (project id, "none" = company-wide), company and
+  // permission type come from props instead of the URL.
+  const routeProjectId = isDrawer ? (props.recordId ?? undefined) : params.id;
   // "none" is the sentinel used for company-wide (no-project) permissions,
   // since a URL path segment can't be empty.
   const isCompanyWideRoute = routeProjectId === "none";
-  const companyIdFromQuery = searchParams.get("company_unique_id") ?? "";
-  const permissionTypeFromQuery = searchParams.get("permission_type") ?? "";
+  const companyIdFromQuery = isDrawer
+    ? (props.initialCompanyId ?? "")
+    : (searchParams.get("company_unique_id") ?? "");
+  const permissionTypeFromQuery = isDrawer
+    ? (props.initialPermissionType ?? "")
+    : (searchParams.get("permission_type") ?? "");
   const isEdit = Boolean(routeProjectId);
-  const routeState = location.state as { companyUniqueId?: string; projectId?: string } | null;
+  const routeState = drawerForm.routeState;
 
   const {
     companyUniqueId,
@@ -149,6 +169,7 @@ export default function UserScreenPermissionForm() {
   const [loading, setLoading] = useState(false);
   const [loadingData, setLoadingData] = useState(true);
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
+  const [submitAttempts, setSubmitAttempts] = useState(0);
 
   const sectionDataRef = useRef<Record<string, PermissionSectionData>>({});
   // Snapshot of mainScreenIds as loaded from the backend (edit mode), so we can
@@ -209,7 +230,7 @@ export default function UserScreenPermissionForm() {
               title: t("common.access_denied"),
               text: t("common.no_permission"),
               confirmButtonText: t("common.ok"),
-            }).then(() => navigate(ENC_LIST_PATH));
+            }).then(() => exitToList());
             return;
           }
           Swal.fire(t("common.error"), t("common.load_failed"), "error");
@@ -328,8 +349,8 @@ export default function UserScreenPermissionForm() {
       title: t("common.access_denied"),
       text: t("common.no_permission"),
       confirmButtonText: t("common.ok"),
-    }).then(() => navigate(ENC_LIST_PATH));
-  }, [navigate, t]);
+    }).then(() => exitToList());
+  }, [exitToList, t]);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -340,6 +361,7 @@ export default function UserScreenPermissionForm() {
     });
     if (!validation.success) {
       setFieldErrors(validation.errors);
+      setSubmitAttempts((count) => count + 1);
       Swal.fire(t("common.warning"), t("common.missing_fields"), "warning");
       return;
     }
@@ -482,7 +504,7 @@ export default function UserScreenPermissionForm() {
         "success"
       );
 
-      navigate(ENC_LIST_PATH, { state: { companyUniqueId: effectiveCompanyId, projectId: effectiveProjectId } });
+      drawerForm.finish({ companyUniqueId: effectiveCompanyId, projectId: effectiveProjectId });
     } catch (err: unknown) {
       if (getErrorStatus(err) === 403) {
         Swal.fire({
@@ -518,26 +540,46 @@ export default function UserScreenPermissionForm() {
     }
   };
 
+  const title = isEdit
+    ? t("common.edit_item", { item: t("admin.user_screen_permission.permission_label") })
+    : t("common.add_item", { item: t("admin.user_screen_permission.permission_label") });
+
   if (loadingData) {
-    return <PageLoader />;
+    // The sheet opens straight away with placeholders; the page keeps its loader.
+    return isDrawer ? (
+      <FormDrawer
+        open={drawerForm.open}
+        onOpenChange={(next) => {
+          if (!next) exitToList();
+        }}
+        title={title}
+        width="xl"
+      >
+        <div className="space-y-3" aria-busy="true">
+          {[0, 1, 2].map((item) => (
+            <div key={item} className="h-28 animate-pulse rounded-xl bg-gray-100 dark:bg-white/5" />
+          ))}
+        </div>
+      </FormDrawer>
+    ) : (
+      <PageLoader />
+    );
   }
 
-  return (
-    <ComponentCard
-      title={
-        isEdit
-          ? t("common.edit_item", {
-              item: t("admin.user_screen_permission.permission_label"),
-            })
-          : t("common.add_item", {
-              item: t("admin.user_screen_permission.permission_label"),
-            })
-      }
-    >
-      <form onSubmit={handleSubmit}>
-        <div className="grid md:grid-cols-3 gap-6">
-          <div>
-            <Label>{t("admin.nav.company")} *</Label>
+  const formBody = (
+      <form onSubmit={handleSubmit} noValidate>
+        <div className="space-y-3 sm:space-y-4">
+        <FormSection
+          index={1}
+          title={t("admin.user_screen_permission.section_scope", "Scope")}
+          description={t(
+            "admin.user_screen_permission.section_scope_desc",
+            "The company, project (or company-wide) and kind of permission being granted.",
+          )}
+          columns={3}
+          hasError={Boolean(fieldErrors.permissionType)}
+        >
+          <ValidatedField label={t("admin.nav.company")} required>
             <Select
               value={companyUniqueId}
               onValueChange={(value) => {
@@ -550,7 +592,7 @@ export default function UserScreenPermissionForm() {
                 companyOptions.length === 0
               }
             >
-              <SelectTrigger>
+              <SelectTrigger className="w-full">
                 <SelectValue
                   placeholder={t("common.select_item_placeholder", {
                     item: t("admin.nav.company"),
@@ -565,10 +607,9 @@ export default function UserScreenPermissionForm() {
                 ))}
               </SelectContent>
             </Select>
-          </div>
+          </ValidatedField>
 
-          <div>
-            <Label>{t("admin.nav.project")}</Label>
+          <ValidatedField label={t("admin.nav.project")}>
             <Select
               value={projectId || COMPANY_WIDE_VALUE}
               onValueChange={(value) => {
@@ -577,7 +618,7 @@ export default function UserScreenPermissionForm() {
               }}
               disabled={isEdit || !companyUniqueId}
             >
-              <SelectTrigger>
+              <SelectTrigger className="w-full">
                 <SelectValue
                   placeholder={t("common.select_item_placeholder", {
                     item: t("admin.nav.project"),
@@ -595,10 +636,14 @@ export default function UserScreenPermissionForm() {
                 ))}
               </SelectContent>
             </Select>
-          </div>
+          </ValidatedField>
 
-          <div>
-            <Label>Permission Type *</Label>
+          <ValidatedField
+            label={t("admin.user_screen_permission.permission_type", "Permission Type")}
+            required
+            error={fieldErrors.permissionType || undefined}
+            shakeSignal={submitAttempts}
+          >
             <Select
               value={permissionType}
               onValueChange={(value) => {
@@ -607,7 +652,7 @@ export default function UserScreenPermissionForm() {
                 if (!isEdit) resetSections();
               }}
             >
-              <SelectTrigger>
+              <SelectTrigger className="w-full">
                 <SelectValue placeholder="Select Permission Type" />
               </SelectTrigger>
               <SelectContent>
@@ -618,26 +663,46 @@ export default function UserScreenPermissionForm() {
                 ))}
               </SelectContent>
             </Select>
-            <FieldError message={fieldErrors.permissionType} />
-          </div>
-        </div>
+          </ValidatedField>
+        </FormSection>
 
+        <FormSection
+          index={2}
+          title={t("admin.user_screen_permission.section_screens", "Screens & actions")}
+          description={t(
+            "admin.user_screen_permission.section_screens_desc",
+            "Add a main screen, then tick the screens and actions it grants.",
+          )}
+          columns={1}
+          hasError={Boolean(fieldErrors.mainScreenIds)}
+          aside={
+            mainScreenIds.length > 0 ? (
+              <span className="text-xs font-semibold text-gray-500">
+                {t("admin.user_screen_permission.main_screens_count", { count: mainScreenIds.length })}
+              </span>
+            ) : undefined
+          }
+        >
         {isEdit && loadingExistingSections && (
-          <div className="mt-6 p-8 border rounded-lg bg-gray-50 text-center text-gray-500">
+          <div className="rounded-lg border border-dashed border-border bg-gray-50 p-8 text-center text-gray-500 dark:bg-white/[0.03]">
             {t("admin.user_screen_permission.loading_message")}
           </div>
         )}
 
         {!(isEdit && loadingExistingSections) && mainScreenIds.length === 0 && (
-          <div className="mt-6 grid md:grid-cols-3 gap-6">
-            <div>
-              <Label>{t("admin.nav.main_screen")} *</Label>
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            <ValidatedField
+              label={t("admin.nav.main_screen")}
+              required
+              error={fieldErrors.mainScreenIds || undefined}
+              shakeSignal={submitAttempts}
+            >
               <Select
                 value={addSectionValue}
                 onValueChange={handleAddSection}
                 disabled={!hasProjectScope}
               >
-                <SelectTrigger>
+                <SelectTrigger className="w-full">
                   <SelectValue
                     placeholder={t("common.select_item_placeholder", {
                       item: t("admin.nav.main_screen"),
@@ -652,8 +717,7 @@ export default function UserScreenPermissionForm() {
                   ))}
                 </SelectContent>
               </Select>
-              <FieldError message={fieldErrors.mainScreenIds} />
-            </div>
+            </ValidatedField>
           </div>
         )}
 
@@ -680,15 +744,14 @@ export default function UserScreenPermissionForm() {
         ))}
 
         {!(isEdit && loadingExistingSections) && mainScreenIds.length > 0 && (
-          <div className="mt-6 grid md:grid-cols-3 gap-6">
-            <div>
-              <Label>{t("admin.user_screen_permission.add_another_main_screen")}</Label>
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            <ValidatedField label={t("admin.user_screen_permission.add_another_main_screen")}>
               <Select
                 value={addSectionValue}
                 onValueChange={handleAddSection}
                 disabled={!hasProjectScope || availableMainScreens.length === 0}
               >
-                <SelectTrigger>
+                <SelectTrigger className="w-full">
                   <SelectValue
                     placeholder={
                       availableMainScreens.length === 0
@@ -707,13 +770,25 @@ export default function UserScreenPermissionForm() {
                   ))}
                 </SelectContent>
               </Select>
-            </div>
+            </ValidatedField>
           </div>
         )}
+        </FormSection>
+        </div>
 
-        <div className="flex justify-end gap-3 mt-6">
+        {/* Sticky on phones so Save is always reachable */}
+        <div className="sticky bottom-0 z-10 -mx-4 mt-5 flex flex-col-reverse gap-2 border-t border-gray-100 bg-white/95 px-4 py-3 backdrop-blur sm:static sm:mx-0 sm:flex-row sm:justify-end sm:border-0 sm:bg-transparent sm:px-0 sm:py-0 dark:border-white/10 dark:bg-transparent [&>*]:w-full sm:[&>*]:w-auto">
+          <Button
+            type="button"
+            variant="outline"
+            className="rounded-lg"
+            onClick={exitToList}
+          >
+            {t("common.cancel")}
+          </Button>
           <Button
             type="submit"
+            className="rounded-lg"
             disabled={
               loading ||
               !hasProjectScope ||
@@ -721,21 +796,36 @@ export default function UserScreenPermissionForm() {
               (isEdit && loadingExistingSections)
             }
           >
+            {loading ? (
+              <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white" aria-hidden />
+            ) : (
+              <Check className="h-4 w-4" aria-hidden />
+            )}
             {loading
               ? t("common.saving")
               : isEdit
               ? t("common.update")
               : t("common.save")}
           </Button>
-          <Button
-            type="button"
-            variant="destructive"
-            onClick={() => navigate(ENC_LIST_PATH)}
-          >
-            {t("common.cancel")}
-          </Button>
         </div>
       </form>
-    </ComponentCard>
   );
+
+  if (isDrawer) {
+    return (
+      <FormDrawer
+        open={drawerForm.open}
+        onOpenChange={(next) => {
+          if (!next) exitToList();
+        }}
+        title={title}
+        description={t("admin.user_screen_permission.drawer_desc", "Pick the scope, then tick the screens and actions to grant.")}
+        width="xl"
+      >
+        {formBody}
+      </FormDrawer>
+    );
+  }
+
+  return <ComponentCard title={title}>{formBody}</ComponentCard>;
 }

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
+import { animationOn } from "@/utils/accessibilityPrefs";
 
 /**
  * Purely decorative animated background for the login page: waves, a city
@@ -21,7 +22,7 @@ export default function AnimatedLoginScene({
     const root = containerRef.current;
     if (!root) return;
 
-    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const reduced = !animationOn("loginScene");
 
     const onVisibility = () => {
       root.classList.toggle("is-paused", document.hidden);

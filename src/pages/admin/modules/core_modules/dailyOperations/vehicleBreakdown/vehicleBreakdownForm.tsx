@@ -1,12 +1,12 @@
 import type { PendingStopsSnapshot, VehicleBreakdownRecord } from "./types";
-import { BREAKDOWN_REASON_LABELS } from "./types";
-import { useEffect, useState } from "react";
+import { BREAKDOWN_REASON_LABELS, breakdownReasonLabel, stopStatusLabel } from "./types";
+import { useEffect, useMemo, useState } from "react";
 import type { FormEvent } from "react";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import Swal from "@/lib/notify";
+import i18n from "i18next";
 import { useTranslation } from "react-i18next";
 import ComponentCard from "@/components/common/ComponentCard";
-import Label from "@/components/form/Label";
 import Select from "@/components/form/Select";
 import { Input } from "@/components/ui/input";
 import { vehicleBreakdownApi, dailyTripAssignmentApi } from "@/helpers/admin";
@@ -17,7 +17,9 @@ import { normalizeList } from "@/utils/forms";
 import { AutoDetectLocationButton } from "@/components/common/AutoDetectLocationButton";
 import { vehicleBreakdownSchema } from "@/schemas/core_modules/dailyOperations/vehicleBreakdown.schema";
 import { parseWithSchema, type FieldErrors } from "@/schemas/shared/parseFormErrors";
-import { FieldError } from "@/components/form/FieldError";
+import { FormDrawer, FormSection, ValidatedField } from "@/components/common/kit";
+import { Button } from "@/components/ui/button";
+import { Check } from "lucide-react";
 import { PageLoader } from "@/components/ui/PageLoader";
 
 type SelectOption = { value: string; label: string };
@@ -43,7 +45,7 @@ type AssignmentHouseholdStop = {
 
 const extractError = (error: any): string => {
   const data = error?.response?.data;
-  if (!data) return "An unexpected error occurred.";
+  if (!data) return i18n.t("common.unexpected_error");
   if (typeof data === "string") return data;
   if (typeof data?.detail === "string") return data.detail;
   if (typeof data === "object") {
@@ -51,13 +53,10 @@ const extractError = (error: any): string => {
     if (Array.isArray(first)) return String(first[0]);
     if (typeof first === "string") return first;
   }
-  return "An unexpected error occurred.";
+  return i18n.t("common.unexpected_error");
 };
 
 
-const REASON_OPTIONS: SelectOption[] = Object.entries(BREAKDOWN_REASON_LABELS).map(
-  ([v, l]) => ({ value: v, label: l }),
-);
 
 interface FormState {
   trip_assignment_id: string;
@@ -83,14 +82,11 @@ const EMPTY_FORM: FormState = {
   breakdown_remarks: "",
 };
 
-/* Info row for auto-filled read-only fields */
-function InfoRow({ label, value }: { label: string; value: string }) {
+/* Box for auto-filled read-only values (label comes from ValidatedField) */
+function ReadOnlyBox({ value }: { value: string }) {
   return (
-    <div>
-      <Label>{label}</Label>
-      <div className="mt-1 px-3 py-2 bg-gray-50 border border-gray-200 rounded-lg text-sm text-gray-700 min-h-[38px]">
-        {value || <span className="text-gray-400 italic">—</span>}
-      </div>
+    <div className="min-h-[38px] rounded-lg border border-border bg-gray-50 px-3 py-2 text-sm text-gray-700 dark:bg-white/[0.03] dark:text-gray-200">
+      {value || <span className="italic text-gray-400">—</span>}
     </div>
   );
 }
@@ -125,13 +121,52 @@ const pendingStopsFromAssignment = (assignment: any): PendingStopsSnapshot => ({
     .filter((stop: PendingStopsSnapshot["households"][number]) => stop.unique_id),
 });
 
-export default function VehicleBreakdownForm() {
+export type VehicleBreakdownFormProps = {
+  /** "page" (default) = the routed /new and /:id/edit screens;
+   *  "drawer" = the slide-over opened from the breakdown list. */
+  variant?: "page" | "drawer";
+  /** Drawer only: whether the panel is open (stays mounted for the close animation). */
+  open?: boolean;
+  /** Drawer only: the breakdown to edit; omit to report a new one. */
+  recordId?: string | null;
+  /** Drawer only: company/project the list is currently filtered to. */
+  initialCompanyId?: string | null;
+  initialProjectId?: string | null;
+  /** Drawer only: close without saving. */
+  onCancel?: () => void;
+  /** Drawer only: called after a successful create/update. */
+  onSaved?: () => void;
+};
+
+export default function VehicleBreakdownForm({
+  variant = "page",
+  open = true,
+  recordId,
+  initialCompanyId,
+  initialProjectId,
+  onCancel,
+  onSaved,
+}: VehicleBreakdownFormProps = {}) {
+  const isDrawer = variant === "drawer";
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const { id } = useParams<{ id?: string }>();
+  const params = useParams<{ id?: string }>();
+  const id = isDrawer ? (recordId ?? undefined) : params.id;
   const location = useLocation();
-  const routeState = location.state as { companyUniqueId?: string; projectId?: string } | null;
+  const pageRouteState = location.state as { companyUniqueId?: string; projectId?: string } | null;
+  // Memoised so the selection hook sees a stable object across renders.
+  const routeState = useMemo(
+    () =>
+      isDrawer
+        ? { companyUniqueId: initialCompanyId ?? undefined, projectId: initialProjectId ?? undefined }
+        : pageRouteState,
+    [isDrawer, initialCompanyId, initialProjectId, pageRouteState],
+  );
   const isEdit = Boolean(id);
+
+  const REASON_OPTIONS: SelectOption[] = Object.keys(BREAKDOWN_REASON_LABELS).map(
+    (v) => ({ value: v, label: breakdownReasonLabel(t, v) }),
+  );
 
   const {
     companyUniqueId,
@@ -159,6 +194,7 @@ export default function VehicleBreakdownForm() {
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
+  const [submitAttempts, setSubmitAttempts] = useState(0);
   const [photos, setPhotos] = useState<File[]>([]);
 
   /* ── dropdown data ── */
@@ -335,9 +371,10 @@ export default function VehicleBreakdownForm() {
     });
     if (!validation.success) {
       setFieldErrors(validation.errors);
+      setSubmitAttempts((count) => count + 1);
       Swal.fire(
         t("common.error"),
-        Object.values(validation.errors)[0] ?? "Please complete all required fields.",
+        Object.values(validation.errors)[0] ?? t("common.missing_fields"),
         "error",
       );
       return;
@@ -345,10 +382,10 @@ export default function VehicleBreakdownForm() {
     setFieldErrors({});
 
     if (!companyUniqueId) {
-      Swal.fire(t("common.error"), "Please select a company.", "error"); return;
+      Swal.fire(t("common.error"), t("common.select_item_placeholder", { item: t("common.company") }), "error"); return;
     }
     if (!projectId) {
-      Swal.fire(t("common.error"), "Please select a project.", "error"); return;
+      Swal.fire(t("common.error"), t("common.select_item_placeholder", { item: t("common.project") }), "error"); return;
     }
 
     setSaving(true);
@@ -383,12 +420,13 @@ export default function VehicleBreakdownForm() {
 
       await Swal.fire({
         title: t("common.success"),
-        text: isEdit ? "Breakdown record updated." : "Breakdown reported successfully. Pending approval.",
+        text: isEdit ? t("admin.vehicle_breakdown.form.updated") : t("admin.vehicle_breakdown.form.reported"),
         icon: "success",
         timer: 1800,
         showConfirmButton: false,
       });
-      navigate(LIST_PATH);
+      if (onSaved) onSaved();
+      else navigate(LIST_PATH);
     } catch (err: any) {
       Swal.fire(t("common.error"), extractError(err), "error");
     } finally {
@@ -399,283 +437,323 @@ export default function VehicleBreakdownForm() {
   /* ════════════════════════════════════════════════════════════
      RENDER
   ════════════════════════════════════════════════════════════ */
+  const closeForm = () => {
+    if (onCancel) onCancel();
+    else navigate(LIST_PATH);
+  };
+
+  const title = isEdit
+    ? t("admin.vehicle_breakdown.form.title_edit")
+    : t("admin.vehicle_breakdown.form.title_add");
+  const subtitle = isEdit
+    ? t("admin.vehicle_breakdown.form.subtitle_edit")
+    : t("admin.vehicle_breakdown.form.subtitle_add");
+
+  const sections = (
+    <div className="space-y-3 sm:space-y-4">
+      {/* ── 1. Company / Project ── */}
+      <FormSection
+        index={1}
+        title={t("admin.vehicle_breakdown.form.scope")}
+        description={t("admin.vehicle_breakdown.form.scope_desc", "Company and project the breakdown is reported under.")}
+        columns={2}
+      >
+        {isSuperAdmin && (
+          <ValidatedField label={t("common.company")} required>
+            <Select
+              options={companies}
+              value={companyUniqueId || ""}
+              onChange={(val) => onCompanyChange(val)}
+              placeholder={t("common.select_item_placeholder", { item: t("common.company") })}
+              disabled={isEdit}
+            />
+          </ValidatedField>
+        )}
+        <ValidatedField label={t("common.project")} required>
+          <Select
+            options={projects}
+            value={projectId || ""}
+            onChange={(val) => setProjectId(val)}
+            placeholder={t("common.select_item_placeholder", { item: t("common.project") })}
+            disabled={isEdit || (!companyUniqueId && !isSuperAdmin) || projects.length === 0}
+          />
+        </ValidatedField>
+      </FormSection>
+
+      {/* ── 2. Trip & crew ── */}
+      <FormSection
+        index={2}
+        title={t("admin.vehicle_breakdown.form.section_trip", "Trip & crew")}
+        description={t("admin.vehicle_breakdown.form.section_trip_desc", "Pick today's trip; its vehicle and crew fill in automatically.")}
+        columns={2}
+        hasError={Boolean(fieldErrors.trip_assignment_id || fieldErrors.breakdown_vehicle_id)}
+      >
+        <ValidatedField
+          label={t("admin.vehicle_breakdown.form.trip_assignment")}
+          required
+          full
+          error={fieldErrors.trip_assignment_id || undefined}
+          shakeSignal={submitAttempts}
+          hint={
+            selectedTripDate ? (
+              <>
+                {t("admin.vehicle_breakdown.form.trip_date_label")} <strong>{selectedTripDate}</strong>
+              </>
+            ) : undefined
+          }
+        >
+          <Select
+            options={assignmentOptions}
+            value={form.trip_assignment_id}
+            onChange={(val) => setField("trip_assignment_id", val)}
+            placeholder={fetchingDropdowns ? t("admin.vehicle_breakdown.form.loading_trips") : t("admin.vehicle_breakdown.form.select_trip_assignment")}
+            disabled={fetchingDropdowns || isEdit || !companyUniqueId || !projectId}
+          />
+        </ValidatedField>
+
+        {/* Auto-filled: Broken Vehicle */}
+        <ValidatedField
+          label={t("admin.vehicle_breakdown.form.broken_vehicle_auto")}
+          error={fieldErrors.breakdown_vehicle_id || undefined}
+          shakeSignal={submitAttempts}
+        >
+          <ReadOnlyBox
+            value={autoVehicleNo || (form.breakdown_vehicle_id ? t("admin.vehicle_breakdown.form.id_value", { id: form.breakdown_vehicle_id }) : "")}
+          />
+        </ValidatedField>
+
+        {/* Auto-filled: Original Driver */}
+        <ValidatedField label={t("admin.vehicle_breakdown.form.original_driver_auto")}>
+          <ReadOnlyBox value={autoDriver} />
+        </ValidatedField>
+
+        {/* Auto-filled: Original Operator */}
+        <ValidatedField label={t("admin.vehicle_breakdown.form.original_operator_auto")}>
+          <ReadOnlyBox value={autoOperator} />
+        </ValidatedField>
+
+        {selectedPendingStops && (
+          <div className="rounded-lg border border-border bg-gray-50 p-4 sm:col-span-full dark:bg-white/[0.03]">
+            <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
+              <p className="text-sm font-semibold text-gray-800 dark:text-gray-100">{t("admin.vehicle_breakdown.form.remaining_work")}</p>
+              <p className="text-xs text-gray-500">
+                {t("admin.vehicle_breakdown.pending_counts", {
+                  points: selectedPendingStops.collection_points.length,
+                  households: selectedPendingStops.households.length,
+                })}
+              </p>
+            </div>
+
+            {selectedPendingStops.collection_points.length > 0 && (
+              <div className="mt-3">
+                <p className="text-xs font-medium text-gray-600 dark:text-gray-300">
+                  {t("admin.vehicle_breakdown.form.pending_points_hint")}
+                </p>
+                <div className="mt-2 max-h-36 overflow-y-auto rounded-md border border-border bg-card">
+                  {selectedPendingStops.collection_points.map((cp) => (
+                    <div key={cp.unique_id} className="flex items-center justify-between gap-3 border-b border-border px-3 py-2 text-xs last:border-b-0">
+                      <span className="font-medium text-gray-700 dark:text-gray-200">{cp.name ?? cp.collection_point_id ?? cp.unique_id}</span>
+                      <span className="shrink-0 text-gray-400">{stopStatusLabel(t, cp.status)}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {selectedPendingStops.households.length > 0 && (
+              <div className="mt-3 rounded-md border border-blue-100 bg-blue-50 px-3 py-2 text-xs text-blue-800 dark:border-blue-500/20 dark:bg-blue-500/10 dark:text-blue-300">
+                {t("admin.vehicle_breakdown.form.households_carry_over", { count: selectedPendingStops.households.length })}
+              </div>
+            )}
+
+            {selectedPendingStops.collection_points.length === 0 && selectedPendingStops.households.length === 0 && (
+              <p className="mt-3 text-xs text-amber-600">{t("admin.vehicle_breakdown.form.no_pending_stops")}</p>
+            )}
+          </div>
+        )}
+      </FormSection>
+
+      {/* ── 3. Breakdown details ── */}
+      <FormSection
+        index={3}
+        title={t("admin.vehicle_breakdown.form.breakdown_details")}
+        description={t("admin.vehicle_breakdown.form.section_details_desc", "What happened, when, and where the vehicle stopped.")}
+        columns={2}
+        hasError={Boolean(fieldErrors.breakdown_reason || fieldErrors.breakdown_lat || fieldErrors.breakdown_lng)}
+      >
+        <ValidatedField
+          label={t("admin.vehicle_breakdown.form.breakdown_reason")}
+          required
+          error={fieldErrors.breakdown_reason || undefined}
+          shakeSignal={submitAttempts}
+        >
+          <Select
+            options={REASON_OPTIONS}
+            value={form.breakdown_reason}
+            onChange={(val) => setField("breakdown_reason", val)}
+            placeholder={t("admin.vehicle_breakdown.form.select_reason")}
+          />
+        </ValidatedField>
+
+        <ValidatedField label={t("admin.vehicle_breakdown.form.breakdown_time")}>
+          <Input
+            type="time"
+            value={form.breakdown_time}
+            onChange={(e) => setField("breakdown_time", e.target.value)}
+          />
+        </ValidatedField>
+
+        <ValidatedField
+          label={t("admin.vehicle_breakdown.form.breakdown_latitude")}
+          required
+          error={fieldErrors.breakdown_lat || undefined}
+          shakeSignal={submitAttempts}
+        >
+          <div className="flex items-center gap-2">
+            <Input
+              type="number"
+              step="any"
+              value={form.breakdown_lat}
+              onChange={(e) => setField("breakdown_lat", e.target.value)}
+              placeholder={t("admin.vehicle_breakdown.form.example", { value: "28.6139" })}
+            />
+            <AutoDetectLocationButton
+              onDetected={({ latitude, longitude }) => {
+                setField("breakdown_lat", String(latitude));
+                setField("breakdown_lng", String(longitude));
+              }}
+              label={t("admin.vehicle_breakdown.form.detect")}
+              className="shrink-0 whitespace-nowrap"
+              title={t("admin.vehicle_breakdown.form.detect_title")}
+            />
+          </div>
+        </ValidatedField>
+
+        <ValidatedField
+          label={t("admin.vehicle_breakdown.form.breakdown_longitude")}
+          required
+          error={fieldErrors.breakdown_lng || undefined}
+          shakeSignal={submitAttempts}
+        >
+          <Input
+            type="number"
+            step="any"
+            value={form.breakdown_lng}
+            onChange={(e) => setField("breakdown_lng", e.target.value)}
+            placeholder={t("admin.vehicle_breakdown.form.example", { value: "77.2090" })}
+          />
+        </ValidatedField>
+
+        <ValidatedField
+          label={t("admin.vehicle_breakdown.form.weight_before")}
+          hint={t("admin.vehicle_breakdown.form.weight_before_hint")}
+        >
+          <Input
+            type="number"
+            step="any"
+            min="0"
+            value={form.collected_weight_before_breakdown_kg}
+            onChange={(e) => setField("collected_weight_before_breakdown_kg", e.target.value)}
+            placeholder={t("admin.vehicle_breakdown.form.example", { value: "120.5" })}
+          />
+        </ValidatedField>
+
+        <ValidatedField label={t("admin.vehicle_breakdown.form.breakdown_location")} full>
+          <Input
+            type="text"
+            value={form.breakdown_location}
+            onChange={(e) => setField("breakdown_location", e.target.value)}
+            placeholder={t("admin.vehicle_breakdown.form.location_placeholder")}
+          />
+        </ValidatedField>
+
+        <ValidatedField label={t("admin.vehicle_breakdown.form.breakdown_remarks")} full>
+          <textarea
+            rows={2}
+            value={form.breakdown_remarks}
+            onChange={(e) => setField("breakdown_remarks", e.target.value)}
+            placeholder={t("admin.vehicle_breakdown.form.remarks_placeholder")}
+            className="w-full resize-none rounded-lg border border-border bg-transparent px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
+          />
+        </ValidatedField>
+
+        {/* Photo Evidence — create only, matches the backend's perform_create-only handling */}
+        {!isEdit && (
+          <ValidatedField
+            label={t("admin.vehicle_breakdown.form.photos")}
+            full
+            hint={photos.length > 0 ? t("admin.vehicle_breakdown.form.photos_selected", { count: photos.length }) : undefined}
+          >
+            <input
+              type="file"
+              accept="image/*"
+              multiple
+              onChange={(e) => setPhotos(Array.from(e.target.files ?? []))}
+              className="block w-full text-sm text-gray-600 file:mr-3 file:rounded-lg file:border-0 file:bg-green-50 file:px-3 file:py-2 file:text-sm file:font-medium file:text-green-700 hover:file:bg-green-100 dark:text-gray-300"
+            />
+          </ValidatedField>
+        )}
+      </FormSection>
+
+      <div className="rounded-xl border border-blue-100 bg-blue-50 px-4 py-3 text-xs text-blue-800 dark:border-blue-500/20 dark:bg-blue-500/10 dark:text-blue-300">
+        <strong>{t("admin.vehicle_breakdown.form.note_label")}</strong> {t("admin.vehicle_breakdown.form.note_text")}
+      </div>
+    </div>
+  );
+
+  const actions = (
+    <>
+      <Button type="button" variant="outline" onClick={closeForm} className="rounded-lg">
+        {t("common.cancel")}
+      </Button>
+      <Button type="submit" disabled={saving || loadingRecord} className="rounded-lg">
+        {saving ? (
+          <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white" aria-hidden />
+        ) : (
+          <Check className="h-4 w-4" aria-hidden />
+        )}
+        {saving
+          ? t("common.saving")
+          : isEdit
+            ? t("admin.vehicle_breakdown.form.update_record")
+            : t("admin.vehicle_breakdown.report_breakdown")}
+      </Button>
+    </>
+  );
+
+  if (isDrawer) {
+    return (
+      <FormDrawer
+        open={open}
+        onOpenChange={(next) => {
+          if (!next) closeForm();
+        }}
+        title={title}
+        description={subtitle}
+        width="lg"
+        onSubmit={handleSubmit}
+        footer={actions}
+      >
+        {loadingRecord ? <PageLoader /> : sections}
+      </FormDrawer>
+    );
+  }
+
   if (loadingRecord) {
     return <PageLoader />;
   }
 
   return (
-    <div className="p-3">
-    <form onSubmit={handleSubmit} className="space-y-6">
-
-      {/* ── Header ── */}
-      <div className="flex min-w-0 flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0 flex-1">
-          <h1 className="text-xl font-bold text-gray-800">
-            {isEdit ? "Edit Breakdown Record" : "Report Vehicle Breakdown"}
-          </h1>
-          <p className="text-sm text-gray-500 mt-0.5">
-            {isEdit
-              ? "Update the breakdown details."
-              : "Report a vehicle breakdown. The supervisor arranges the replacement when approving."}
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={() => navigate(LIST_PATH)}
-          className="text-sm text-gray-500 hover:text-gray-700 border border-gray-200 rounded-lg px-4 py-2"
-        >
-          ← Back to List
-        </button>
-      </div>
-
-      {/* ── Company / Project ── */}
-      <ComponentCard title="Scope">
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {isSuperAdmin && (
-            <div>
-              <Label>Company <span className="text-red-500">*</span></Label>
-              <Select
-                options={companies}
-                value={companyUniqueId || ""}
-                onChange={(val) => onCompanyChange(val)}
-                placeholder="Select company"
-                disabled={isEdit}
-              />
-            </div>
-          )}
-          <div>
-            <Label>Project <span className="text-red-500">*</span></Label>
-            <Select
-              options={projects}
-              value={projectId || ""}
-              onChange={(val) => setProjectId(val)}
-              placeholder="Select project"
-              disabled={isEdit || (!companyUniqueId && !isSuperAdmin) || projects.length === 0}
-            />
+    <div className="p-3 sm:p-4">
+      <ComponentCard title={title} desc={subtitle}>
+        <form onSubmit={handleSubmit} noValidate>
+          {sections}
+          {/* Sticky on phones so Save is always reachable */}
+          <div className="sticky bottom-0 z-10 -mx-4 mt-5 flex flex-col-reverse gap-2 border-t border-gray-100 bg-white/95 px-4 py-3 backdrop-blur sm:static sm:mx-0 sm:flex-row sm:justify-end sm:border-0 sm:bg-transparent sm:px-0 sm:py-0 dark:border-white/10 dark:bg-transparent [&>*]:w-full sm:[&>*]:w-auto">
+            {actions}
           </div>
-        </div>
+        </form>
       </ComponentCard>
-
-      {/* ── Section 1: Breakdown Details ── */}
-      <ComponentCard title="Breakdown Details">
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {/* Trip Assignment */}
-          <div className="md:col-span-2">
-            <Label>Trip Assignment <span className="text-red-500">*</span></Label>
-            <Select
-              options={assignmentOptions}
-              value={form.trip_assignment_id}
-              onChange={(val) => setField("trip_assignment_id", val)}
-              placeholder={fetchingDropdowns ? "Loading trips…" : "Select trip assignment"}
-              disabled={fetchingDropdowns || isEdit || !companyUniqueId || !projectId}
-            />
-            <FieldError message={fieldErrors.trip_assignment_id} />
-            {selectedTripDate && (
-              <p className="text-xs text-gray-400 mt-1">Trip date: <strong>{selectedTripDate}</strong></p>
-            )}
-          </div>
-
-          {/* Auto-filled: Broken Vehicle */}
-          <div>
-            <InfoRow
-              label="Broken Vehicle (auto-filled)"
-              value={autoVehicleNo || (form.breakdown_vehicle_id ? `ID: ${form.breakdown_vehicle_id}` : "")}
-            />
-            <FieldError message={fieldErrors.breakdown_vehicle_id} />
-          </div>
-
-          {/* Auto-filled: Original Driver */}
-          <InfoRow label="Original Driver (auto-filled)" value={autoDriver} />
-
-          {/* Auto-filled: Original Operator */}
-          <InfoRow label="Original Operator (auto-filled)" value={autoOperator} />
-
-          {selectedPendingStops && (
-            <div className="md:col-span-2 rounded-lg border border-gray-200 bg-gray-50 p-4">
-              <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
-                <p className="text-sm font-semibold text-gray-800">Remaining Collection Work</p>
-                <p className="text-xs text-gray-500">
-                  {selectedPendingStops.collection_points.length} collection point(s),{" "}
-                  {selectedPendingStops.households.length} household(s)
-                </p>
-              </div>
-
-              {selectedPendingStops.collection_points.length > 0 && (
-                <div className="mt-3">
-                  <p className="text-xs font-medium text-gray-600">
-                    Pending collection points available for manual carry-over at approval
-                  </p>
-                  <div className="mt-2 max-h-36 overflow-y-auto rounded-md border border-gray-200 bg-white">
-                    {selectedPendingStops.collection_points.map((cp) => (
-                      <div key={cp.unique_id} className="flex items-center justify-between gap-3 border-b border-gray-100 px-3 py-2 text-xs last:border-b-0">
-                        <span className="font-medium text-gray-700">{cp.name ?? cp.collection_point_id ?? cp.unique_id}</span>
-                        <span className="shrink-0 text-gray-400">{cp.status}</span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {selectedPendingStops.households.length > 0 && (
-                <div className="mt-3 rounded-md border border-blue-100 bg-blue-50 px-3 py-2 text-xs text-blue-800">
-                  {selectedPendingStops.households.length} un-collected household stop(s) will automatically carry over to the replacement trip.
-                </div>
-              )}
-
-              {selectedPendingStops.collection_points.length === 0 && selectedPendingStops.households.length === 0 && (
-                <p className="mt-3 text-xs text-amber-600">This trip has no pending stops to carry over.</p>
-              )}
-            </div>
-          )}
-
-          {/* Breakdown Reason */}
-          <div>
-            <Label>Breakdown Reason <span className="text-red-500">*</span></Label>
-            <Select
-              options={REASON_OPTIONS}
-              value={form.breakdown_reason}
-              onChange={(val) => setField("breakdown_reason", val)}
-              placeholder="Select reason"
-            />
-            <FieldError message={fieldErrors.breakdown_reason} />
-          </div>
-
-          {/* Breakdown Time */}
-          <div>
-            <Label>Breakdown Time (optional)</Label>
-            <Input
-              type="time"
-              value={form.breakdown_time}
-              onChange={(e) => setField("breakdown_time", e.target.value)}
-            />
-          </div>
-
-          {/* Breakdown Latitude */}
-          <div>
-            <Label>Breakdown Latitude <span className="text-red-500">*</span></Label>
-            <div className="flex items-center gap-2">
-              <Input
-                type="number"
-                step="any"
-                value={form.breakdown_lat}
-                onChange={(e) => setField("breakdown_lat", e.target.value)}
-                placeholder="e.g. 28.6139"
-              />
-              <AutoDetectLocationButton
-                onDetected={({ latitude, longitude }) => {
-                  setField("breakdown_lat", String(latitude));
-                  setField("breakdown_lng", String(longitude));
-                }}
-                label="Detect"
-                className="shrink-0 whitespace-nowrap"
-                title="Auto-detect current GPS coordinates"
-              />
-            </div>
-            <FieldError message={fieldErrors.breakdown_lat} />
-          </div>
-
-          {/* Breakdown Longitude */}
-          <div>
-            <Label>Breakdown Longitude <span className="text-red-500">*</span></Label>
-            <Input
-              type="number"
-              step="any"
-              value={form.breakdown_lng}
-              onChange={(e) => setField("breakdown_lng", e.target.value)}
-              placeholder="e.g. 77.2090"
-            />
-            <FieldError message={fieldErrors.breakdown_lng} />
-          </div>
-
-          {/* Collected Weight Before Breakdown */}
-          <div>
-            <Label>Collected Weight Before Breakdown (kg) — optional</Label>
-            <Input
-              type="number"
-              step="any"
-              min="0"
-              value={form.collected_weight_before_breakdown_kg}
-              onChange={(e) => setField("collected_weight_before_breakdown_kg", e.target.value)}
-              placeholder="e.g. 120.5"
-            />
-            <p className="text-xs text-gray-400 mt-1">
-              Weight already collected by the broken vehicle before the breakdown occurred.
-            </p>
-          </div>
-
-          {/* Breakdown Location */}
-          <div className="md:col-span-2">
-            <Label>Breakdown Location (optional)</Label>
-            <Input
-              type="text"
-              value={form.breakdown_location}
-              onChange={(e) => setField("breakdown_location", e.target.value)}
-              placeholder="e.g. Near Main Road Junction, Ward 5"
-            />
-          </div>
-
-          {/* Breakdown Remarks */}
-          <div className="md:col-span-2">
-            <Label>Breakdown Remarks (optional)</Label>
-            <textarea
-              rows={2}
-              value={form.breakdown_remarks}
-              onChange={(e) => setField("breakdown_remarks", e.target.value)}
-              placeholder="Additional notes about the breakdown…"
-              className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400 resize-none"
-            />
-          </div>
-
-          {/* Photo Evidence — create only, matches the backend's perform_create-only handling */}
-          {!isEdit && (
-            <div className="md:col-span-2">
-              <Label>Photos (optional)</Label>
-              <input
-                type="file"
-                accept="image/*"
-                multiple
-                onChange={(e) => setPhotos(Array.from(e.target.files ?? []))}
-                className="block w-full text-sm text-gray-600 file:mr-3 file:rounded-lg file:border-0 file:bg-orange-50 file:px-3 file:py-2 file:text-sm file:font-medium file:text-orange-700 hover:file:bg-orange-100"
-              />
-              {photos.length > 0 && (
-                <p className="mt-1 text-xs text-gray-500">{photos.length} photo(s) selected.</p>
-              )}
-            </div>
-          )}
-        </div>
-      </ComponentCard>
-
-      <div className="rounded-xl bg-blue-50 border border-blue-100 px-4 py-3 text-xs text-blue-800">
-        <strong>Note:</strong> The supervisor picks the replacement vehicle and crew at
-        Verify &amp; Approve. The replacement trip is then created, carrying over the remaining
-        stops from this trip.
-      </div>
-
-      {/* ── Submit ── */}
-      <div className="flex justify-end gap-3 pb-8">
-        <button
-          type="button"
-          onClick={() => navigate(LIST_PATH)}
-          className="px-5 py-2 rounded-lg border border-gray-200 text-sm text-gray-600 hover:bg-gray-50 font-medium"
-        >
-          Cancel
-        </button>
-        <button
-          type="submit"
-          disabled={saving}
-          className="flex items-center gap-2 px-6 py-2 rounded-lg bg-orange-500 hover:bg-orange-600 disabled:opacity-50 text-white text-sm font-semibold transition-colors"
-        >
-          {saving ? (
-            <>
-              <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/30 border-t-white" />
-              Saving…
-            </>
-          ) : (
-            isEdit ? "Update Record" : "Report Breakdown"
-          )}
-        </button>
-      </div>
-    </form>
     </div>
   );
 }

@@ -11,13 +11,14 @@ export type FormState = {
   bin_id: string;
   collection_date: string;
   collected_weight_kg: string;
-  // A5: status/status_reason — collected_weight_kg is now required only when
-  // status === "Collected" (nullable on the backend for Not Collected / Collect Later).
+  // collected_weight_kg is optional — blank until a weighbridge weighment
+  // fills it in; cleared for Not Collected / Collect Later.
   status: BinCollectionEventStatus;
   status_reason: string;
   driver_latitude: string;
   driver_longitude: string;
   notes: string;
+  status_evidence_image?: File | null;
 };
 
 export type TableFilters = {
@@ -57,8 +58,12 @@ export type BinCERecord = {
   status_reason?: string | null;
   driver_latitude?: string | number | null;
   driver_longitude?: string | number | null;
+  // The "before" photo (also the evidence photo when not collected).
   status_evidence_image_url?: string | null;
+  // The "after" photo of the emptied bin (Collected only).
+  after_image_url?: string | null;
   notes?: string | null;
+  collection_time?: string | null;
   created_at?: string;
   company_name?: string;
   company_id?: string;

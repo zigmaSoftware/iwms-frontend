@@ -47,7 +47,7 @@ function MenuButton({
       title={item.disabled ? item.disabledReason : undefined}
       onClick={item.onClick}
       className={cn(
-        "flex w-full items-center gap-2 px-3 py-2 text-left text-sm transition-colors",
+        "flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13px] font-medium transition-colors [&_svg]:h-4 [&_svg]:w-4",
         "disabled:cursor-not-allowed disabled:opacity-50",
         item.variant === "destructive"
           ? "text-destructive hover:bg-destructive/10 disabled:hover:bg-transparent"
@@ -117,8 +117,9 @@ export function ActionMenu({
           type="button"
           aria-label="Row actions"
           className={cn(
-            "inline-flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground",
-            "hover:bg-accent hover:text-accent-foreground transition-colors",
+            "inline-flex h-8 w-8 items-center justify-center rounded-lg text-muted-foreground",
+            "hover:bg-accent hover:text-accent-foreground transition-[background-color,color,transform] active:scale-95",
+            "data-[state=open]:bg-accent data-[state=open]:text-accent-foreground",
             "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
           )}
         >
@@ -131,7 +132,7 @@ export function ActionMenu({
           align="end"
           sideOffset={4}
           className={cn(
-            "z-[80] w-44 overflow-hidden rounded-md border bg-popover p-1 text-popover-foreground shadow-md outline-none",
+            "z-[80] w-48 origin-[var(--radix-popover-content-transform-origin)] overflow-hidden rounded-xl border bg-popover p-1.5 text-popover-foreground shadow-[0_24px_48px_-12px_rgba(15,23,42,0.22)] outline-none",
             "data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0",
             "data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95",
           )}

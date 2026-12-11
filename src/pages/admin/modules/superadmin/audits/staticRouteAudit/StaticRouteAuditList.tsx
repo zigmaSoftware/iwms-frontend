@@ -3,11 +3,23 @@ import type {
   StaticRouteAuditFilterOptions,
   StaticRouteAuditRecord,
 } from "./types";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Swal from "@/lib/notify";
 import { useTranslation } from "react-i18next";
 
-import { DataTable } from "@/components/common/SafeDataTable";
+import {
+  ColumnVisibilityMenu,
+  ExpandableDataTable,
+  ExportSlot,
+  PageHeader,
+  StatCard,
+  StatGrid,
+  StatusBadge,
+  useColumnVisibility,
+  type DetailField,
+  type StatusBadgeTone,
+} from "@/components/common/kit";
+import { AlertTriangle, GitCompare, Route, Truck } from "lucide-react";
 import { Column } from "primereact/column";
 import type { DataTablePageEvent, DataTableSortEvent, SortOrder } from "primereact/datatable";
 
@@ -38,21 +50,14 @@ const formatKm = (meters?: number | null) =>
 const nameOf = (options: { label: string; value: string }[], value: string) =>
   options.find((option) => option.value === value)?.label ?? value;
 
-const StatTile = ({ label, value }: { label: string; value: ReactNode }) => (
-  <div className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
-    <div className="text-xs text-gray-500">{label}</div>
-    <div className="text-xl font-semibold text-gray-800">{value}</div>
-  </div>
-);
-
-const CHANGE_COLORS: Record<string, string> = {
-  CREATED: "bg-green-50 text-green-700",
-  DETOUR_ADDED: "bg-blue-50 text-blue-700",
-  DETOUR_MOVED: "bg-amber-50 text-amber-700",
-  DETOUR_REMOVED: "bg-red-50 text-red-700",
-  STOPS_CHANGED: "bg-purple-50 text-purple-700",
-  ROUTE_CHANGED: "bg-orange-50 text-orange-700",
-  RESAVED: "bg-gray-100 text-gray-600",
+const CHANGE_TONES: Record<string, StatusBadgeTone> = {
+  CREATED: "success",
+  DETOUR_ADDED: "info",
+  DETOUR_MOVED: "warning",
+  DETOUR_REMOVED: "danger",
+  STOPS_CHANGED: "secondary",
+  ROUTE_CHANGED: "warning",
+  RESAVED: "neutral",
 };
 
 export default function StaticRouteAuditList() {
@@ -213,9 +218,9 @@ export default function StaticRouteAuditList() {
 
   const changeTypeTemplate = useCallback(
     (row: StaticRouteAuditRecord) => (
-      <span className={`rounded px-2 py-0.5 text-xs font-medium ${CHANGE_COLORS[row.change_type] ?? "bg-gray-100 text-gray-700"}`}>
+      <StatusBadge tone={CHANGE_TONES[row.change_type] ?? "neutral"}>
         {row.change_type_label || row.change_type}
-      </span>
+      </StatusBadge>
     ),
     [],
   );
@@ -320,89 +325,154 @@ export default function StaticRouteAuditList() {
     </>
   );
 
+  const [exportSlot, setExportSlot] = useState<HTMLDivElement | null>(null);
+  const reload = () =>
+    loadRows(first / rowsPerPage + 1, rowsPerPage, {
+      ...queryParams,
+      ...(ordering ? { ordering } : {}),
+    });
+  const tripsMovedOnPage = records.reduce((sum, r) => sum + (r.affected_trip_count ?? 0), 0);
+  const routingErrorsOnPage = records.filter((r) => Boolean(r.routing_error)).length;
+
+  const columnState = useColumnVisibility(
+    "static-route-audits",
+    useMemo(
+      () => [
+        { key: "trip_plan", label: "Trip plan", locked: true },
+        { key: "version", label: "Version", defaultVisible: false },
+        { key: "deviation", label: "Deviation", locked: true },
+        { key: "distance", label: "Distance", defaultVisible: false },
+      ],
+      [],
+    ),
+  );
+  const detailGroup = t("common.ui_kit.details");
+  const detailFields: DetailField<StaticRouteAuditRecord>[] = [
+    { key: "version", label: "Version", group: detailGroup, value: versionTemplate, hidden: columnState.isVisible("version") },
+    { key: "distance", label: "Distance", group: detailGroup, value: distanceTemplate, hidden: columnState.isVisible("distance") },
+    { key: "trips", label: "Trips moved", group: detailGroup, value: (r) => String(r.affected_trip_count ?? 0) },
+    {
+      key: "duration",
+      label: "Duration change",
+      group: detailGroup,
+      value: (r) =>
+        r.duration_change_seconds == null
+          ? ""
+          : `${r.duration_change_seconds > 0 ? "+" : ""}${Math.round(r.duration_change_seconds / 60)} min`,
+    },
+    { key: "company", label: "Company", group: detailGroup, value: (r) => r.company_name || r.company_id },
+    { key: "project", label: "Project", group: detailGroup, value: (r) => r.project_name || r.project_id },
+    { key: "plan_id", label: "Trip plan id", group: detailGroup, value: (r) => r.trip_plan_id },
+    { key: "routing_error", label: "Routing error", group: detailGroup, value: (r) => r.routing_error, tone: "danger", full: true },
+  ];
+
   return (
-    <div className="p-3">
-      <div className="mb-4 flex min-w-0 flex-wrap items-start justify-between gap-3 rounded-xl border border-gray-200 bg-white p-5 shadow-sm">
-        <div className="min-w-0 flex-1">
-          <div className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.16em] text-amber-600">
-            <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-amber-50">
-              <i className="pi pi-map" />
-            </span>
-            Route deviations
-          </div>
-          <h1 className="text-2xl font-semibold text-gray-800">Static Route Audit</h1>
-          <p className="text-sm text-gray-500">
-            Every saved deviation of a trip plan&apos;s static route — previous route vs new route,
-            what moved, and which daily trips followed.
-          </p>
-        </div>
-      </div>
+    <div className="p-3 sm:p-4">
+      <PageHeader
+        title="Static Route Audit"
+        subtitle="Every saved deviation of a trip plan's static route — previous route vs new route, what moved, and which daily trips followed."
+        actions={<ExportSlot slotRef={setExportSlot} />}
+      />
 
-      <div className="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
-        <StatTile label="Total deviations" value={totalRecords.toLocaleString()} />
-        <StatTile label="Changed (this page)" value={changedOnPage} />
-        <StatTile
-          label="Trips moved (this page)"
-          value={records.reduce((s, r) => s + (r.affected_trip_count ?? 0), 0)}
-        />
-      </div>
-
-      <div className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
-        <DataTable
-          header={
-            <FilterBar
-              searchValue={globalFilterValue}
-              onSearchChange={setGlobalFilterValue}
-              searchPlaceholder="Search plan code, plan id, user…"
-            />
-          }
-          filterPanel={combineFilters({ ...scope, field: scopeField })}
-          onServerExport={serverExport}
-          value={records}
-          dataKey="id"
-          lazy
-          paginator
-          first={first}
-          rows={rowsPerPage}
-          rowsPerPageOptions={[5, 10, 25, 50]}
-          totalRecords={totalRecords}
-          onPage={onPage}
-          sortField={sortField}
-          sortOrder={sortOrder}
-          onSort={onSort}
+      <StatGrid>
+        <StatCard
+          index={0}
+          icon={Route}
+          tone="primary"
+          label="Total deviations"
+          value={totalRecords}
           loading={loading}
-          stripedRows
-          showGridlines
-          fitWidth
-          className="p-datatable-sm"
-          emptyMessage="No static route deviations found"
-        >
-          <Column header={t("common.s_no")} body={(_, { rowIndex }) => rowIndex + 1} style={{ width: "4%" }} />
-          <Column
-            field="trip_plan_code"
-            header="Trip plan"
-            body={(r: StaticRouteAuditRecord) => (
-              <StackCell
-                primary={r.trip_plan_code || r.trip_plan_id}
-                lines={[r.project_name || r.project_id]}
-              />
-            )}
-            style={{ width: "17%" }}
+          trend={t("common.ui_kit.across_all_pages")}
+        />
+        <StatCard
+          index={1}
+          icon={GitCompare}
+          tone="secondary"
+          label="Changed"
+          value={changedOnPage}
+          loading={loading}
+          trend={t("common.ui_kit.on_this_page")}
+        />
+        <StatCard
+          index={2}
+          icon={Truck}
+          tone="blue"
+          label="Trips moved"
+          value={tripsMovedOnPage}
+          loading={loading}
+          trend={t("common.ui_kit.on_this_page")}
+        />
+        <StatCard
+          index={3}
+          icon={AlertTriangle}
+          tone="red"
+          label="Routing errors"
+          value={routingErrorsOnPage}
+          loading={loading}
+          trend={t("common.ui_kit.on_this_page")}
+          trendTone={routingErrorsOnPage > 0 ? "red" : "neutral"}
+        />
+      </StatGrid>
+
+      <ExpandableDataTable<StaticRouteAuditRecord>
+        header={
+          <FilterBar
+            searchValue={globalFilterValue}
+            onSearchChange={setGlobalFilterValue}
+            searchPlaceholder="Search plan code, plan id, user…"
           />
-          <Column field="new_version" header="Version" body={versionTemplate} sortable style={{ width: "9%" }} />
-          <Column
-            field="change_type"
-            header="Deviation"
-            body={(r: StaticRouteAuditRecord) => (
-              <StackCell
-                primary={changeTypeTemplate(r)}
-                lines={[{ label: "Source", value: r.trigger_label || r.trigger }]}
-              />
-            )}
-            sortable
-            style={{ width: "14%" }}
-          />
-          <Column header="Route deviation" body={deviationTemplate} style={{ width: "19%" }} />
+        }
+        filterPanel={combineFilters({ ...scope, field: scopeField })}
+        onServerExport={serverExport}
+        value={records}
+        dataKey="id"
+        lazy
+        paginator
+        first={first}
+        rows={rowsPerPage}
+        rowsPerPageOptions={[5, 10, 25, 50]}
+        totalRecords={totalRecords}
+        onPage={onPage}
+        sortField={sortField}
+        sortOrder={sortOrder}
+        onSort={onSort}
+        loading={loading}
+        stripedRows
+        showGridlines
+        className="p-datatable-sm"
+        emptyMessage="No static route deviations found"
+        detailFields={detailFields}
+        documentsSlot={exportSlot}
+        toolbarExtras={<ColumnVisibilityMenu state={columnState} compact />}
+        onRefresh={reload}
+      >
+        <Column header={t("common.s_no")} body={(_, { rowIndex }) => rowIndex + 1} style={{ width: "4.5rem" }} />
+        <Column
+          field="trip_plan_code"
+          header="Trip plan"
+          body={(r: StaticRouteAuditRecord) => (
+            <StackCell
+              primary={r.trip_plan_code || r.trip_plan_id}
+              lines={[r.project_name || r.project_id]}
+            />
+          )}
+        />
+        {columnState.isVisible("version") && (
+          <Column field="new_version" header="Version" body={versionTemplate} sortable style={{ width: "8rem" }} />
+        )}
+        <Column
+          field="change_type"
+          header="Deviation"
+          body={(r: StaticRouteAuditRecord) => (
+            <StackCell
+              primary={changeTypeTemplate(r)}
+              lines={[{ label: "Source", value: r.trigger_label || r.trigger }]}
+            />
+          )}
+          sortable
+        />
+        <Column header="Route deviation" body={deviationTemplate} />
+        {columnState.isVisible("distance") && (
           <Column
             field="distance_change_meters"
             header="Distance"
@@ -413,35 +483,38 @@ export default function StaticRouteAuditList() {
               />
             )}
             sortable
-            style={{ width: "13%" }}
           />
-          <Column
-            field="timestamp"
-            header="When"
-            body={(r: StaticRouteAuditRecord) => (
-              <StackCell
-                primary={formatDateTime(r.timestamp)}
-                lines={[
-                  { icon: "pi-user", title: "Updated by", value: r.updated_by_name || r.updated_by },
-                ]}
-              />
-            )}
-            sortable
-            style={{ width: "16%" }}
-          />
-          <Column
-            header={t("common.actions")}
-            body={(row: StaticRouteAuditRecord) => (
-              <div className="flex justify-center gap-2">
-                <button onClick={() => void openDetail(row)} className="text-blue-600 hover:text-blue-800">
-                  Compare
-                </button>
-              </div>
-            )}
-            style={{ width: "8%" }}
-          />
-        </DataTable>
-      </div>
+        )}
+        <Column
+          field="timestamp"
+          header="When"
+          body={(r: StaticRouteAuditRecord) => (
+            <StackCell
+              primary={formatDateTime(r.timestamp)}
+              lines={[
+                { icon: "pi-user", title: "Updated by", value: r.updated_by_name || r.updated_by },
+              ]}
+            />
+          )}
+          sortable
+          style={{ width: "12rem" }}
+        />
+        <Column
+          header={t("common.actions")}
+          body={(row: StaticRouteAuditRecord) => (
+            <div className="flex justify-center gap-2">
+              <button
+                type="button"
+                onClick={() => void openDetail(row)}
+                className="text-sm font-medium text-blue-600 hover:text-blue-800 dark:text-blue-400"
+              >
+                Compare
+              </button>
+            </div>
+          )}
+          style={{ width: "6.5rem", textAlign: "center" }}
+        />
+      </ExpandableDataTable>
 
       <StaticRouteAuditDetail record={selectedDetail} onClose={() => setSelectedDetail(null)} />
     </div>

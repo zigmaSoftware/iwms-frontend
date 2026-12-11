@@ -1,19 +1,27 @@
 import type { PanchayatLeader } from "./types";
-import { createCrudRoutePaths } from "@/utils/routePaths";
-import { useEffect, useRef, useState } from "react";
-import { useNavigate, useLocation } from "react-router-dom";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { useLocation } from "react-router-dom";
 import Swal from "@/lib/notify";
 import { confirmDeleteWithReason, withDeleteReason } from "@/utils/deleteReason";
 import { useTranslation } from "react-i18next";
 
-import { DataTable } from "@/components/common/SafeDataTable";
+import {
+  AddButton,
+  ColumnVisibilityMenu,
+  ExpandableDataTable,
+  ExportSlot,
+  PageHeader,
+  StatCard,
+  StatGrid,
+  useColumnVisibility,
+  type DetailField,
+} from "@/components/common/kit";
+import { CheckCircle2, CircleSlash, MapPinned, Users } from "lucide-react";
 import { Column } from "primereact/column";
-import { Button } from "primereact/button";
 import type { DataTablePageEvent, DataTableSortEvent, SortOrder } from "primereact/datatable";
 
 import { ActionMenu } from "@/components/ui/ActionMenu";
 import { panchayatLeaderApi } from "@/helpers/admin";
-import { getEncryptedRoute } from "@/utils/routeCache";
 import { Switch } from "@/components/ui/switch";
 import { FilterBar } from "@/components/common/FilterBar";
 import { locationColumn } from "@/components/common/LocationColumn";
@@ -28,16 +36,25 @@ import { useScreenAccess } from "@/contexts/screenPermission";
 const cap = (str?: string | null) =>
   str ? str.charAt(0).toUpperCase() + str.slice(1) : "";
 
+// Add/Edit open in a slide-over; loaded on first open only.
+const PanchayatLeaderForm = lazy(() => import("./PanchayatLeaderForm"));
+
 export default function PanchayatLeaderListPage() {
   const { t } = useTranslation();
   const { canEdit } = useScreenAccess();
-  const navigate = useNavigate();
   const location = useLocation();
   const restoredState = location.state as { companyUniqueId?: string; projectId?: string } | null;
 
-  const { encMasters, encPanchayatLeaders } = getEncryptedRoute();
-  const { newPath: ENC_NEW_PATH } = createCrudRoutePaths(encMasters, encPanchayatLeaders);
-  const { editPath: ENC_EDIT_PATH } = createCrudRoutePaths(encMasters, encPanchayatLeaders);
+  // Add/Edit drawer: `key` bumps on every open so the form starts fresh; the
+  // form stays mounted after closing so its slide-out can play.
+  const [formDrawer, setFormDrawer] = useState<{ open: boolean; id: string | null; key: number }>({
+    open: false,
+    id: null,
+    key: 0,
+  });
+  const openFormDrawer = (id: string | null) =>
+    setFormDrawer((current) => ({ open: true, id, key: current.key + 1 }));
+  const closeFormDrawer = () => setFormDrawer((current) => ({ ...current, open: false }));
 
   const [rows, setRows] = useState<PanchayatLeader[]>([]);
   const [totalRecords, setTotalRecords] = useState(0);
@@ -160,6 +177,12 @@ export default function PanchayatLeaderListPage() {
         setRows((prev) =>
           prev.map((r) => r.unique_id === row.unique_id ? { ...r, is_active: checked } : r)
         );
+        Swal.fire({
+          icon: "success",
+          title: t("common.updated_success"),
+          timer: 1500,
+          showConfirmButton: false,
+        });
       } catch {
         Swal.fire(t("common.error"), t("common.update_status_failed"), "error");
       } finally {
@@ -201,9 +224,7 @@ export default function PanchayatLeaderListPage() {
   const actionTemplate = (row: PanchayatLeader) => (
     <div className="flex justify-center">
       <ActionMenu
-        onEdit={() =>
-          navigate(ENC_EDIT_PATH(row.unique_id), { state: { companyUniqueId, projectId } })
-        }
+        onEdit={() => openFormDrawer(row.unique_id)}
         onDelete={() => void handleDelete(row.unique_id)}
       />
     </div>
@@ -211,42 +232,103 @@ export default function PanchayatLeaderListPage() {
 
   const indexTemplate = (_: PanchayatLeader, { rowIndex }: { rowIndex: number }) => rowIndex + 1;
 
+  // Optional columns (Columns menu); hidden ones move into the expand panel.
+  const columnState = useColumnVisibility(
+    "panchayat-leaders",
+    useMemo(
+      () => [
+        { key: "leader_name", label: "Leader Name", locked: true },
+        { key: "location", label: t("common.location") },
+        { key: "company", label: "Company" },
+        { key: "is_active", label: t("common.status"), locked: true },
+      ],
+      [t],
+    ),
+  );
+  const [exportSlot, setExportSlot] = useState<HTMLDivElement | null>(null);
+
+  const detailFields: DetailField<PanchayatLeader>[] = [
+    { key: "username", label: "Username", group: t("common.ui_kit.details"), value: (r) => cap(r.username) },
+    { key: "email", label: "Email", group: t("common.ui_kit.details"), value: (r) => r.email },
+    {
+      key: "panchayat",
+      label: t("common.panchayat"),
+      group: t("common.location"),
+      value: (r) => cap(r.panchayat_name),
+      hidden: columnState.isVisible("location"),
+    },
+    {
+      key: "company",
+      label: "Company",
+      group: t("common.ui_kit.details"),
+      value: (r) => r.company_name,
+      hidden: columnState.isVisible("company"),
+    },
+    { key: "project", label: t("common.project"), group: t("common.ui_kit.details"), value: (r) => r.project_name },
+  ];
+
+  const activeOnPage = data.filter((r) => r.is_active).length;
+  const panchayatsOnPage = new Set(data.map((r) => r.panchayat_name).filter(Boolean)).size;
+
   return (
-    <div className="min-h-full bg-gray-50/60 p-3 sm:p-5">
+    <div className="p-3 sm:p-4">
+      <PageHeader
+        title={t("admin.nav.panchayat_leader")}
+        subtitle={t("common.manage_item_records", { item: t("admin.nav.panchayat_leader") })}
+        actions={
+          <>
+            <ExportSlot slotRef={setExportSlot} />
+            <Can action="add">
+              <AddButton
+                label={t("common.add_item", { item: t("admin.nav.panchayat_leader") })}
+                onClick={() => openFormDrawer(null)}
+              />
+            </Can>
+          </>
+        }
+      />
 
-      {/* ── Title + company/project + Add button — outside DataTable (matches PanchayatListPage) ── */}
-      <div className="mb-4 flex min-w-0 flex-wrap items-start justify-between gap-3 rounded-xl border border-gray-200 bg-white p-5 shadow-sm">
-        <div className="min-w-0 flex-1">
-          <div className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.16em] text-violet-600">
-            <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-violet-50">
-              <i className="pi pi-users" />
-            </span>
-            Leadership masters
-          </div>
-          <h1 className="text-2xl font-semibold text-gray-900 mb-1">
-            {t("admin.nav.panchayat_leader")}
-          </h1>
-          <p className="text-sm text-gray-500">
-            {t("common.manage_item_records", { item: t("admin.nav.panchayat_leader") })}
-          </p>
-        </div>
+      <StatGrid>
+        <StatCard
+          index={0}
+          icon={Users}
+          tone="primary"
+          label={`${t("common.ui_kit.total")} · ${t("admin.nav.panchayat_leader")}`}
+          value={totalRecords}
+          loading={isLoading && totalRecords === 0}
+          trend={t("common.ui_kit.across_all_pages")}
+        />
+        <StatCard
+          index={1}
+          icon={CheckCircle2}
+          tone="secondary"
+          label={t("common.ui_kit.active")}
+          value={activeOnPage}
+          loading={isLoading}
+          trend={t("common.ui_kit.on_this_page")}
+        />
+        <StatCard
+          index={2}
+          icon={CircleSlash}
+          tone="amber"
+          label={t("common.ui_kit.inactive")}
+          value={data.length - activeOnPage}
+          loading={isLoading}
+          trend={t("common.ui_kit.on_this_page")}
+          trendTone={data.length - activeOnPage > 0 ? "amber" : "neutral"}
+        />
+        <StatCard
+          index={3}
+          icon={MapPinned}
+          tone="blue"
+          label={t("common.panchayat")}
+          value={panchayatsOnPage}
+          loading={isLoading}
+          trend={t("common.ui_kit.on_this_page")}
+        />
+      </StatGrid>
 
-        <div className="flex items-center gap-3">
-          <Can action="add">
-            <Button
-              label={t("common.add_item", { item: t("admin.nav.panchayat_leader") })}
-              icon="pi pi-plus"
-              className="p-button-success"
-           
-              onClick={() => navigate(ENC_NEW_PATH, { state: { companyUniqueId, projectId } })}
-            />
-          </Can>
-        </div>
-      </div>
-
-      {/* ── DataTable ── */}
-      <div className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
-      <DataTable
+      <ExpandableDataTable<PanchayatLeader>
         header={
           <FilterBar
             searchValue={globalFilterValue}
@@ -272,56 +354,74 @@ export default function PanchayatLeaderListPage() {
         loading={isLoading && data.length === 0}
         stripedRows
         showGridlines
-        fitWidth
         emptyMessage={t("common.no_items_found", { item: t("admin.nav.panchayat_leader") })}
         className="p-datatable-sm"
+        detailFields={detailFields}
+        documentsSlot={exportSlot}
+        toolbarExtras={<ColumnVisibilityMenu state={columnState} compact />}
+        onRefresh={() => loadRows(first / rowsPerPage + 1, rowsPerPage)}
       >
-        <Column header={t("common.s_no")} body={indexTemplate} style={{ width: "5%" }} />
+        <Column header={t("common.s_no")} body={indexTemplate} style={{ width: "4.5rem" }} />
 
         <Column
           field="leader_name"
           header="Leader Name"
           sortable
-          style={{ width: "32%" }}
           body={(r: PanchayatLeader) => (
             <StackCell
               primary={cap(r.leader_name)}
               lines={[
                 { icon: "pi-user", title: "Username", value: cap(r.username) },
-                { icon: "pi-envelope", title: "Email", value: r.email },
               ]}
             />
           )}
         />
 
-        {locationColumn<PanchayatLeader>({
+        {columnState.isVisible("location") && locationColumn<PanchayatLeader>({
           header: t("common.location"),
-          style: { width: "20%" },
           levels: [
             { label: t("common.panchayat"), value: (r) => cap(r.panchayat_name) },
           ],
         })}
 
-        <Column
-          field="company_name"
-          header="Company"
-          style={{ width: "28%" }}
-          body={(r: PanchayatLeader) => r.company_name || "-"}
-        />
+        {columnState.isVisible("company") && (
+          <Column
+            field="company_name"
+            header="Company"
+            body={(r: PanchayatLeader) => r.company_name || "-"}
+          />
+        )}
 
         <Column
           header={t("common.status")}
           body={statusTemplate}
-          style={{ width: "8%" }}
+          style={{ width: "7.5rem" }}
         />
 
         <Column
           header={t("common.actions")}
           body={actionTemplate}
-          style={{ width: "7%", textAlign: "center" }}
+          style={{ width: "6.5rem", textAlign: "center" }}
         />
-      </DataTable>
-      </div>
+      </ExpandableDataTable>
+
+      {formDrawer.key > 0 && (
+        <Suspense fallback={null}>
+          <PanchayatLeaderForm
+            key={formDrawer.key}
+            variant="drawer"
+            open={formDrawer.open}
+            recordId={formDrawer.id}
+            initialCompanyId={companyUniqueId}
+            initialProjectId={projectId}
+            onCancel={closeFormDrawer}
+            onSaved={() => {
+              closeFormDrawer();
+              void loadRows(first / rowsPerPage + 1, rowsPerPage);
+            }}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

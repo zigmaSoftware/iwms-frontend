@@ -1,23 +1,33 @@
 import type { DailyTripCollectionPointRecord } from "./types";
 import type { NamedRef } from "./types";
-import { createCrudRoutePaths } from "@/utils/routePaths";
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { useLocation } from "react-router-dom";
 import Swal from "@/lib/notify";
 import { confirmDeleteWithReason, withDeleteReason } from "@/utils/deleteReason";
 import { useTranslation } from "react-i18next";
-import { DataTable } from "@/components/common/SafeDataTable";
 import type { DataTableFilterEvent } from "@/components/common/SafeDataTable";
 import { Column } from "primereact/column";
-import { Button } from "primereact/button";
 import { FilterMatchMode } from "primereact/api";
 import type { DataTableFilterMeta } from "primereact/datatable";
 import { ActionMenu } from "@/components/ui/ActionMenu";
 import { Can } from "@/contexts/ScreenPermissionContext";
 import { dailyTripCollectionPointApi } from "@/helpers/admin";
-import { getEncryptedRoute } from "@/utils/routeCache";
 import { FilterBar } from "@/components/common/FilterBar";
 import { StackCell } from "@/components/common/TableCells";
+import {
+  AddButton,
+  ColumnVisibilityMenu,
+  ExpandableDataTable,
+  ExportSlot,
+  PageHeader,
+  StatCard,
+  StatGrid,
+  StatusBadge,
+  useColumnVisibility,
+  type DetailField,
+  type StatusBadgeTone,
+} from "@/components/common/kit";
+import { CheckCircle2, Clock, ListChecks, XCircle } from "lucide-react";
 import { useCompanyProjectFilter } from "@/components/filters/useCompanyProjectFilter";
 import { combineFilters, useOptionFilter } from "@/components/filters/useOptionFilter";
 
@@ -31,19 +41,25 @@ const STATUS_OPTIONS = [
   { value: "Missed", label: "Missed" },
 ];
 
-const STATUS_STYLES: Record<string, string> = {
-  Pending: "bg-gray-100 text-gray-700",
-  "In Progress": "bg-blue-100 text-blue-800",
-  Collected: "bg-green-100 text-green-800",
-  Skipped: "bg-amber-100 text-amber-800",
-  Missed: "bg-red-100 text-red-800",
+const STATUS_TONES: Record<string, StatusBadgeTone> = {
+  Pending: "neutral",
+  "In Progress": "info",
+  Collected: "success",
+  Skipped: "warning",
+  Missed: "danger",
 };
 
-const Badge = ({ value }: { value?: string }) => (
-  <span className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold ${STATUS_STYLES[value ?? ""] ?? "bg-gray-100 text-gray-600"}`}>
-    {value ?? "-"}
-  </span>
-);
+const Badge = ({ value }: { value?: string }) =>
+  value ? (
+    <StatusBadge tone={STATUS_TONES[value] ?? "neutral"} pulse={value === "In Progress"}>
+      {value}
+    </StatusBadge>
+  ) : (
+    <>-</>
+  );
+
+// Add/Edit open in a slide-over; loaded on first open only.
+const DailyTripCollectionPointForm = lazy(() => import("./dailyTripCollectionPointForm"));
 
 const text = (value: unknown): string =>
   value === null || value === undefined || String(value).trim() === ""
@@ -77,13 +93,16 @@ const extractError = (error: unknown): string | null => {
 
 export default function DailyTripCollectionPointList() {
   const { t } = useTranslation();
-  const navigate = useNavigate();
-  const { encScheduleOperations, encDailyTripCollectionPoint } = getEncryptedRoute();
-  const { newPath: NEW_PATH } = createCrudRoutePaths(encScheduleOperations, encDailyTripCollectionPoint);
-  const { editPath: EDIT_PATH } = createCrudRoutePaths(
-    encScheduleOperations,
-    encDailyTripCollectionPoint,
-  );
+  // Add/Edit drawer. `key` bumps on every open so the form starts fresh, and
+  // the form stays mounted after closing so its slide-out can play.
+  const [formDrawer, setFormDrawer] = useState<{ open: boolean; id: string | null; key: number }>({
+    open: false,
+    id: null,
+    key: 0,
+  });
+  const openFormDrawer = (id: string | null) =>
+    setFormDrawer((current) => ({ open: true, id, key: current.key + 1 }));
+  const closeFormDrawer = () => setFormDrawer((current) => ({ ...current, open: false }));
 
   const location = useLocation();
   const restoredState = location.state as {
@@ -206,27 +225,95 @@ export default function DailyTripCollectionPointList() {
     setGlobalFilterValue(value);
   };
 
+  type Row = (typeof rows)[number];
+
+  const columnState = useColumnVisibility(
+    "daily_trip_collection_points",
+    useMemo(
+      () => [
+        { key: "collection_point", label: "Collection Point", locked: true },
+        { key: "trip", label: "Trip" },
+        { key: "weight", label: "Weight (kg)" },
+        { key: "status", label: "Status", locked: true },
+      ],
+      [],
+    ),
+  );
+  const [exportSlot, setExportSlot] = useState<HTMLDivElement | null>(null);
+
+  const detailGroup = t("common.ui_kit.details");
+  const collectionGroup = t("admin.daily_trip_collection_point.collection_group", "Collection");
+  const detailFields: DetailField<Row>[] = [
+    { key: "unique_id", label: "ID", group: detailGroup, value: (row) => row.unique_id },
+    { key: "trip", label: "Trip", group: detailGroup, value: (row) => row._trip, hidden: columnState.isVisible("trip") },
+    { key: "bin", label: "Bin", group: detailGroup, value: (row) => row._bin },
+    { key: "waste_type", label: "Waste Type", group: detailGroup, value: (row) => row._waste_type },
+    { key: "sequence", label: "Seq", group: detailGroup, value: (row) => text(row.sequence) },
+    { key: "weight", label: "Weight (kg)", group: collectionGroup, value: (row) => text(row.collected_weight_kg), hidden: columnState.isVisible("weight") },
+    { key: "is_collected", label: "Collected", group: collectionGroup, value: (row) => (row.is_collected ? "Yes" : "No") },
+    { key: "collected_at", label: "Collected At", group: collectionGroup, value: (row) => text(row.collected_at) },
+    { key: "collected_by", label: "Collected By", group: collectionGroup, value: (row) => text(row.collected_by) },
+    { key: "status_reason", label: "Reason", group: collectionGroup, value: (row) => text(row.status_reason), tone: "warn" },
+    { key: "status_lat", label: "Status Latitude", group: collectionGroup, value: (row) => text(row.status_latitude) },
+    { key: "status_lon", label: "Status Longitude", group: collectionGroup, value: (row) => text(row.status_longitude) },
+  ];
+
+  const collectedCount = rows.filter((row) => row.status === "Collected").length;
+  const openCount = rows.filter((row) => row.status === "Pending" || row.status === "In Progress").length;
+  const exceptionCount = rows.filter((row) => row.status === "Skipped" || row.status === "Missed").length;
+
   return (
-    <div className="p-3">
-      <div className="mb-6 flex min-w-0 flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0 flex-1">
-          <h1 className="text-2xl font-semibold text-gray-800 mb-1">Daily Trip Collection Points</h1>
-          <p className="text-sm text-gray-500">Manage collection points assigned to daily trips</p>
-        </div>
-        <div className="flex items-center gap-3">
-          <Can action="add">
-            <Button
-              label="New Collection Point"
-              icon="pi pi-plus"
-              className="p-button-success"
+    <div className="p-3 sm:p-4">
+      <PageHeader
+        title="Daily Trip Collection Points"
+        subtitle="Manage collection points assigned to daily trips"
+        actions={
+          <>
+            <ExportSlot slotRef={setExportSlot} />
+            <Can action="add">
+              <AddButton label="New Collection Point" onClick={() => openFormDrawer(null)} />
+            </Can>
+          </>
+        }
+      />
 
-              onClick={() => navigate(NEW_PATH, { state: { companyUniqueId, projectId } })}
-            />
-          </Can>
-        </div>
-      </div>
+      <StatGrid>
+        <StatCard
+          index={0}
+          icon={ListChecks}
+          tone="primary"
+          label={t("common.ui_kit.total")}
+          value={rows.length}
+          loading={loading && rows.length === 0}
+        />
+        <StatCard
+          index={1}
+          icon={CheckCircle2}
+          tone="secondary"
+          label="Collected"
+          value={collectedCount}
+          loading={loading && rows.length === 0}
+        />
+        <StatCard
+          index={2}
+          icon={Clock}
+          tone="blue"
+          label={t("admin.daily_trip_collection_point.stat_open", "Pending / In Progress")}
+          value={openCount}
+          loading={loading && rows.length === 0}
+        />
+        <StatCard
+          index={3}
+          icon={XCircle}
+          tone="amber"
+          label={t("admin.daily_trip_collection_point.stat_exceptions", "Skipped / Missed")}
+          value={exceptionCount}
+          loading={loading && rows.length === 0}
+          trendTone={exceptionCount > 0 ? "amber" : "neutral"}
+        />
+      </StatGrid>
 
-      <DataTable
+      <ExpandableDataTable<Row>
         value={rows}
         exportRows={filteredRows}
         onValueChange={(value) => setFilteredRows(value as typeof rows)}
@@ -249,66 +336,70 @@ export default function DailyTripCollectionPointList() {
         filterPanel={combineFilters(companyProject, statusPart)}
         stripedRows
         showGridlines
-        fitWidth
         emptyMessage="No daily trip collection points found."
         globalFilterFields={["unique_id", "_trip", "_collection_point", "_bin", "_waste_type", "status"]}
         className="p-datatable-sm"
+        detailFields={detailFields}
+        documentsSlot={exportSlot}
+        toolbarExtras={<ColumnVisibilityMenu state={columnState} compact />}
+        onRefresh={loadRecords}
       >
-        <Column header={t("common.s_no")} body={(_, options: { rowIndex: number }) => options.rowIndex + 1} style={{ width: "5%" }} />
-        <Column
-          field="unique_id"
-          header="ID"
-          sortable
-          filter
-          showFilterMatchModes={false}
-          style={{ width: "20%" }}
-          body={(row: (typeof rows)[number]) => (
-            <StackCell primary={row.unique_id} lines={[{ label: "Trip", value: row._trip }]} />
-          )}
-        />
+        <Column header={t("common.s_no")} body={(_, options: { rowIndex: number }) => options.rowIndex + 1} style={{ width: "4.5rem" }} />
         <Column
           field="_collection_point"
           header="Collection Point"
           sortable
-          style={{ width: "30%" }}
-          body={(row: (typeof rows)[number]) => (
+          body={(row: Row) => (
             <StackCell
-              primary={row._collection_point}
-              lines={[
-                { label: "Bin", value: row._bin },
-                { label: "Waste Type", value: row._waste_type },
-                { label: "Seq", value: text(row.sequence) },
-              ]}
+              primary={<span className="font-semibold">{row._collection_point}</span>}
+              lines={[{ label: "Bin", value: row._bin }]}
             />
           )}
         />
-        <Column field="collected_weight_kg" header="Weight (kg)" sortable body={(row: DailyTripCollectionPointRecord) => text(row.collected_weight_kg)} style={{ width: "12%" }} />
+        {columnState.isVisible("trip") && (
+          <Column field="_trip" header="Trip" sortable body={(row: Row) => row._trip} />
+        )}
+        {columnState.isVisible("weight") && (
+          <Column field="collected_weight_kg" header="Weight (kg)" sortable body={(row: Row) => text(row.collected_weight_kg)} style={{ width: "8rem" }} />
+        )}
         <Column
           field="status"
           header="Status"
-          body={(row: DailyTripCollectionPointRecord) => (
-            <StackCell primary={<Badge value={row.status} />} lines={[{ label: "Reason", value: text(row.status_reason) }]} />
-          )}
+          body={(row: Row) => <Badge value={row.status} />}
           sortable
-          filter
-          showFilterMatchModes={false}
-          style={{ width: "25%" }}
+          style={{ width: "9rem" }}
         />
         <Column
           header={t("common.actions")}
-          body={(row: DailyTripCollectionPointRecord) => (
+          body={(row: Row) => (
             <div className="flex justify-center">
               <ActionMenu
-                onEdit={() => navigate(EDIT_PATH(row.unique_id), {
-                  state: { companyUniqueId: row.company_id ?? companyUniqueId, projectId: row.project_id ?? projectId },
-                })}
+                onEdit={() => openFormDrawer(row.unique_id)}
                 onDelete={() => void handleDelete(row.unique_id)}
               />
             </div>
           )}
-          style={{ width: "8%" }}
+          style={{ width: "6.5rem", textAlign: "center" }}
         />
-      </DataTable>
+      </ExpandableDataTable>
+
+      {formDrawer.key > 0 && (
+        <Suspense fallback={null}>
+          <DailyTripCollectionPointForm
+            key={formDrawer.key}
+            variant="drawer"
+            open={formDrawer.open}
+            recordId={formDrawer.id}
+            initialCompanyId={companyUniqueId}
+            initialProjectId={projectId}
+            onCancel={closeFormDrawer}
+            onSaved={() => {
+              closeFormDrawer();
+              loadRecords();
+            }}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

@@ -1,87 +1,49 @@
 import { useMemo } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { Home, ChevronRight } from "lucide-react";
+import { ArrowLeft } from "lucide-react";
 import { findNavRoute } from "../navRouteMap";
 
-type BreadcrumbItem = {
-  label: string;
-  path?: string;
-  isActive: boolean;
-};
-
+/**
+ * Slim "back to list" link for Add / Edit pages, e.g. "← Trip Plans / Add".
+ *
+ * List pages show nothing here: every navigation layout already shows the
+ * module and page in its own header or sidebar, and the logo links to the
+ * dashboard, so a full breadcrumb would only repeat them.
+ */
 const AdminBreadcrumb: React.FC = () => {
   const location = useLocation();
   const { t } = useTranslation();
 
-  const breadcrumbs = useMemo((): BreadcrumbItem[] => {
-    const home: BreadcrumbItem = {
-      label: t("admin.nav.dashboard"),
-      path: "/admin",
-      isActive: false,
-    };
+  const back = useMemo(() => {
+    const path = location.pathname;
+    const action = path.endsWith("/new")
+      ? t("common.add")
+      : path.endsWith("/edit")
+        ? t("common.edit")
+        : null;
+    if (!action) return null;
 
-    if (location.pathname === "/admin") {
-      return [{ ...home, isActive: true }];
-    }
-
-    const matched = findNavRoute(location.pathname);
-
-    if (!matched) {
-      return [home, { label: "...", isActive: true }];
-    }
-
-    const items: BreadcrumbItem[] = [home];
-
-    if (matched.parentNameKey) {
-      items.push({ label: t(matched.parentNameKey), isActive: false });
-    }
-
-    items.push({ label: t(matched.nameKey), isActive: true });
-
-    if (location.pathname.endsWith("/new")) {
-      items[items.length - 1].isActive = false;
-      items[items.length - 1].path = matched.path;
-      items.push({ label: t("common.add"), isActive: true });
-    } else if (location.pathname.endsWith("/edit")) {
-      items[items.length - 1].isActive = false;
-      items[items.length - 1].path = matched.path;
-      items.push({ label: t("common.edit"), isActive: true });
-    }
-
-    return items;
+    const matched = findNavRoute(path);
+    if (!matched) return null;
+    return { label: t(matched.nameKey), path: matched.path, action };
   }, [location.pathname, t]);
 
+  if (!back) return null;
+
   return (
-    <nav
-      aria-label="breadcrumb"
-      className="mb-4 flex items-center gap-1 rounded-xl border border-green-100 bg-linear-to-r from-green-50 to-white px-4 py-2.5 dark:border-white/10 dark:from-green-400/10 dark:to-transparent"
-    >
-      {breadcrumbs.map((item, index) => (
-        <div key={index} className="flex items-center gap-1">
-          {index > 0 && (
-            <ChevronRight className="h-3.5 w-3.5 flex-shrink-0 text-gray-400" />
-          )}
-          {item.isActive ? (
-            <span className="flex items-center gap-1.5 text-sm font-semibold text-gray-900 dark:text-white">
-              {index === 0 && <Home className="h-3.5 w-3.5" />}
-              {item.label}
-            </span>
-          ) : item.path ? (
-            <Link
-              to={item.path}
-              className="flex items-center gap-1.5 text-sm font-medium text-green-700 transition-colors hover:text-green-900 dark:text-green-300 dark:hover:text-green-200"
-            >
-              {index === 0 && <Home className="h-3.5 w-3.5" />}
-              {item.label}
-            </Link>
-          ) : (
-            <span className="text-sm font-medium text-gray-500 dark:text-gray-400">
-              {item.label}
-            </span>
-          )}
-        </div>
-      ))}
+    <nav aria-label="breadcrumb" className="mb-3 flex items-center gap-1.5 text-sm">
+      <Link
+        to={back.path}
+        className="group flex items-center gap-1.5 rounded-lg px-1.5 py-1 font-medium text-green-700 transition-colors hover:bg-green-50 hover:text-green-900 dark:text-green-300 dark:hover:bg-green-400/10 dark:hover:text-green-200"
+      >
+        <ArrowLeft className="h-4 w-4 transition-transform duration-200 group-hover:-translate-x-0.5" />
+        {back.label}
+      </Link>
+      <span className="text-gray-400">/</span>
+      <span aria-current="page" className="font-semibold text-gray-900 dark:text-white">
+        {back.action}
+      </span>
     </nav>
   );
 };

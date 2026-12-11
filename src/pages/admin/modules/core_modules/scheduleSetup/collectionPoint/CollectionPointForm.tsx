@@ -1,11 +1,11 @@
 import { createCrudRoutePaths } from "@/utils/routePaths";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { useNavigate, useParams, useLocation} from "react-router-dom";
 import Swal from "@/lib/notify";
 import { confirmDeleteWithReason, withDeleteReason } from "@/utils/deleteReason";
 import { useTranslation } from "react-i18next";
 
 import ComponentCard from "@/components/common/ComponentCard";
+import { FormDrawer, useDrawerForm, type DrawerFormProps } from "@/components/common/kit";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
@@ -27,6 +27,7 @@ import { collectionPointSchema } from "@/schemas/core_modules/scheduleSetup/coll
 import { requireWhenVisible } from "@/schemas/shared/visibility";
 import { parseWithSchema, type FieldErrors } from "@/schemas/shared/parseFormErrors";
 import { FieldError } from "@/components/form/FieldError";
+import { FormSection } from "@/components/common/kit";
 import type { SelectOption } from "@/types";
 import type {
   CollectionPointCollectionType,
@@ -103,9 +104,9 @@ const toRecordList = (value: unknown): Record<string, unknown>[] => {
 const { encScheduleSetup, encCollectionPoints } = getEncryptedRoute();
 const { listPath: ENC_LIST_PATH } = createCrudRoutePaths(encScheduleSetup, encCollectionPoints);
 
-const COLLECTION_TYPE_OPTIONS: Array<{ value: string; label: string }> = [
-  { value: "bin_collection", label: "Secondary Collection Point" },
-  { value: "bulk_waste_collection", label: "Bulk Waste Collection" },
+// labelKey is translated at render time (module-level constant must not call t()).
+const COLLECTION_TYPE_OPTIONS: Array<{ value: string; labelKey: string }> = [
+  { value: "bin_collection", labelKey: "admin.collection_point.type_bin_collection" },
 ];
 
 const COLLECTION_POINT_FIELDS: Record<string, string[]> = {
@@ -121,16 +122,13 @@ const COLLECTION_POINT_FIELDS: Record<string, string[]> = {
   is_active: ["is_active"],
 };
 
-export default function CollectionPointForm() {
+export default function CollectionPointForm(props: DrawerFormProps = {}) {
   const { t } = useTranslation();
   const { showField, filterPayload, getMissingRequiredFields } =
     useFieldVisibility("schedule-masters", "collection-points", COLLECTION_POINT_FIELDS);
-  const navigate = useNavigate();
-  const { id } = useParams<{ id: string }>();
-  const isEdit = Boolean(id);
-
-  const location = useLocation();
-  const routeState = location.state as { companyUniqueId?: string; projectId?: string } | null;
+  // Page (routed) or right-hand sheet (from the list): same form either way.
+  const drawerForm = useDrawerForm(props, ENC_LIST_PATH);
+  const { id, isEdit, routeState } = drawerForm;
   const {
     companyUniqueId,
     projectId,
@@ -214,22 +212,6 @@ export default function CollectionPointForm() {
   const [panchayats, setPanchayats] = useState<WithCityIdOption[]>([]);
   const [zoneOptions, setZoneOptions] = useState<ZoneOption[]>([]);
   const [wards, setWards] = useState<WardOption[]>([]);
-  // All CPs in this project (raw), used to compute usedWardIds per collection_type
-  const [allProjectCPs, setAllProjectCPs] = useState<Record<string, unknown>[]>([]);
-  // Ward IDs already assigned to OTHER collection points of the SAME collection_type
-  const usedWardIds = useMemo(() => {
-    const used = new Set<string>();
-    allProjectCPs.forEach((cp) => {
-      if (isEdit && id && normalizeIdValue(cp.unique_id) === id) return;
-      const cpType = (cp.collection_type as string | undefined) ?? "bin_collection";
-      if (cpType !== collectionType) return;
-      const cpWards = cp.wards as { unique_id: string }[] | undefined;
-      if (Array.isArray(cpWards)) {
-        cpWards.forEach((w) => { if (w?.unique_id) used.add(w.unique_id); });
-      }
-    });
-    return used;
-  }, [allProjectCPs, collectionType, isEdit, id]);
 
   const isPanchayatSelected = Boolean(panchayatId);
   const isZoneSelected = Boolean(zoneId);
@@ -298,9 +280,8 @@ export default function CollectionPointForm() {
       showPanchayat ? panchayatApi.readAll({ params }) : Promise.resolve([]),
       showZone ? zoneApi.readAll({ params }) : Promise.resolve([]),
       wardApi.readAll({ params }),
-      collectionPointApi.readAll({ params }),
     ])
-      .then(([distR, cityR, panR, zoneR, wardR, cpR]) => {
+      .then(([distR, cityR, panR, zoneR, wardR]) => {
         if (cancelled) return;
 
         const settled = (result: PromiseSettledResult<unknown>): unknown =>
@@ -311,9 +292,6 @@ export default function CollectionPointForm() {
         const panData = settled(panR);
         const zoneData = settled(zoneR);
         const wardData = settled(wardR);
-        const cpData = settled(cpR);
-
-        setAllProjectCPs(toRecordList(cpData));
 
         setDistricts(
           toRecordList(distData)
@@ -415,8 +393,7 @@ export default function CollectionPointForm() {
         setWardIds(_wardIds);
         setPendingWardIds(_wardIds);
         const recType = toStringOrEmpty(record.collection_type);
-        if (recType === "bulk_waste_collection") setCollectionType("bulk_waste_collection");
-        else setCollectionType("bin_collection");
+        setCollectionType("bin_collection");
         setCpName(toStringOrEmpty(record.cp_name ?? record.collection_point_name));
         setLatitude(toStringOrEmpty(record.latitude));
         setLongitude(toStringOrEmpty(record.longitude));
@@ -607,9 +584,8 @@ export default function CollectionPointForm() {
       .map((option) => ({
         value: option.value,
         label: option.label,
-        disabled: usedWardIds.has(option.value) && !wardIds.includes(option.value),
       }));
-  }, [cityId, districtId, panchayatId, stateId, wards, zoneId, usedWardIds, wardIds]);
+  }, [cityId, districtId, panchayatId, stateId, wards, zoneId]);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -675,8 +651,8 @@ export default function CollectionPointForm() {
     let binDeleteReason = "";
     if (isEdit && id && binsToDelete.length > 0) {
       const reason = await confirmDeleteWithReason({
-        title: "Delete removed bins?",
-        text: `${binsToDelete.length} bin(s) removed from this collection point will be permanently deleted when you save.`,
+        title: t("admin.collection_point.delete_removed_bins_title"),
+        text: t("admin.collection_point.delete_removed_bins_text", { count: binsToDelete.length }),
       });
       if (reason === null) return;
       binDeleteReason = reason;
@@ -715,7 +691,7 @@ export default function CollectionPointForm() {
       );
 
       Swal.fire(t("common.success"), isEdit ? t("common.updated_success") : t("common.added_success"), "success");
-      navigate(ENC_LIST_PATH, { state: { companyUniqueId, projectId } });
+      drawerForm.finish({ companyUniqueId, projectId });
     } catch (error) {
       Swal.fire(t("common.save_failed"), extractErr(error), "error");
     } finally {
@@ -723,15 +699,18 @@ export default function CollectionPointForm() {
     }
   };
 
-  return (
-    <ComponentCard
-      title={
-        isEdit
-          ? t("common.edit_item", { item: t("admin.nav.collection_point") })
-          : t("common.add_item", { item: t("admin.nav.collection_point") })
-      }
-    >
-      <form onSubmit={handleSubmit} className="grid grid-cols-1 md:grid-cols-2 gap-6" noValidate>
+  const title = isEdit
+    ? t("common.edit_item", { item: t("admin.nav.collection_point") })
+    : t("common.add_item", { item: t("admin.nav.collection_point") });
+
+  const formBody = (
+      <form onSubmit={handleSubmit} className="space-y-4" noValidate>
+        <FormSection
+          index={1}
+          title={t("admin.collection_point.location_details", { defaultValue: "Location and collection point" })}
+          description={t("admin.collection_point.location_details_desc", { defaultValue: "Set the service area, collection point details and coordinates." })}
+          columns={2}
+        >
         <div>
           <Label>{t("admin.nav.company")} *</Label>
           <Select
@@ -747,7 +726,7 @@ export default function CollectionPointForm() {
             }
           >
             <SelectTrigger className="input-validate w-full">
-              <SelectValue placeholder={loggedInCompanyUniqueId ? "Company from logged-in profile" : "Select Company"} />
+              <SelectValue placeholder={loggedInCompanyUniqueId ? t("common.company_from_profile") : t("admin.nav.company_placeholder")} />
             </SelectTrigger>
             <SelectContent>
               {companies.map((company) => (
@@ -770,7 +749,7 @@ export default function CollectionPointForm() {
             disabled={!companyUniqueId || projects.length === 0}
           >
             <SelectTrigger className="input-validate w-full">
-              <SelectValue placeholder="Select Project" />
+              <SelectValue placeholder={t("admin.nav.project_placeholder")} />
             </SelectTrigger>
             <SelectContent>
               {projects.map((project) => (
@@ -930,7 +909,7 @@ export default function CollectionPointForm() {
         )}
 
         <div>
-          <Label>Collection Type *</Label>
+          <Label>{t("admin.collection_point.collection_type")} *</Label>
           <Select
             value={collectionType}
             onValueChange={(v) => setCollectionType(v as CollectionPointCollectionType)}
@@ -941,7 +920,7 @@ export default function CollectionPointForm() {
             <SelectContent>
               {COLLECTION_TYPE_OPTIONS.map((option) => (
                 <SelectItem key={option.value} value={option.value}>
-                  {option.label}
+                  {t(option.labelKey)}
                 </SelectItem>
               ))}
             </SelectContent>
@@ -963,7 +942,7 @@ export default function CollectionPointForm() {
                   ? t("common.select_item_placeholder", { item: t("admin.nav.ward") })
                   : wardIds.length === 1
                     ? (wardOptions.find((w) => w.value === wardIds[0])?.label ?? wardIds[0])
-                    : `${wardIds.length} wards selected`}
+                    : t("admin.collection_point.wards_selected", { count: wardIds.length })}
               </span>
               <svg className="h-4 w-4 opacity-50 shrink-0 ml-2" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="m6 9 6 6 6-6"/></svg>
             </button>
@@ -971,23 +950,19 @@ export default function CollectionPointForm() {
               <div className="absolute z-50 mt-1 w-full rounded-md border bg-popover shadow-md">
                 <div className="max-h-60 overflow-y-auto p-1">
                   {wardOptions.length === 0 ? (
-                    <p className="px-2 py-1.5 text-sm text-muted-foreground">No wards found</p>
+                    <p className="px-2 py-1.5 text-sm text-muted-foreground">{t("common.no_items_found", { item: t("admin.nav.ward") })}</p>
                   ) : (
                     wardOptions.map((w) => {
                       const checked = wardIds.includes(w.value);
-                      const isDisabled = w.disabled === true;
                       return (
                         <label
                           key={w.value}
-                          className={`flex items-center gap-2 rounded px-2 py-1.5 text-sm ${isDisabled ? "cursor-not-allowed opacity-50" : "cursor-pointer hover:bg-accent"}`}
-                          title={isDisabled ? "Already assigned to another collection point" : undefined}
+                          className="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-sm hover:bg-accent"
                         >
                           <input
                             type="checkbox"
                             checked={checked}
-                            disabled={isDisabled}
                             onChange={() => {
-                              if (isDisabled) return;
                               setWardIds((prev) =>
                                 checked ? prev.filter((id) => id !== w.value) : [...prev, w.value]
                               );
@@ -995,7 +970,6 @@ export default function CollectionPointForm() {
                             className="h-4 w-4 rounded border-gray-300"
                           />
                           {w.label}
-                          {isDisabled && <span className="ml-auto text-xs text-muted-foreground">(assigned)</span>}
                         </label>
                       );
                     })
@@ -1008,7 +982,7 @@ export default function CollectionPointForm() {
                       onClick={() => setWardIds([])}
                       className="text-xs text-muted-foreground hover:text-foreground"
                     >
-                      Clear all
+                      {t("admin.collection_point.clear_all")}
                     </button>
                   </div>
                 )}
@@ -1039,7 +1013,7 @@ export default function CollectionPointForm() {
                 setCpName(e.target.value);
                 setFieldErrors((prev) => ({ ...prev, cp_name: "" }));
               }}
-              placeholder="CP 1"
+              placeholder={t("admin.collection_point.name_placeholder")}
               required
             />
             <FieldError message={fieldErrors.cp_name} />
@@ -1057,7 +1031,7 @@ export default function CollectionPointForm() {
                 setLatitude(e.target.value);
                 setFieldErrors((prev) => ({ ...prev, latitude: "" }));
               }}
-              placeholder="13.083000"
+              placeholder={t("admin.collection_point.latitude_placeholder")}
               required
             />
             <FieldError message={fieldErrors.latitude} />
@@ -1076,7 +1050,7 @@ export default function CollectionPointForm() {
                   setLongitude(e.target.value);
                   setFieldErrors((prev) => ({ ...prev, longitude: "" }));
                 }}
-                placeholder="80.271000"
+                placeholder={t("admin.collection_point.longitude_placeholder")}
                 required
               />
               <AutoDetectLocationButton
@@ -1110,8 +1084,8 @@ export default function CollectionPointForm() {
         {collectionType === "bin_collection" && <div className="md:col-span-2 space-y-3">
           <div className="flex items-center justify-between border-b pb-2">
             <div>
-              <h3 className="text-sm font-semibold text-gray-800">Bins at this Collection Point</h3>
-              <p className="text-xs text-gray-500">Each bin is linked to a specific waste type. QR code is auto-generated.</p>
+              <h3 className="text-sm font-semibold text-gray-800">{t("admin.collection_point.bins_heading")}</h3>
+              <p className="text-xs text-gray-500">{t("admin.collection_point.bins_hint")}</p>
             </div>
           </div>
 
@@ -1119,42 +1093,42 @@ export default function CollectionPointForm() {
           {existingBins.map((bin, idx) => (
             <div key={bin.unique_id} className={`grid grid-cols-1 gap-3 rounded-lg border p-3 md:grid-cols-[1fr_1fr_100px_120px_auto] ${binsToDelete.includes(bin.unique_id) ? "opacity-40 line-through" : ""}`}>
               <div>
-                <Label className="text-xs text-gray-500">Waste Type</Label>
+                <Label className="text-xs text-gray-500">{t("common.waste_type")}</Label>
                 <Select
                   value={bin.waste_type_id}
                   onValueChange={(v) => setExistingBins((prev) => prev.map((b, i) => i === idx ? { ...b, waste_type_id: v } : b))}
                   disabled={binsToDelete.includes(bin.unique_id)}
                 >
-                  <SelectTrigger className="w-full h-9 text-sm"><SelectValue placeholder="Waste Type" /></SelectTrigger>
+                  <SelectTrigger className="w-full h-9 text-sm"><SelectValue placeholder={t("common.waste_type")} /></SelectTrigger>
                   <SelectContent>
                     {wasteTypeOptions.map((wt) => <SelectItem key={wt.value} value={String(wt.value)}>{wt.label}</SelectItem>)}
                   </SelectContent>
                 </Select>
               </div>
               <div>
-                <Label className="text-xs text-gray-500">Bin Name</Label>
+                <Label className="text-xs text-gray-500">{t("admin.collection_point.bin_name")}</Label>
                 <Input value={bin.bin_name} onChange={(e) => setExistingBins((prev) => prev.map((b, i) => i === idx ? { ...b, bin_name: e.target.value } : b))} disabled={binsToDelete.includes(bin.unique_id)} className="h-9 text-sm" />
               </div>
               <div>
-                <Label className="text-xs text-gray-500">Capacity (L)</Label>
+                <Label className="text-xs text-gray-500">{t("common.capacity_liters")}</Label>
                 <Input type="number" min={1} value={bin.bin_capacity} onChange={(e) => setExistingBins((prev) => prev.map((b, i) => i === idx ? { ...b, bin_capacity: e.target.value } : b))} disabled={binsToDelete.includes(bin.unique_id)} className="h-9 text-sm" />
               </div>
               <div>
-                <Label className="text-xs text-gray-500">Type</Label>
+                <Label className="text-xs text-gray-500">{t("admin.collection_point.bin_size")}</Label>
                 <Select value={bin.bin_type} onValueChange={(v) => setExistingBins((prev) => prev.map((b, i) => i === idx ? { ...b, bin_type: v } : b))} disabled={binsToDelete.includes(bin.unique_id)}>
                   <SelectTrigger className="w-full h-9 text-sm"><SelectValue /></SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="small">Small</SelectItem>
-                    <SelectItem value="medium">Medium</SelectItem>
-                    <SelectItem value="large">Large</SelectItem>
+                    <SelectItem value="small">{t("admin.collection_point.size_small")}</SelectItem>
+                    <SelectItem value="medium">{t("admin.collection_point.size_medium")}</SelectItem>
+                    <SelectItem value="large">{t("admin.collection_point.size_large")}</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
               <div className="flex items-end">
                 {binsToDelete.includes(bin.unique_id) ? (
-                  <button type="button" className="rounded border px-3 py-1.5 text-xs text-blue-600" onClick={() => setBinsToDelete((prev) => prev.filter((uid) => uid !== bin.unique_id))}>Undo</button>
+                  <button type="button" className="rounded border px-3 py-1.5 text-xs text-blue-600" onClick={() => setBinsToDelete((prev) => prev.filter((uid) => uid !== bin.unique_id))}>{t("admin.collection_point.undo")}</button>
                 ) : (
-                  <button type="button" className="rounded border px-3 py-1.5 text-xs text-red-600" onClick={() => setBinsToDelete((prev) => [...prev, bin.unique_id])}>Remove</button>
+                  <button type="button" className="rounded border px-3 py-1.5 text-xs text-red-600" onClick={() => setBinsToDelete((prev) => [...prev, bin.unique_id])}>{t("common.remove")}</button>
                 )}
               </div>
             </div>
@@ -1164,35 +1138,35 @@ export default function CollectionPointForm() {
           {newBins.map((bin, idx) => (
             <div key={idx} className="grid grid-cols-1 gap-3 rounded-lg border border-dashed border-blue-300 bg-blue-50/40 p-3 md:grid-cols-[1fr_1fr_100px_120px_auto]">
               <div>
-                <Label className="text-xs text-gray-500">Waste Type *</Label>
+                <Label className="text-xs text-gray-500">{t("common.waste_type")} *</Label>
                 <Select value={bin.waste_type_id} onValueChange={(v) => setNewBins((prev) => prev.map((b, i) => i === idx ? { ...b, waste_type_id: v } : b))}>
-                  <SelectTrigger className="w-full h-9 text-sm"><SelectValue placeholder="Select waste type" /></SelectTrigger>
+                  <SelectTrigger className="w-full h-9 text-sm"><SelectValue placeholder={t("common.select_item_placeholder", { item: t("common.waste_type") })} /></SelectTrigger>
                   <SelectContent>
                     {wasteTypeOptions.map((wt) => <SelectItem key={wt.value} value={String(wt.value)}>{wt.label}</SelectItem>)}
                   </SelectContent>
                 </Select>
               </div>
               <div>
-                <Label className="text-xs text-gray-500">Bin Name *</Label>
-                <Input placeholder="e.g. Bin 1" value={bin.bin_name} onChange={(e) => setNewBins((prev) => prev.map((b, i) => i === idx ? { ...b, bin_name: e.target.value } : b))} className="h-9 text-sm" />
+                <Label className="text-xs text-gray-500">{t("admin.collection_point.bin_name")} *</Label>
+                <Input placeholder={t("admin.collection_point.bin_name_placeholder")} value={bin.bin_name} onChange={(e) => setNewBins((prev) => prev.map((b, i) => i === idx ? { ...b, bin_name: e.target.value } : b))} className="h-9 text-sm" />
               </div>
               <div>
-                <Label className="text-xs text-gray-500">Capacity (L)</Label>
+                <Label className="text-xs text-gray-500">{t("common.capacity_liters")}</Label>
                 <Input type="number" min={1} value={bin.bin_capacity} onChange={(e) => setNewBins((prev) => prev.map((b, i) => i === idx ? { ...b, bin_capacity: e.target.value } : b))} className="h-9 text-sm" />
               </div>
               <div>
-                <Label className="text-xs text-gray-500">Type</Label>
+                <Label className="text-xs text-gray-500">{t("admin.collection_point.bin_size")}</Label>
                 <Select value={bin.bin_type} onValueChange={(v) => setNewBins((prev) => prev.map((b, i) => i === idx ? { ...b, bin_type: v } : b))}>
                   <SelectTrigger className="w-full h-9 text-sm"><SelectValue /></SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="small">Small</SelectItem>
-                    <SelectItem value="medium">Medium</SelectItem>
-                    <SelectItem value="large">Large</SelectItem>
+                    <SelectItem value="small">{t("admin.collection_point.size_small")}</SelectItem>
+                    <SelectItem value="medium">{t("admin.collection_point.size_medium")}</SelectItem>
+                    <SelectItem value="large">{t("admin.collection_point.size_large")}</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
               <div className="flex items-end">
-                <button type="button" className="rounded border px-3 py-1.5 text-xs text-red-500 disabled:opacity-30" disabled={newBins.length === 1} onClick={() => setNewBins((prev) => prev.filter((_, i) => i !== idx))}>Remove</button>
+                <button type="button" className="rounded border px-3 py-1.5 text-xs text-red-500 disabled:opacity-30" disabled={newBins.length === 1} onClick={() => setNewBins((prev) => prev.filter((_, i) => i !== idx))}>{t("common.remove")}</button>
               </div>
             </div>
           ))}
@@ -1202,13 +1176,21 @@ export default function CollectionPointForm() {
             onClick={() => setNewBins((prev) => [...prev, emptyBinRow()])}
             className="flex items-center gap-1.5 rounded-lg border border-dashed border-gray-400 px-4 py-2 text-sm text-gray-600 hover:border-blue-400 hover:text-blue-600"
           >
-            <span className="text-lg leading-none">+</span> Add Bin
+            <span className="text-lg leading-none">+</span> {t("admin.collection_point.add_bin")}
           </button>
         </div>}
         {/* ── END BINS SECTION ─────────────────────────────────────────────── */}
 
-        <div className="md:col-span-2 flex justify-end gap-3">
-          <Button type="submit" disabled={isSubmitting}>
+        </FormSection>
+        {/* Sticky on phones (and pinned in the sheet) so Save is always reachable */}
+        <div className="sticky bottom-0 z-10 -mx-4 flex flex-col-reverse gap-2 border-t border-gray-100 bg-white/95 px-4 py-3 backdrop-blur sm:static sm:mx-0 sm:flex-row sm:justify-end sm:border-0 sm:bg-transparent sm:px-0 sm:py-0 dark:border-white/10 dark:bg-transparent [&>*]:w-full sm:[&>*]:w-auto">
+          <Button type="button" variant="outline" className="rounded-lg" onClick={() => drawerForm.cancel({ companyUniqueId, projectId })}>
+            {t("common.cancel")}
+          </Button>
+          <Button type="submit" disabled={isSubmitting} className="rounded-lg">
+            {isSubmitting ? (
+              <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white" aria-hidden />
+            ) : null}
             {isSubmitting
               ? isEdit
                 ? t("common.updating")
@@ -1217,11 +1199,25 @@ export default function CollectionPointForm() {
                 ? t("common.update")
                 : t("common.save")}
           </Button>
-          <Button type="button" variant="destructive" onClick={() => navigate(ENC_LIST_PATH, { state: { companyUniqueId, projectId } })}>
-            {t("common.cancel")}
-          </Button>
         </div>
       </form>
-    </ComponentCard>
   );
+
+  if (drawerForm.isDrawer) {
+    return (
+      <FormDrawer
+        open={drawerForm.open}
+        onOpenChange={(next) => {
+          if (!next) drawerForm.cancel();
+        }}
+        title={title}
+        description={t("admin.collection_point.drawer_desc", "Location, coordinates and bins for this collection point; required fields are marked *.")}
+        width="full"
+      >
+        {formBody}
+      </FormDrawer>
+    );
+  }
+
+  return <ComponentCard title={title}>{formBody}</ComponentCard>;
 }

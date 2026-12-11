@@ -76,7 +76,7 @@ export function Combobox({
           <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
         </Button>
       </PopoverTrigger>
-      <PopoverContent className={cn("w-[--radix-popover-trigger-width] p-0", className)}>
+      <PopoverContent className={cn("w-[var(--radix-popover-trigger-width)] min-w-[8rem] p-0", className)}>
         <Command
           filter={(itemValue, search) => {
             const option = options.find((o) => o.value === itemValue);

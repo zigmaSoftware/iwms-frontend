@@ -5,8 +5,6 @@ import { useNavigate, useParams } from "react-router-dom";
 import Swal from "@/lib/notify";
 import ComponentCard from "@/components/common/ComponentCard";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Button } from "@/components/ui/button";
 import {
   Select,
   SelectContent,
@@ -24,7 +22,9 @@ import type { ContinentEditorProps } from "./types";
 import { continentSchema } from "@/schemas/superadmin/commonMasters/continent.schema";
 import { requireWhenVisible } from "@/schemas/shared/visibility";
 import { parseWithSchema, type FieldErrors } from "@/schemas/shared/parseFormErrors";
-import { FieldError } from "@/components/form/FieldError";
+import { FormDrawer, FormSection, ValidatedField } from "@/components/common/kit";
+import { Button } from "@/components/ui/button";
+import { Check } from "lucide-react";
 
 const { encMasters, encContinents } = getEncryptedRoute();
 
@@ -62,19 +62,29 @@ const extractErrorMessage = (error: unknown, fallback: string) => {
   return fallback;
 };
 
+type ContinentEditorShellProps = ContinentEditorProps & {
+  variant: "page" | "drawer";
+  open: boolean;
+  title: string;
+};
+
 function ContinentEditor({
   initialPayload,
   isEdit,
   isSubmitting,
   onCancel,
   onSubmit,
-}: ContinentEditorProps) {
+  variant,
+  open,
+  title,
+}: ContinentEditorShellProps) {
   const { t } = useTranslation();
   const { showField, filterPayload } =
     useFieldVisibility("masters", "continents", CONTINENT_FIELDS);
   const [name, setName] = useState(initialPayload.name);
   const [isActive, setIsActive] = useState(initialPayload.is_active);
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
+  const [submitAttempts, setSubmitAttempts] = useState(0);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -88,6 +98,7 @@ function ContinentEditor({
     const validation = parseWithSchema(schema, fieldValues);
     if (!validation.success) {
       setFieldErrors(validation.errors);
+      setSubmitAttempts((count) => count + 1);
       Swal.fire({
         icon: "warning",
         title: t("common.warning"),
@@ -106,78 +117,135 @@ function ContinentEditor({
     await onSubmit(filterPayload(rawPayload) as ContinentPayload);
   };
 
+  const sections = (
+    <FormSection
+      index={1}
+      title={t("admin.continent_form.section_details", "Continent details")}
+      description={t("admin.continent_form.section_details_desc", "Name and status")}
+      columns={2}
+      hasError={Boolean(fieldErrors.name)}
+    >
+      {showField("name") && (
+        <ValidatedField
+          label={t("common.item_name", { item: t("admin.nav.continent") })}
+          htmlFor="continentName"
+          required
+          error={fieldErrors.name || undefined}
+          valid={!fieldErrors.name && name.trim().length > 0}
+          shakeSignal={submitAttempts}
+        >
+          <Input
+            id="continentName"
+            type="text"
+            value={name}
+            onChange={(e) => {
+              setName(e.target.value);
+              setFieldErrors((prev) => ({ ...prev, name: "" }));
+            }}
+            placeholder={t("common.enter_item_name", {
+              item: t("admin.nav.continent"),
+            })}
+            className="input-validate w-full"
+            disabled={isSubmitting}
+            required
+          />
+        </ValidatedField>
+      )}
+
+      {showField("is_active") && (
+        <ValidatedField label={t("common.status")} htmlFor="isActive" required>
+          <Select
+            value={isActive ? "true" : "false"}
+            onValueChange={(value) => setIsActive(value === "true")}
+            disabled={isSubmitting}
+          >
+            <SelectTrigger className="input-validate w-full" id="isActive">
+              <SelectValue placeholder={t("common.select_status")} />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="true">{t("common.active")}</SelectItem>
+              <SelectItem value="false">{t("common.inactive")}</SelectItem>
+            </SelectContent>
+          </Select>
+        </ValidatedField>
+      )}
+    </FormSection>
+  );
+
+  const actions = (
+    <>
+      <Button type="button" variant="outline" onClick={onCancel} className="rounded-lg">
+        {t("common.cancel")}
+      </Button>
+      <Button type="submit" disabled={isSubmitting} className="rounded-lg">
+        {isSubmitting ? (
+          <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white" aria-hidden />
+        ) : (
+          <Check className="h-4 w-4" aria-hidden />
+        )}
+        {isSubmitting
+          ? isEdit
+            ? t("common.updating")
+            : t("common.saving")
+          : isEdit
+            ? t("common.update")
+            : t("common.save")}
+      </Button>
+    </>
+  );
+
+  if (variant === "drawer") {
+    return (
+      <FormDrawer
+        open={open}
+        onOpenChange={(next) => {
+          if (!next) onCancel();
+        }}
+        title={title}
+        description={t("admin.continent_form.drawer_desc", "Required fields are marked *.")}
+        width="md"
+        onSubmit={(e) => void handleSubmit(e)}
+        footer={actions}
+      >
+        {sections}
+      </FormDrawer>
+    );
+  }
+
   return (
-    <form onSubmit={handleSubmit} noValidate>
-      <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
-        {showField("name") && (
-          <div>
-            <Label htmlFor="continentName">
-              {t("common.item_name", { item: t("admin.nav.continent") })}{" "}
-              <span className="text-red-500">*</span>
-            </Label>
-            <Input
-              id="continentName"
-              type="text"
-              value={name}
-              onChange={(e) => {
-                setName(e.target.value);
-                setFieldErrors((prev) => ({ ...prev, name: "" }));
-              }}
-              placeholder={t("common.enter_item_name", {
-                item: t("admin.nav.continent"),
-              })}
-              className="input-validate w-full"
-              disabled={isSubmitting}
-              required
-            />
-            <FieldError message={fieldErrors.name} />
-          </div>
-        )}
-
-        {showField("is_active") && (
-          <div>
-            <Label htmlFor="isActive">
-              {t("common.status")} <span className="text-red-500">*</span>
-            </Label>
-            <Select
-              value={isActive ? "true" : "false"}
-              onValueChange={(value) => setIsActive(value === "true")}
-              disabled={isSubmitting}
-            >
-              <SelectTrigger className="input-validate w-full" id="isActive">
-                <SelectValue placeholder={t("common.select_status")} />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="true">{t("common.active")}</SelectItem>
-                <SelectItem value="false">{t("common.inactive")}</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-        )}
-      </div>
-
-      <div className="mt-6 flex justify-end gap-3">
-        <Button type="submit" disabled={isSubmitting}>
-          {isSubmitting
-            ? isEdit
-              ? t("common.updating")
-              : t("common.saving")
-            : isEdit
-              ? t("common.update")
-              : t("common.save")}
-        </Button>
-        <Button type="button" variant="destructive" onClick={onCancel}>
-          {t("common.cancel")}
-        </Button>
-      </div>
-    </form>
+    <ComponentCard title={title}>
+      <form onSubmit={handleSubmit} noValidate>
+        {sections}
+        {/* Sticky on phones so Save is always reachable */}
+        <div className="sticky bottom-0 z-10 -mx-4 mt-5 flex flex-col-reverse gap-2 border-t border-gray-100 bg-white/95 px-4 py-3 backdrop-blur sm:static sm:mx-0 sm:flex-row sm:justify-end sm:border-0 sm:bg-transparent sm:px-0 sm:py-0 dark:border-white/10 dark:bg-transparent [&>*]:w-full sm:[&>*]:w-auto">
+          {actions}
+        </div>
+      </form>
+    </ComponentCard>
   );
 }
 
-function ContinentForm() {
+export type ContinentFormProps = {
+  /** "page" (default) = routed /new and /:id/edit; "drawer" = slide-over from the list. */
+  variant?: "page" | "drawer";
+  open?: boolean;
+  recordId?: string | null;
+  onCancel?: () => void;
+  onSaved?: () => void;
+};
+
+function ContinentForm({
+  variant = "page",
+  open = true,
+  recordId,
+  onCancel,
+  onSaved,
+}: ContinentFormProps = {}) {
+  const isDrawer = variant === "drawer";
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const { id } = useParams();
+  const params = useParams();
+  const id = isDrawer ? (recordId ?? undefined) : params.id;
   const isEdit = Boolean(id);
   const { applyCompanyProjectFromRecord } = useCompanyProjectSelection({
     isEdit,
@@ -210,6 +278,11 @@ function ContinentForm() {
     return () => { cancelled = true; };
   }, [id, isEdit]);
 
+  const closeForm = () => {
+    if (onCancel) onCancel();
+    else navigate(ENC_LIST_PATH);
+  };
+
   const submitContinent = async (payload: ContinentPayload) => {
     setIsSubmitting(true);
     try {
@@ -231,7 +304,8 @@ function ContinentForm() {
         });
       }
 
-      navigate(ENC_LIST_PATH);
+      if (onSaved) onSaved();
+      else navigate(ENC_LIST_PATH);
     } catch (error) {
       Swal.fire({
         icon: "error",
@@ -244,6 +318,13 @@ function ContinentForm() {
   };
 
   if (isEdit && loadingRecord && !recordData) {
+    if (isDrawer) {
+      return (
+        <FormDrawer open={open} onOpenChange={(next) => { if (!next) closeForm(); }} title={title} width="md">
+          <div className="p-2 text-sm text-gray-500">{t("common.loading")}</div>
+        </FormDrawer>
+      );
+    }
     return (
       <ComponentCard title={title}>
         <div className="p-6 text-sm text-gray-500">{t("common.loading")}</div>
@@ -266,16 +347,17 @@ function ContinentForm() {
     : "new-continent";
 
   return (
-    <ComponentCard title={title}>
-      <ContinentEditor
-        key={formKey}
-        initialPayload={initialPayload}
-        isEdit={isEdit}
-        isSubmitting={isSubmitting}
-        onCancel={() => navigate(ENC_LIST_PATH)}
-        onSubmit={submitContinent}
-      />
-    </ComponentCard>
+    <ContinentEditor
+      key={formKey}
+      initialPayload={initialPayload}
+      isEdit={isEdit}
+      isSubmitting={isSubmitting}
+      onCancel={closeForm}
+      onSubmit={submitContinent}
+      variant={variant}
+      open={open}
+      title={title}
+    />
   );
 }
 

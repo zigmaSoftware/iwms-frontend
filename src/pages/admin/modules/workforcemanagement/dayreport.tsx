@@ -3,7 +3,6 @@ import { useProjectSelector } from "@/contexts/ProjectSelectorContext";
 import { ProjectSelectorBar } from "@/components/common/ProjectSelectorBar";
 import { useNavigate } from "react-router-dom";
 
-import { DataTable } from "@/components/common/SafeDataTable";
 import { FilterBar } from "@/components/common/FilterBar";
 import { FilterSection, type ActiveFilterChip } from "@/components/common/ListToolbar";
 import { useDraftFilter } from "@/components/filters/useDraftFilter";
@@ -13,9 +12,10 @@ import {
   type FilterPart,
 } from "@/components/filters/useOptionFilter";
 import { FilterMatchMode } from "primereact/api";
-import { Button } from "primereact/button";
+import { ArrowLeft, Droplets, Leaf, Scale, Truck } from "lucide-react";
+import { ExportSlot, PageHeader, StatCard, StatGrid,  ExpandableDataTable } from "@/components/common/kit";
 
-import "primereact/resources/themes/lara-light-cyan/theme.css";
+import "primereact/resources/themes/lara-light-indigo/theme.css";
 import "primereact/resources/primereact.min.css";
 import "primeicons/primeicons.css";
 
@@ -69,27 +69,27 @@ export default function DayReport() {
   const dateFilter: FilterPart = {
     field: (
       <FilterSection label="Date range">
+        {/* Inputs are not nested in <label>: the inline filter row hides
+            labels, so each input carries its own accessible name. */}
         <div className="grid grid-cols-2 gap-2">
-          <label className="text-xs text-gray-500">
-            {t("admin.workforce_management.day_report.filters.from")}
-            <input
-              type="date"
-              value={dateRange.draft.from}
-              max={dateRange.draft.to || undefined}
-              onChange={(e) => dateRange.setField("from", e.target.value)}
-              className="mt-1 h-10 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground"
-            />
-          </label>
-          <label className="text-xs text-gray-500">
-            {t("admin.workforce_management.day_report.filters.to")}
-            <input
-              type="date"
-              value={dateRange.draft.to}
-              min={dateRange.draft.from || undefined}
-              onChange={(e) => dateRange.setField("to", e.target.value)}
-              className="mt-1 h-10 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground"
-            />
-          </label>
+          <input
+            type="date"
+            aria-label={t("admin.workforce_management.day_report.filters.from")}
+            title={t("admin.workforce_management.day_report.filters.from")}
+            value={dateRange.draft.from}
+            max={dateRange.draft.to || undefined}
+            onChange={(e) => dateRange.setField("from", e.target.value)}
+            className="h-9 w-full rounded-lg border border-input bg-background px-3 text-[13px] text-foreground"
+          />
+          <input
+            type="date"
+            aria-label={t("admin.workforce_management.day_report.filters.to")}
+            title={t("admin.workforce_management.day_report.filters.to")}
+            value={dateRange.draft.to}
+            min={dateRange.draft.from || undefined}
+            onChange={(e) => dateRange.setField("to", e.target.value)}
+            className="h-9 w-full rounded-lg border border-input bg-background px-3 text-[13px] text-foreground"
+          />
         </div>
       </FilterSection>
     ),
@@ -209,20 +209,26 @@ export default function DayReport() {
     [filters, vehicleRows],
   );
 
+  const [exportSlot, setExportSlot] = useState<HTMLDivElement | null>(null);
+
+  const backButton = (
+    <button
+      type="button"
+      onClick={() => navigate(-1)}
+      className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border border-border bg-card px-3.5 text-[13px] font-semibold text-gray-700 transition-colors hover:bg-gray-50 dark:text-gray-200 dark:hover:bg-white/5"
+    >
+      <ArrowLeft className="h-4 w-4" aria-hidden />
+      {t("common.back")}
+    </button>
+  );
+
   // ---------- UI ----------
   if (!contextLoading && !API_BASE) {
     return (
       <>
         <ProjectSelectorBar />
         <div className="p-3">
-          <div className="flex justify-end mb-4">
-            <Button
-              icon="pi pi-arrow-left"
-              label={t("common.back")}
-              severity="success"
-              onClick={() => navigate(-1)}
-            />
-          </div>
+          <div className="mb-4 flex justify-end">{backButton}</div>
           <div className="flex flex-col items-center justify-center py-20 text-gray-400">
             <p className="text-base font-medium">{t("admin.workforce_management.day_report.error_no_api")}</p>
             <p className="text-sm mt-1">Set a Day-wise Weighment API URL in the project settings to enable this report.</p>
@@ -232,50 +238,46 @@ export default function DayReport() {
     );
   }
 
+  const scopeHint = vehicleFilter.value ? vehicleFilter.value : `${fromDate} – ${toDate}`;
+
   return (
     <>
       <ProjectSelectorBar />
-      <div className="p-3">
-        <div className="flex justify-between items-center mb-4">
-          <div>
-            <h1 className="text-2xl font-bold">
-              {t("admin.workforce_management.day_report.title")}
-            </h1>
-            <p className="text-sm text-gray-500">
-              {t("admin.workforce_management.day_report.subtitle")}
-            </p>
-          </div>
+      <div className="p-3 sm:p-4">
+        <PageHeader
+          title={t("admin.workforce_management.day_report.title")}
+          subtitle={t("admin.workforce_management.day_report.subtitle")}
+          actions={
+            <>
+              <ExportSlot slotRef={setExportSlot} />
+              {backButton}
+            </>
+          }
+        />
 
-          <Button
-            icon="pi pi-arrow-left"
-            label={t("common.back")}
-            severity="success"
-            onClick={() => navigate(-1)}
-          />
-        </div>
-
-        {error && <p className="text-red-600 mb-3">{t(error)}</p>}
-
-        {vehicleFilter.value && (
-          <div className="mb-3 flex flex-wrap items-center gap-x-6 gap-y-1 rounded-lg border border-green-200 bg-green-50 px-4 py-2 text-sm text-gray-700 dark:border-green-900 dark:bg-green-950 dark:text-gray-200">
-            <span className="font-semibold">
-              <i className="pi pi-truck mr-2" />
-              {vehicleFilter.value}
-            </span>
-            <span>Trips: {vehicleTotals.trips.toLocaleString()}</span>
-            <span>Net Wt: {vehicleTotals.net.toLocaleString()}</span>
-            <span>Dry: {vehicleTotals.dry.toLocaleString()}</span>
-            <span>Wet: {vehicleTotals.wet.toLocaleString()}</span>
-            <span>Mix: {vehicleTotals.mix.toLocaleString()}</span>
+        {error && (
+          <div role="alert" className="mb-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[13px] text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-400">
+            {t(error)}
           </div>
         )}
 
-        <DataTable
+        <StatGrid>
+          <StatCard index={0} icon={Truck} tone="primary" label="Trips" value={vehicleTotals.trips} loading={loading && rows.length === 0} trend={scopeHint} />
+          <StatCard index={1} icon={Scale} tone="secondary" label="Net weight" value={vehicleTotals.net} loading={loading && rows.length === 0} trend={scopeHint} />
+          <StatCard index={2} icon={Leaf} tone="blue" label="Dry" value={vehicleTotals.dry} loading={loading && rows.length === 0} trend={`Mixed ${vehicleTotals.mix.toLocaleString()}`} />
+          <StatCard index={3} icon={Droplets} tone="amber" label="Wet" value={vehicleTotals.wet} loading={loading && rows.length === 0} trend={scopeHint} />
+        </StatGrid>
+
+        <ExpandableDataTable
+          dataKey="Ticket_No"
+          documentsSlot={exportSlot}
+          onRefresh={() => fetchData()}
           value={vehicleRows}
           exportRows={exportRows}
           paginator
           rows={10}
           rowsPerPageOptions={[5, 10, 25, 50]}
+          paginatorTemplate="CurrentPageReport RowsPerPageDropdown FirstPageLink PrevPageLink PageLinks NextPageLink LastPageLink"
           filters={filters}
           header={renderHeader()}
           filterPanel={combineFilters(dateFilter, vehicleFilter)}
@@ -288,7 +290,7 @@ export default function DayReport() {
           fitWidth
         >
           {dayTicketColumns()}
-        </DataTable>
+        </ExpandableDataTable>
       </div>
     </>
   );

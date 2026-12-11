@@ -1,31 +1,6 @@
-// Formatting, date ranges and styling shared by the Admin and Superadmin
-// dashboards. Components live in shared.tsx (react-refresh needs component
-// files to export only components).
+// Formatting and date ranges shared by the Admin, Superadmin and Vehicle
+// Status dashboards.
 
-import type { ReactNode } from "react";
-
-/* ---------- Look ---------- */
-
-export const PALETTE = [
-  "#1f9d47",
-  "#2f72c9",
-  "#d99a06",
-  "#ef5a1c",
-  "#d63b3b",
-  "#7a5bd1",
-  "#0f9488",
-  "#9ca3af",
-];
-
-export const panelClass =
-  "rounded-xl border border-[#dfe8e2] bg-white p-4 shadow-sm dark:border-[#26352b] dark:bg-[#17221b]";
-// shadcn input / select-trigger look.
-export const inputClass =
-  "h-10 rounded-md border border-input bg-background px-3 py-2 text-sm shadow-xs transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 disabled:cursor-not-allowed disabled:opacity-50";
-export const triggerClass = `${inputClass} inline-flex items-center gap-2 hover:bg-accent/50`;
-export const mutedClass = "text-[#66756b] dark:text-[#9aaba0]";
-
-export type Tone = "ok" | "info" | "warn" | "bad" | "neutral";
 
 /* ---------- Formatting ---------- */
 
@@ -189,15 +164,3 @@ export const rangeParams = (range: DateRange): Record<string, string> =>
   range.from === range.to
     ? { date: range.from }
     : { from_date: range.from, to_date: range.to };
-
-export type Column<T> = {
-  key: string;
-  header: string;
-  value: (row: T) => string | number | boolean | null | undefined;
-  render?: (row: T) => ReactNode;
-  align?: "left" | "right";
-  /** In the CSV export only; the detail is already folded into another
-   * column on screen (keeps tables narrow enough not to scroll). */
-  exportOnly?: boolean;
-};
-

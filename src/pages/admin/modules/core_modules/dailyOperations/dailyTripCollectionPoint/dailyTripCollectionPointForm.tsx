@@ -6,7 +6,6 @@ import { useLocation, useNavigate, useParams } from "react-router-dom";
 import Swal from "@/lib/notify";
 import { useTranslation } from "react-i18next";
 import ComponentCard from "@/components/common/ComponentCard";
-import Label from "@/components/form/Label";
 import Select from "@/components/form/Select";
 import { Input } from "@/components/ui/input";
 import { dailyTripAssignmentApi, dailyTripCollectionPointApi, binApi, staffCreationApi } from "@/helpers/admin";
@@ -15,8 +14,10 @@ import { getEncryptedRoute } from "@/utils/routeCache";
 import { useCollectionPointLocationOptions } from "@/hooks/useCollectionPointLocationOptions";
 import { dailyTripCollectionPointSchema } from "@/schemas/core_modules/dailyOperations/dailyTripCollectionPoint.schema";
 import { parseWithSchema, type FieldErrors } from "@/schemas/shared/parseFormErrors";
-import { FieldError } from "@/components/form/FieldError";
 import { FormSelect } from "@/components/common/FormSelect";
+import { Button } from "@/components/ui/button";
+import { FormDrawer, FormSection, ValidatedField } from "@/components/common/kit";
+import { Check } from "lucide-react";
 
 
 const STATUS_OPTIONS: SelectOption[] = [
@@ -100,12 +101,46 @@ const extractError = (error: unknown): string | null => {
   return typeof first === "string" ? first : null;
 };
 
-export default function DailyTripCollectionPointForm() {
+export type DailyTripCollectionPointFormProps = {
+  /** "page" (default) = the routed new/edit screens; "drawer" = the
+   *  slide-over opened from the list. */
+  variant?: "page" | "drawer";
+  /** Drawer only: whether the panel is open (stays mounted for the close animation). */
+  open?: boolean;
+  /** Drawer only: the record to edit; omit to add a new one. */
+  recordId?: string | null;
+  /** Drawer only: company/project the list is currently filtered to. */
+  initialCompanyId?: string | null;
+  initialProjectId?: string | null;
+  /** Drawer only: close without saving. */
+  onCancel?: () => void;
+  /** Drawer only: called after a successful create/update. */
+  onSaved?: () => void;
+};
+
+export default function DailyTripCollectionPointForm({
+  variant = "page",
+  open = true,
+  recordId,
+  initialCompanyId,
+  initialProjectId,
+  onCancel,
+  onSaved,
+}: DailyTripCollectionPointFormProps = {}) {
+  const isDrawer = variant === "drawer";
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const { id } = useParams<{ id?: string }>();
+  const params = useParams<{ id?: string }>();
+  const id = isDrawer ? (recordId ?? undefined) : params.id;
   const location = useLocation();
-  const routeState = location.state as { companyUniqueId?: string; projectId?: string } | null;
+  const pageRouteState = location.state as { companyUniqueId?: string; projectId?: string } | null;
+  const routeState = useMemo(
+    () =>
+      isDrawer
+        ? { companyUniqueId: initialCompanyId ?? undefined, projectId: initialProjectId ?? undefined }
+        : pageRouteState,
+    [isDrawer, initialCompanyId, initialProjectId, pageRouteState],
+  );
   const isEdit = Boolean(id);
 
   const {
@@ -144,6 +179,7 @@ export default function DailyTripCollectionPointForm() {
   const [loading, setLoading] = useState(false);
   const [fetching, setFetching] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
+  const [submitAttempts, setSubmitAttempts] = useState(0);
   const [record, setRecord] = useState<DailyTripCollectionPointRecord | null>(null);
   // Pending IDs — flushed once their option list is ready (Radix re-sync pattern)
   const [pendingProjectCandidates, setPendingProjectCandidates] = useState<{
@@ -327,6 +363,7 @@ export default function DailyTripCollectionPointForm() {
     });
     if (!validation.success) {
       setFieldErrors(validation.errors);
+      setSubmitAttempts((count) => count + 1);
       Swal.fire(t("common.warning"), t("common.missing_fields"), "warning");
       return;
     }
@@ -367,7 +404,8 @@ export default function DailyTripCollectionPointForm() {
         await dailyTripCollectionPointApi.create(payload);
         Swal.fire(t("common.success"), t("common.added_success"), "success");
       }
-      navigate(LIST_PATH, { state: { companyUniqueId, projectId } });
+      if (onSaved) onSaved();
+      else navigate(LIST_PATH, { state: { companyUniqueId, projectId } });
     } catch (error: unknown) {
       Swal.fire(t("common.save_failed"), extractError(error) ?? t("common.save_failed_desc"), "error");
     } finally {
@@ -375,206 +413,264 @@ export default function DailyTripCollectionPointForm() {
     }
   };
 
+  const closeForm = () => {
+    if (onCancel) onCancel();
+    else navigate(LIST_PATH, { state: { companyUniqueId, projectId } });
+  };
+
+  const isSkippedOrMissed = status === "Skipped" || status === "Missed";
+  const tripSectionHasError = Boolean(
+    fieldErrors.tripAssignmentId || fieldErrors.collectionPointId || fieldErrors.binId,
+  );
+
+  const sections = (
+    <div className="space-y-3 sm:space-y-4">
+      <FormSection
+        index={1}
+        title={t("admin.daily_trip_collection_point.section_organisation", "Organisation")}
+        description={t("admin.daily_trip_collection_point.section_organisation_desc", "Company and project this stop belongs to.")}
+        columns={2}
+      >
+        <ValidatedField label={t("admin.nav.company")}>
+          <FormSelect
+            value={companyUniqueId}
+            onChange={(v) => onCompanyChange(v)}
+            options={companies}
+            disabled={Boolean(loggedInCompanyUniqueId) || (!isSuperAdmin && !loggedInCompanyUniqueId) || companies.length === 0}
+            placeholder={t("common.select_item_placeholder", { item: t("admin.nav.company") })}
+          />
+        </ValidatedField>
+
+        <ValidatedField label={t("admin.nav.project")}>
+          <FormSelect
+            value={projectId}
+            onChange={(v) => setProjectId(v)}
+            options={projects}
+            disabled={!companyUniqueId || projects.length === 0}
+            placeholder={companyUniqueId ? t("common.select_item_placeholder", { item: t("admin.nav.project") }) : "Select a company first"}
+          />
+        </ValidatedField>
+      </FormSection>
+
+      <FormSection
+        index={2}
+        title={t("admin.daily_trip_collection_point.section_stop", "Trip & stop")}
+        description={t("admin.daily_trip_collection_point.section_stop_desc", "The trip, the collection point and the bin to collect.")}
+        columns={2}
+        hasError={tripSectionHasError}
+      >
+        <ValidatedField
+          label="Trip Assignment"
+          required
+          full
+          error={fieldErrors.tripAssignmentId || undefined}
+          shakeSignal={submitAttempts}
+        >
+          <Select
+            value={tripAssignmentId}
+            onChange={(value) => {
+              setTripAssignmentId(value);
+              setFieldErrors((prev) => ({ ...prev, tripAssignmentId: "" }));
+            }}
+            options={assignmentOptions}
+            placeholder="Select trip assignment"
+            disabled={fetching || !projectId}
+          />
+        </ValidatedField>
+
+        <ValidatedField label="Zone">
+          <Select value={locationOptions.zoneId} onChange={locationOptions.setZoneId} options={locationOptions.zones} placeholder="Select zone" />
+        </ValidatedField>
+
+        <ValidatedField label="Ward">
+          <Select value={locationOptions.wardId} onChange={locationOptions.setWardId} options={locationOptions.wards} placeholder="Select ward" disabled={!locationOptions.zoneId} />
+        </ValidatedField>
+
+        <ValidatedField label="Panchayat">
+          <Select value={locationOptions.panchayatId} onChange={locationOptions.setPanchayatId} options={locationOptions.panchayats} placeholder="Select panchayat (rural)" />
+        </ValidatedField>
+
+        <ValidatedField
+          label="Collection Point"
+          required
+          error={fieldErrors.collectionPointId || undefined}
+          shakeSignal={submitAttempts}
+        >
+          <Select
+            value={collectionPointId}
+            onChange={(value) => {
+              setCollectionPointId(value);
+              setBinId("");
+              setFieldErrors((prev) => ({ ...prev, collectionPointId: "" }));
+            }}
+            options={collectionPointOptions}
+            placeholder="Select collection point"
+            disabled={fetching || locationOptions.loading || !projectId}
+          />
+        </ValidatedField>
+
+        <ValidatedField
+          label="Bin"
+          required
+          error={fieldErrors.binId || undefined}
+          shakeSignal={submitAttempts}
+        >
+          <Select
+            value={binId}
+            onChange={(value) => {
+              setBinId(value);
+              setFieldErrors((prev) => ({ ...prev, binId: "" }));
+            }}
+            options={binOptions}
+            placeholder="Select bin"
+            disabled={fetching || !collectionPointId}
+          />
+        </ValidatedField>
+
+        <ValidatedField label="Sequence">
+          <Input type="number" min={1} value={sequence} onChange={(event) => setSequence(event.target.value)} />
+        </ValidatedField>
+      </FormSection>
+
+      <FormSection
+        index={3}
+        title={t("admin.daily_trip_collection_point.section_collection", "Collection status")}
+        description={t("admin.daily_trip_collection_point.section_collection_desc", "Whether the bin was collected, when, by whom and how much.")}
+        columns={2}
+      >
+        <ValidatedField label="Collected">
+          <Select
+            value={isCollected ? "true" : "false"}
+            onChange={(value) => {
+              const next = value === "true";
+              setIsCollected(next);
+              if (next && status === "Pending") setStatus("Collected");
+            }}
+            options={BOOL_OPTIONS}
+            placeholder="Collected?"
+          />
+        </ValidatedField>
+
+        <ValidatedField label="Status">
+          <Select
+            value={status}
+            onChange={(value) => {
+              setStatus(value);
+              if (value !== "Skipped" && value !== "Missed") setStatusReason("");
+            }}
+            options={STATUS_OPTIONS}
+            placeholder="Select status"
+          />
+        </ValidatedField>
+
+        <ValidatedField label="Collected At">
+          <Input type="datetime-local" value={collectedAt} onChange={(event) => setCollectedAt(event.target.value)} />
+        </ValidatedField>
+
+        <ValidatedField label="Collected By">
+          <Select
+            value={collectedBy}
+            onChange={setCollectedBy}
+            options={staffOptions}
+            placeholder="Select staff"
+            disabled={fetching}
+          />
+        </ValidatedField>
+
+        <ValidatedField label="Collected Weight (kg)">
+          <Input
+            type="number"
+            min={0}
+            step="0.01"
+            value={collectedWeight}
+            onChange={(event) => setCollectedWeight(event.target.value)}
+            disabled={isSkippedOrMissed}
+          />
+        </ValidatedField>
+      </FormSection>
+
+      {/* Status Reason + coordinates — A5: required context for Skipped/Missed,
+          mirrors DailyTripCollectionPoint.mark_status(status, reason, lat, lon). */}
+      {isSkippedOrMissed && (
+        <FormSection
+          index={4}
+          title={t("admin.daily_trip_collection_point.section_exception", "Skip / miss details")}
+          description={t("admin.daily_trip_collection_point.section_exception_desc", "Why the stop was skipped or missed, and where it was reported.")}
+          columns={2}
+        >
+          <ValidatedField label="Status Reason" full>
+            <Input
+              value={statusReason}
+              onChange={(event) => setStatusReason(event.target.value)}
+              placeholder="e.g. Bin inaccessible, gate locked..."
+            />
+          </ValidatedField>
+          <ValidatedField label="Status Latitude">
+            <Input
+              type="number"
+              step="any"
+              value={statusLatitude}
+              onChange={(event) => setStatusLatitude(event.target.value)}
+            />
+          </ValidatedField>
+          <ValidatedField label="Status Longitude">
+            <Input
+              type="number"
+              step="any"
+              value={statusLongitude}
+              onChange={(event) => setStatusLongitude(event.target.value)}
+            />
+          </ValidatedField>
+        </FormSection>
+      )}
+    </div>
+  );
+
+  const actions = (
+    <>
+      <Button type="button" variant="outline" onClick={closeForm} className="rounded-lg">
+        {t("common.cancel")}
+      </Button>
+      <Button type="submit" disabled={loading} className="rounded-lg">
+        {loading ? (
+          <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white" aria-hidden />
+        ) : (
+          <Check className="h-4 w-4" aria-hidden />
+        )}
+        {loading ? t("common.saving") : isEdit ? t("common.update") : t("common.save")}
+      </Button>
+    </>
+  );
+
+  const title = isEdit ? "Edit Daily Trip Collection Point" : "New Daily Trip Collection Point";
+  const description = "Assign bins and collection points to a daily trip";
+
+  if (isDrawer) {
+    return (
+      <FormDrawer
+        open={open}
+        onOpenChange={(next) => {
+          if (!next) closeForm();
+        }}
+        title={title}
+        description={description}
+        width="lg"
+        onSubmit={handleSubmit}
+        footer={actions}
+      >
+        {sections}
+      </FormDrawer>
+    );
+  }
+
   return (
     <div className="p-3">
-      <ComponentCard
-        title={isEdit ? "Edit Daily Trip Collection Point" : "New Daily Trip Collection Point"}
-        desc="Assign bins and collection points to a daily trip"
-      >
-        <form onSubmit={handleSubmit} className="space-y-6">
-          <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
-            <div>
-              <Label>{t("admin.nav.company")}</Label>
-              <FormSelect
-                value={companyUniqueId}
-                onChange={(v) => onCompanyChange(v)}
-                options={companies}
-                disabled={Boolean(loggedInCompanyUniqueId) || (!isSuperAdmin && !loggedInCompanyUniqueId) || companies.length === 0}
-                placeholder={t("common.select_item_placeholder", { item: t("admin.nav.company") })}
-              />
-            </div>
-
-            <div>
-              <Label>{t("admin.nav.project")}</Label>
-              <FormSelect
-                value={projectId}
-                onChange={(v) => setProjectId(v)}
-                options={projects}
-                disabled={!companyUniqueId || projects.length === 0}
-                placeholder={companyUniqueId ? t("common.select_item_placeholder", { item: t("admin.nav.project") }) : "Select a company first"}
-              />
-            </div>
-
-            <div>
-              <Label>Trip Assignment <span className="text-red-500">*</span></Label>
-              <Select
-                value={tripAssignmentId}
-                onChange={(value) => {
-                  setTripAssignmentId(value);
-                  setFieldErrors((prev) => ({ ...prev, tripAssignmentId: "" }));
-                }}
-                options={assignmentOptions}
-                placeholder="Select trip assignment"
-                disabled={fetching || !projectId}
-              />
-              <FieldError message={fieldErrors.tripAssignmentId} />
-            </div>
-
-            <div>
-              <Label>Zone</Label>
-              <Select value={locationOptions.zoneId} onChange={locationOptions.setZoneId} options={locationOptions.zones} placeholder="Select zone" />
-            </div>
-
-            <div>
-              <Label>Ward</Label>
-              <Select value={locationOptions.wardId} onChange={locationOptions.setWardId} options={locationOptions.wards} placeholder="Select ward" disabled={!locationOptions.zoneId} />
-            </div>
-
-            <div>
-              <Label>Panchayat</Label>
-              <Select value={locationOptions.panchayatId} onChange={locationOptions.setPanchayatId} options={locationOptions.panchayats} placeholder="Select panchayat (rural)" />
-            </div>
-
-            <div>
-              <Label>Collection Point <span className="text-red-500">*</span></Label>
-              <Select
-                value={collectionPointId}
-                onChange={(value) => {
-                  setCollectionPointId(value);
-                  setBinId("");
-                  setFieldErrors((prev) => ({ ...prev, collectionPointId: "" }));
-                }}
-                options={collectionPointOptions}
-                placeholder="Select collection point"
-                disabled={fetching || locationOptions.loading || !projectId}
-              />
-              <FieldError message={fieldErrors.collectionPointId} />
-            </div>
-
-            <div>
-              <Label>Bin <span className="text-red-500">*</span></Label>
-              <Select
-                value={binId}
-                onChange={(value) => {
-                  setBinId(value);
-                  setFieldErrors((prev) => ({ ...prev, binId: "" }));
-                }}
-                options={binOptions}
-                placeholder="Select bin"
-                disabled={fetching || !collectionPointId}
-              />
-              <FieldError message={fieldErrors.binId} />
-            </div>
-
-            <div>
-              <Label>Sequence</Label>
-              <Input type="number" min={1} value={sequence} onChange={(event) => setSequence(event.target.value)} />
-            </div>
-
-            <div>
-              <Label>Collected</Label>
-              <Select
-                value={isCollected ? "true" : "false"}
-                onChange={(value) => {
-                  const next = value === "true";
-                  setIsCollected(next);
-                  if (next && status === "Pending") setStatus("Collected");
-                }}
-                options={BOOL_OPTIONS}
-                placeholder="Collected?"
-              />
-            </div>
-
-            <div>
-              <Label>Status</Label>
-              <Select
-                value={status}
-                onChange={(value) => {
-                  setStatus(value);
-                  if (value !== "Skipped" && value !== "Missed") setStatusReason("");
-                }}
-                options={STATUS_OPTIONS}
-                placeholder="Select status"
-              />
-            </div>
-
-            <div>
-              <Label>Collected At</Label>
-              <Input type="datetime-local" value={collectedAt} onChange={(event) => setCollectedAt(event.target.value)} />
-            </div>
-
-            <div>
-              <Label>Collected By</Label>
-              <Select
-                value={collectedBy}
-                onChange={setCollectedBy}
-                options={staffOptions}
-                placeholder="Select staff"
-                disabled={fetching}
-              />
-            </div>
-
-            <div>
-              <Label>Collected Weight (kg)</Label>
-              <Input
-                type="number"
-                min={0}
-                step="0.01"
-                value={collectedWeight}
-                onChange={(event) => setCollectedWeight(event.target.value)}
-                disabled={status === "Skipped" || status === "Missed"}
-              />
-            </div>
-
-            {/* Status Reason + coordinates — A5: required context for Skipped/Missed,
-                mirrors DailyTripCollectionPoint.mark_status(status, reason, lat, lon). */}
-            {(status === "Skipped" || status === "Missed") && (
-              <>
-                <div>
-                  <Label>Status Reason</Label>
-                  <Input
-                    value={statusReason}
-                    onChange={(event) => setStatusReason(event.target.value)}
-                    placeholder="e.g. Bin inaccessible, gate locked..."
-                  />
-                </div>
-                <div>
-                  <Label>Status Latitude</Label>
-                  <Input
-                    type="number"
-                    step="any"
-                    value={statusLatitude}
-                    onChange={(event) => setStatusLatitude(event.target.value)}
-                  />
-                </div>
-                <div>
-                  <Label>Status Longitude</Label>
-                  <Input
-                    type="number"
-                    step="any"
-                    value={statusLongitude}
-                    onChange={(event) => setStatusLongitude(event.target.value)}
-                  />
-                </div>
-              </>
-            )}
-          </div>
-
-          <div className="flex justify-end gap-3 pt-4">
-            <button
-              type="submit"
-              disabled={loading}
-              className="rounded bg-green-custom px-4 py-2 text-white disabled:opacity-60"
-            >
-              {loading ? t("common.saving") : isEdit ? t("common.update") : t("common.save")}
-            </button>
-            <button
-              type="button"
-              onClick={() => navigate(LIST_PATH, { state: { companyUniqueId, projectId } })}
-              className="rounded bg-red-400 px-4 py-2 text-white"
-            >
-              {t("common.cancel")}
-            </button>
+      <ComponentCard title={title} desc={description}>
+        <form onSubmit={handleSubmit} noValidate>
+          {sections}
+          {/* Sticky on phones so Save is always reachable */}
+          <div className="sticky bottom-0 z-10 -mx-4 mt-5 flex flex-col-reverse gap-2 border-t border-gray-100 bg-white/95 px-4 py-3 backdrop-blur sm:static sm:mx-0 sm:flex-row sm:justify-end sm:border-0 sm:bg-transparent sm:px-0 sm:py-0 dark:border-white/10 dark:bg-transparent [&>*]:w-full sm:[&>*]:w-auto">
+            {actions}
           </div>
         </form>
       </ComponentCard>

@@ -8,7 +8,6 @@ import Swal from "@/lib/notify";
 import { useTranslation } from "react-i18next";
 
 import ComponentCard from "@/components/common/ComponentCard";
-import Label from "@/components/form/Label";
 import Select from "@/components/form/Select";
 import { Input } from "@/components/ui/input";
 
@@ -28,7 +27,9 @@ import { useZonePanchayatVisibility } from "@/hooks/useZonePanchayatVisibility";
 import { householdPickupEventSchema } from "@/schemas/masters/customerMasters/householdPickupEvent.schema";
 import { requireWhenVisible } from "@/schemas/shared/visibility";
 import { parseWithSchema, type FieldErrors } from "@/schemas/shared/parseFormErrors";
-import { FieldError } from "@/components/form/FieldError";
+import { Button } from "@/components/ui/button";
+import { FormDrawer, FormSection, ValidatedField } from "@/components/common/kit";
+import { Check } from "lucide-react";
 
 
 const householdPickupEventApi = createCrudHelpers<HouseholdPickupEventRecord>(
@@ -64,19 +65,46 @@ const toOptions = (items: any[], valueKey: string, labelKey: string): SelectOpti
 const toDateTimeLocal = (value?: string | null) =>
   value ? String(value).slice(0, 16) : "";
 
-export default function HouseholdPickupEventForm() {
+export type HouseholdPickupEventFormProps = {
+  /** "page" (default) = the routed new/edit screens; "drawer" = the
+   *  slide-over opened from the Household Pickup Event list. */
+  variant?: "page" | "drawer";
+  /** Drawer only: whether the panel is open (kept mounted for the close animation). */
+  open?: boolean;
+  /** Drawer only: the event to edit; omit to add a new one. */
+  recordId?: string | null;
+  /** Drawer only: the list row, used to prefill while the record loads
+   *  (what the routed page gets from `location.state.record`). */
+  initialRecord?: HouseholdPickupEventRecord | null;
+  /** Drawer only: close without saving. */
+  onCancel?: () => void;
+  /** Drawer only: called after a successful create/update. */
+  onSaved?: () => void;
+};
+
+export default function HouseholdPickupEventForm({
+  variant = "page",
+  open = true,
+  recordId,
+  initialRecord,
+  onCancel,
+  onSaved,
+}: HouseholdPickupEventFormProps = {}) {
+  const isDrawer = variant === "drawer";
   const { t } = useTranslation();
   const { showField, filterPayload } =
     useFieldVisibility("customer-master", "household-pickup-event", HOUSEHOLD_PICKUP_FIELDS);
   const { showZone } = useZonePanchayatVisibility();
   const navigate = useNavigate();
-  const { id } = useParams<{ id?: string }>();
+  const params = useParams<{ id?: string }>();
+  const id = isDrawer ? (recordId ?? undefined) : params.id;
   const location = useLocation();
   const isEdit = Boolean(id);
 
   const [loading, setLoading] = useState(false);
   const [fetching, setFetching] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
+  const [submitAttempts, setSubmitAttempts] = useState(0);
 
   const [customers, setCustomers] = useState<SelectOption[]>([]);
   const [zones, setZones] = useState<SelectOption[]>([]);
@@ -99,7 +127,9 @@ export default function HouseholdPickupEventForm() {
 
   const { encCustomerMaster, encHouseholdPickupEvent } = getEncryptedRoute();
   const { listPath: ENC_LIST_PATH } = createCrudRoutePaths(encCustomerMaster, encHouseholdPickupEvent);
-  const stateRecord = (location.state as { record?: HouseholdPickupEventRecord } | null)?.record;
+  const stateRecord = isDrawer
+    ? (initialRecord ?? undefined)
+    : (location.state as { record?: HouseholdPickupEventRecord } | null)?.record;
 
   const toFormState = (record?: Partial<HouseholdPickupEventRecord>): HouseholdPickupFormState | null => {
     if (!record) return null;
@@ -187,6 +217,7 @@ export default function HouseholdPickupEventForm() {
     const validation = parseWithSchema(schema, formData);
     if (!validation.success) {
       setFieldErrors(validation.errors);
+      setSubmitAttempts((count) => count + 1);
       if (!isEdit) {
         Swal.fire(t("common.warning"), t("common.missing_fields"), "warning");
       }
@@ -241,7 +272,8 @@ export default function HouseholdPickupEventForm() {
         isEdit ? t("common.updated_success") : t("common.added_success"),
         "success"
       );
-      navigate(ENC_LIST_PATH);
+      if (onSaved) onSaved();
+      else navigate(ENC_LIST_PATH);
     } catch (error: any) {
       const message = error?.response?.data?.detail || t("common.save_failed_desc");
       Swal.fire(t("common.save_failed"), message, "error");
@@ -250,192 +282,222 @@ export default function HouseholdPickupEventForm() {
     }
   };
 
+  const closeForm = () => {
+    if (onCancel) onCancel();
+    else navigate(ENC_LIST_PATH);
+  };
+
+  const sections = (
+    <div className="space-y-3 sm:space-y-4">
+      <FormSection
+        index={1}
+        title={t("admin.household_pickup_event.section_household", "Household")}
+        description={t("admin.household_pickup_event.section_household_desc", "Customer, zone and property")}
+        columns={2}
+        hasError={Boolean(fieldErrors.customer_id || fieldErrors.zone_id || fieldErrors.property_id || fieldErrors.sub_property_id)}
+      >
+        {showField("customer_id") && (
+          <ValidatedField label={t("admin.household_pickup_event.customer")} required={!isEdit} error={fieldErrors.customer_id || undefined} shakeSignal={submitAttempts}>
+            <Select
+              value={formData.customer_id}
+              onChange={(value) => {
+                setFormData((prev) => ({ ...prev, customer_id: value }));
+                setFieldErrors((prev) => ({ ...prev, customer_id: "" }));
+              }}
+              options={customers}
+              placeholder={t("common.select_option")}
+              disabled={fetching}
+              required
+            />
+          </ValidatedField>
+        )}
+
+        {showField("zone_id") && (
+          <ValidatedField label={t("admin.household_pickup_event.zone")} required={!isEdit} error={fieldErrors.zone_id || undefined} shakeSignal={submitAttempts}>
+            <Select
+              value={formData.zone_id}
+              onChange={(value) => {
+                setFormData((prev) => ({ ...prev, zone_id: value }));
+                setFieldErrors((prev) => ({ ...prev, zone_id: "" }));
+              }}
+              options={zones}
+              placeholder={t("common.select_option")}
+              disabled={fetching}
+              required
+            />
+          </ValidatedField>
+        )}
+
+        {showField("property_id") && (
+          <ValidatedField label={t("admin.household_pickup_event.property")} required={!isEdit} error={fieldErrors.property_id || undefined} shakeSignal={submitAttempts}>
+            <Select
+              value={formData.property_id}
+              onChange={(value) => {
+                setFormData((prev) => ({ ...prev, property_id: value }));
+                setFieldErrors((prev) => ({ ...prev, property_id: "" }));
+              }}
+              options={properties}
+              placeholder={t("common.select_option")}
+              disabled={fetching}
+              required
+            />
+          </ValidatedField>
+        )}
+
+        {showField("sub_property_id") && (
+          <ValidatedField label={t("admin.household_pickup_event.sub_property")} required={!isEdit} error={fieldErrors.sub_property_id || undefined} shakeSignal={submitAttempts}>
+            <Select
+              value={formData.sub_property_id}
+              onChange={(value) => {
+                setFormData((prev) => ({ ...prev, sub_property_id: value }));
+                setFieldErrors((prev) => ({ ...prev, sub_property_id: "" }));
+              }}
+              options={subProperties}
+              placeholder={t("common.select_option")}
+              disabled={fetching}
+              required
+            />
+          </ValidatedField>
+        )}
+      </FormSection>
+      <FormSection
+        index={2}
+        title={t("admin.household_pickup_event.section_collection", "Collection crew")}
+        description={t("admin.household_pickup_event.section_collection_desc", "Collector and vehicle")}
+        columns={2}
+        hasError={Boolean(fieldErrors.collector_staff_id || fieldErrors.vehicle_id)}
+      >
+        {showField("collector_staff_id") && (
+          <ValidatedField label={t("admin.household_pickup_event.collector")} required={!isEdit} error={fieldErrors.collector_staff_id || undefined} shakeSignal={submitAttempts}>
+            <Select
+              value={formData.collector_staff_id}
+              onChange={(value) => {
+                setFormData((prev) => ({ ...prev, collector_staff_id: value }));
+                setFieldErrors((prev) => ({ ...prev, collector_staff_id: "" }));
+              }}
+              options={collectors}
+              placeholder={t("common.select_option")}
+              disabled={fetching}
+              required
+            />
+          </ValidatedField>
+        )}
+
+        {showField("vehicle_id") && (
+          <ValidatedField label={t("admin.household_pickup_event.vehicle")} required={!isEdit} error={fieldErrors.vehicle_id || undefined} shakeSignal={submitAttempts}>
+            <Select
+              value={formData.vehicle_id}
+              onChange={(value) => {
+                setFormData((prev) => ({ ...prev, vehicle_id: value }));
+                setFieldErrors((prev) => ({ ...prev, vehicle_id: "" }));
+              }}
+              options={vehicles}
+              placeholder={t("common.select_option")}
+              disabled={fetching}
+              required
+            />
+          </ValidatedField>
+        )}
+      </FormSection>
+      <FormSection
+        index={3}
+        title={t("admin.household_pickup_event.section_pickup", "Pickup")}
+        description={t("admin.household_pickup_event.section_pickup_desc", "When, how much and the waste source")}
+        columns={2}
+        hasError={Boolean(fieldErrors.pickup_time || fieldErrors.weight_kg || fieldErrors.source)}
+      >
+        {showField("pickup_time") && (
+          <ValidatedField label={t("admin.household_pickup_event.pickup_time")} required={!isEdit} error={fieldErrors.pickup_time || undefined} shakeSignal={submitAttempts}>
+            <Input
+              type="datetime-local"
+              value={formData.pickup_time}
+              onChange={(e) => {
+                setFormData((prev) => ({ ...prev, pickup_time: e.target.value }));
+                setFieldErrors((prev) => ({ ...prev, pickup_time: "" }));
+              }}
+            />
+          </ValidatedField>
+        )}
+
+        {showField("weight_kg") && (
+          <ValidatedField label={t("admin.household_pickup_event.weight_kg")} error={fieldErrors.weight_kg || undefined} shakeSignal={submitAttempts}>
+            <Input
+              type="number"
+              min={0}
+              value={formData.weight_kg}
+              onChange={(e) => {
+                setFormData((prev) => ({ ...prev, weight_kg: e.target.value }));
+                setFieldErrors((prev) => ({ ...prev, weight_kg: "" }));
+              }}
+            />
+          </ValidatedField>
+        )}
+
+        {showField("source") && (
+          <ValidatedField label={t("admin.household_pickup_event.source")} required={!isEdit} error={fieldErrors.source || undefined} shakeSignal={submitAttempts}>
+            <Select
+              value={formData.source}
+              onChange={(value) => {
+                setFormData((prev) => ({ ...prev, source: value }));
+                setFieldErrors((prev) => ({ ...prev, source: "" }));
+              }}
+              options={sourceOptions}
+              placeholder={t("common.select_option")}
+              disabled={fetching}
+              required
+            />
+          </ValidatedField>
+        )}
+      </FormSection>
+    </div>
+  );
+
+  const actions = (
+    <>
+      <Button type="button" variant="outline" onClick={closeForm} className="rounded-lg">
+        {t("common.cancel")}
+      </Button>
+      <Button type="submit" disabled={loading || fetching} className="rounded-lg">
+        {loading ? (
+          <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white" aria-hidden />
+        ) : (
+          <Check className="h-4 w-4" aria-hidden />
+        )}
+        {loading ? t("common.saving") : isEdit ? t("common.update") : t("common.save")}
+      </Button>
+    </>
+  );
+
+  const title = isEdit
+    ? t("admin.household_pickup_event.title_edit")
+    : t("admin.household_pickup_event.title_add");
+
+  if (isDrawer) {
+    return (
+      <FormDrawer
+        open={open}
+        onOpenChange={(next) => {
+          if (!next) closeForm();
+        }}
+        title={title}
+        description={t("admin.household_pickup_event.subtitle")}
+        width="lg"
+        onSubmit={handleSubmit}
+        footer={actions}
+      >
+        {sections}
+      </FormDrawer>
+    );
+  }
+
   return (
     <div className="p-3">
-      <ComponentCard
-        title={
-          isEdit
-            ? t("admin.household_pickup_event.title_edit")
-            : t("admin.household_pickup_event.title_add")
-        }
-        desc={t("admin.household_pickup_event.subtitle")}
-      >
-        <form onSubmit={handleSubmit} className="space-y-6">
-          <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
-            {showField("customer_id") && (
-              <div>
-                <Label>{t("admin.household_pickup_event.customer")}</Label>
-                <Select
-                  value={formData.customer_id}
-                  onChange={(value) => {
-                    setFormData((prev) => ({ ...prev, customer_id: value }));
-                    setFieldErrors((prev) => ({ ...prev, customer_id: "" }));
-                  }}
-                  options={customers}
-                  placeholder={t("common.select_option")}
-                  disabled={fetching}
-                  required
-                />
-                <FieldError message={fieldErrors.customer_id} />
-              </div>
-            )}
-
-            {showField("zone_id") && (
-              <div>
-                <Label>{t("admin.household_pickup_event.zone")}</Label>
-                <Select
-                  value={formData.zone_id}
-                  onChange={(value) => {
-                    setFormData((prev) => ({ ...prev, zone_id: value }));
-                    setFieldErrors((prev) => ({ ...prev, zone_id: "" }));
-                  }}
-                  options={zones}
-                  placeholder={t("common.select_option")}
-                  disabled={fetching}
-                  required
-                />
-                <FieldError message={fieldErrors.zone_id} />
-              </div>
-            )}
-
-            {showField("property_id") && (
-              <div>
-                <Label>{t("admin.household_pickup_event.property")}</Label>
-                <Select
-                  value={formData.property_id}
-                  onChange={(value) => {
-                    setFormData((prev) => ({ ...prev, property_id: value }));
-                    setFieldErrors((prev) => ({ ...prev, property_id: "" }));
-                  }}
-                  options={properties}
-                  placeholder={t("common.select_option")}
-                  disabled={fetching}
-                  required
-                />
-                <FieldError message={fieldErrors.property_id} />
-              </div>
-            )}
-
-            {showField("sub_property_id") && (
-              <div>
-                <Label>{t("admin.household_pickup_event.sub_property")}</Label>
-                <Select
-                  value={formData.sub_property_id}
-                  onChange={(value) => {
-                    setFormData((prev) => ({ ...prev, sub_property_id: value }));
-                    setFieldErrors((prev) => ({ ...prev, sub_property_id: "" }));
-                  }}
-                  options={subProperties}
-                  placeholder={t("common.select_option")}
-                  disabled={fetching}
-                  required
-                />
-                <FieldError message={fieldErrors.sub_property_id} />
-              </div>
-            )}
-
-            {showField("collector_staff_id") && (
-              <div>
-                <Label>{t("admin.household_pickup_event.collector")}</Label>
-                <Select
-                  value={formData.collector_staff_id}
-                  onChange={(value) => {
-                    setFormData((prev) => ({ ...prev, collector_staff_id: value }));
-                    setFieldErrors((prev) => ({ ...prev, collector_staff_id: "" }));
-                  }}
-                  options={collectors}
-                  placeholder={t("common.select_option")}
-                  disabled={fetching}
-                  required
-                />
-                <FieldError message={fieldErrors.collector_staff_id} />
-              </div>
-            )}
-
-            {showField("vehicle_id") && (
-              <div>
-                <Label>{t("admin.household_pickup_event.vehicle")}</Label>
-                <Select
-                  value={formData.vehicle_id}
-                  onChange={(value) => {
-                    setFormData((prev) => ({ ...prev, vehicle_id: value }));
-                    setFieldErrors((prev) => ({ ...prev, vehicle_id: "" }));
-                  }}
-                  options={vehicles}
-                  placeholder={t("common.select_option")}
-                  disabled={fetching}
-                  required
-                />
-                <FieldError message={fieldErrors.vehicle_id} />
-              </div>
-            )}
-
-            {showField("pickup_time") && (
-              <div>
-                <Label>{t("admin.household_pickup_event.pickup_time")}</Label>
-                <Input
-                  type="datetime-local"
-                  value={formData.pickup_time}
-                  onChange={(e) => {
-                    setFormData((prev) => ({ ...prev, pickup_time: e.target.value }));
-                    setFieldErrors((prev) => ({ ...prev, pickup_time: "" }));
-                  }}
-                />
-                <FieldError message={fieldErrors.pickup_time} />
-              </div>
-            )}
-
-            {showField("weight_kg") && (
-              <div>
-                <Label>{t("admin.household_pickup_event.weight_kg")}</Label>
-                <Input
-                  type="number"
-                  min={0}
-                  value={formData.weight_kg}
-                  onChange={(e) => {
-                    setFormData((prev) => ({ ...prev, weight_kg: e.target.value }));
-                    setFieldErrors((prev) => ({ ...prev, weight_kg: "" }));
-                  }}
-                />
-                <FieldError message={fieldErrors.weight_kg} />
-              </div>
-            )}
-
-            {showField("source") && (
-              <div>
-                <Label>{t("admin.household_pickup_event.source")}</Label>
-                <Select
-                  value={formData.source}
-                  onChange={(value) => {
-                    setFormData((prev) => ({ ...prev, source: value }));
-                    setFieldErrors((prev) => ({ ...prev, source: "" }));
-                  }}
-                  options={sourceOptions}
-                  placeholder={t("common.select_option")}
-                  disabled={fetching}
-                  required
-                />
-                <FieldError message={fieldErrors.source} />
-              </div>
-            )}
-          </div>
-
-          <div className="flex justify-end gap-3">
-            <button
-              type="submit"
-              disabled={loading || fetching}
-              className="rounded-lg bg-green-custom px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-50"
-            >
-              {loading ? t("common.saving") : isEdit ? t("common.update") : t("common.save")}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => navigate(ENC_LIST_PATH)}
-              className="rounded-lg border border-gray-300 px-5 py-2.5 text-sm font-semibold text-gray-600"
-            >
-              {t("common.cancel")}
-            </button>
+      <ComponentCard title={title} desc={t("admin.household_pickup_event.subtitle")}>
+        <form onSubmit={handleSubmit} noValidate>
+          {sections}
+          {/* Sticky on phones so Save is always reachable */}
+          <div className="sticky bottom-0 z-10 -mx-4 mt-5 flex flex-col-reverse gap-2 border-t border-gray-100 bg-white/95 px-4 py-3 backdrop-blur sm:static sm:mx-0 sm:flex-row sm:justify-end sm:border-0 sm:bg-transparent sm:px-0 sm:py-0 dark:border-white/10 dark:bg-transparent [&>*]:w-full sm:[&>*]:w-auto">
+            {actions}
           </div>
         </form>
       </ComponentCard>

@@ -5,15 +5,19 @@ import {
   RETRIP_REASON_OPTIONS,
   retripReasonError,
 } from "../tripRetripRequest/types";
-import { createCrudRoutePaths } from "@/utils/routePaths";
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { useCallback, useEffect, useRef, useState } from "react";
-import { useNavigate, useLocation } from "react-router-dom";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useFormDrawerState } from "@/hooks/useFormDrawerState";
+
+// Add/Edit open in the right-hand sheet; loaded on first open only.
+const DailyTripAssignmentForm = lazy(() => import("./dailyTripAssignmentForm"));
+import { useLocation } from "react-router-dom";
+import { useFocusRecord } from "@/hooks/useFocusRecord";
+import { FocusRecordBanner } from "@/components/common/FocusRecordBanner";
 import Swal from "@/lib/notify";
 import { confirmDeleteWithReason, withDeleteReason } from "@/utils/deleteReason";
 import { useTranslation } from "react-i18next";
 
-import { DataTable } from "@/components/common/SafeDataTable";
 import type { DataTableFilterEvent } from "@/components/common/SafeDataTable";
 import { Column } from "primereact/column";
 import { Button } from "primereact/button";
@@ -26,6 +30,22 @@ import type {
 } from "primereact/datatable";
 
 import { ActionMenu, type ActionMenuItem } from "@/components/ui/ActionMenu";
+import { Button as UiButton } from "@/components/ui/button";
+import {
+  AddButton,
+  ColumnVisibilityMenu,
+  ExpandableDataTable,
+  ExportSlot,
+  PageHeader,
+  StatCard,
+  StatGrid,
+  StatusBadge,
+  useColumnVisibility,
+  type DetailField,
+  type StatusBadgeTone,
+} from "@/components/common/kit";
+import { CalendarClock, CheckCircle2, Clock, PlayCircle, TriangleAlert } from "lucide-react";
+import { Can } from "@/contexts/ScreenPermissionContext";
 import { useScreenAccess } from "@/contexts/screenPermission";
 import {
   Dialog,
@@ -37,7 +57,6 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
-import { getEncryptedRoute } from "@/utils/routeCache";
 import { useCompanyProjectFilter } from "@/components/filters/useCompanyProjectFilter";
 import { useDraftFilter } from "@/components/filters/useDraftFilter";
 import {
@@ -72,26 +91,41 @@ import { downloadBinQrSheetPdf, type BinQrEntry } from "./binQrSheetPdf";
 
 // ─── Badge helpers ────────────────────────────────────────────────────────────
 
-const STATUS_STYLES: Record<string, string> = {
-  Scheduled: "bg-blue-100 text-blue-800",
-  "In Progress": "bg-yellow-100 text-yellow-800",
-  Completed: "bg-green-100 text-green-800",
-  Cancelled: "bg-red-100 text-red-800",
+const STATUS_TONES: Record<string, StatusBadgeTone> = {
+  Scheduled: "info",
+  "In Progress": "warning",
+  Completed: "success",
+  Cancelled: "danger",
+  Expired: "neutral",
 };
 
-const Badge = ({
-  value,
-  styleMap,
-}: {
-  value?: string;
-  styleMap: Record<string, string>;
-}) => (
-  <span
-    className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold ${styleMap[value ?? ""] ?? "bg-gray-100 text-gray-600"}`}
-  >
-    {value ?? "—"}
-  </span>
-);
+const STATUS_OPTIONS = [
+  { value: "Scheduled", label: "Scheduled" },
+  { value: "In Progress", label: "In Progress" },
+  { value: "Completed", label: "Completed" },
+  { value: "Cancelled", label: "Cancelled" },
+  { value: "Expired", label: "Expired" },
+];
+
+// Collected / skipped-or-missed / pending stops across bin + household points.
+const stopProgress = (row: DailyTripAssignmentRecord) => {
+  const stops = [
+    ...(row.collection_points ?? []),
+    ...(row.household_collection_points ?? []),
+  ];
+  let collected = 0;
+  let skipped = 0;
+  stops.forEach((stop) => {
+    if (stop.is_collected || stop.status === "Collected") collected += 1;
+    else if (stop.status === "Skipped" || stop.status === "Missed") skipped += 1;
+  });
+  return {
+    total: stops.length,
+    collected,
+    skipped,
+    pending: stops.length - collected - skipped,
+  };
+};
 
 const BreakdownCell = ({ row }: { row: DailyTripAssignmentRecord }) => {
   const bd = row.breakdown_info;
@@ -228,6 +262,7 @@ const DelayCell = ({ row }: { row: DailyTripAssignmentRecord }) => {
 const COLLECTION_TYPE_STYLES: Record<CollectionTypeKey, string> = {
   bin: "bg-blue-100 text-blue-800",
   household: "bg-green-100 text-green-800",
+  bulk: "bg-amber-100 text-amber-800",
   both: "bg-purple-100 text-purple-800",
   unknown: "bg-gray-100 text-gray-500",
 };
@@ -235,7 +270,8 @@ const COLLECTION_TYPE_STYLES: Record<CollectionTypeKey, string> = {
 const COLLECTION_TYPE_LABELS: Record<CollectionTypeKey, string> = {
   bin: "Bin Collection",
   household: "Household",
-  both: "Bin + Household",
+  bulk: "Bulk Waste",
+  both: "Combined Collection",
   unknown: "Unknown",
 };
 
@@ -245,10 +281,12 @@ const getCollectionTypeKey = (
   const ct = rec.collection_types ?? {
     has_bin: rec.trip_plan?.has_bin ?? false,
     has_household: rec.trip_plan?.has_household ?? false,
+    has_bulk: rec.trip_plan?.has_bulk ?? false,
   };
-  if (ct.has_bin && ct.has_household) return "both";
+  if ([ct.has_bin, ct.has_household, ct.has_bulk].filter(Boolean).length > 1) return "both";
   if (ct.has_bin) return "bin";
   if (ct.has_household) return "household";
+  if (ct.has_bulk) return "bulk";
   return "unknown";
 };
 
@@ -344,17 +382,23 @@ const toRecordList = (value: unknown): DailyTripAssignmentRecord[] => {
 
 export default function DailyTripAssignmentList() {
   const { t } = useTranslation();
-  const navigate = useNavigate();
+  // Add/Edit open in the right-hand sheet; Edit uses the row's own
+  // company/project (records may differ from the list filter).
+  const { drawer, openDrawer, closeDrawer } = useFormDrawerState();
+  const [drawerScope, setDrawerScope] = useState<{ companyId?: string; projectId?: string } | null>(null);
+  const openAssignmentDrawer = (id: string | null, scope?: { companyId?: string; projectId?: string }) => {
+    setDrawerScope(scope ?? null);
+    openDrawer(id);
+  };
   const { canAdd, canEdit } = useScreenAccess();
   const location = useLocation();
+  // Opened from a notification: show just that assignment.
+  const { focusId, clearFocus } = useFocusRecord();
   const restoredState = location.state as {
     companyUniqueId?: string;
     projectId?: string;
   } | null;
 
-  const { encScheduleOperations, encDailyTripAssignment } = getEncryptedRoute();
-  const { newPath: ENC_NEW_PATH, editPath: ENC_EDIT_PATH } =
-    createCrudRoutePaths(encScheduleOperations, encDailyTripAssignment);
 
   // Company/Project (applied values), Trip Date and Collection Type live in
   // the table's Filters panel as a draft and reach the list once applied.
@@ -429,11 +473,36 @@ export default function DailyTripAssignmentList() {
     options: [
       { value: "bin", label: "Bin Collection" },
       { value: "household", label: "Household" },
-      { value: "both", label: "Bin + Household" },
+      { value: "bulk", label: "Bulk Waste" },
+      { value: "both", label: "Combined Collection" },
     ],
     onAppliedChange: () => setFirst(0),
   });
   const collectionTypeFilter = collectionType.value as "" | CollectionTypeKey;
+  // Client-only, like collection type: narrows the loaded page by status
+  // (replaces the old Status column header filter).
+  const statusOption = useOptionFilter({
+    param: "status",
+    label: "Status",
+    options: STATUS_OPTIONS,
+    onAppliedChange: () => setFirst(0),
+  });
+  const statusFilterValue = statusOption.value;
+  const [exportSlot, setExportSlot] = useState<HTMLDivElement | null>(null);
+  const columnState = useColumnVisibility(
+    "daily_trip_assignments",
+    useMemo(
+      () => [
+        { key: "trip", label: t("admin.daily_trip_assignment.group_trip", "Trip"), locked: true },
+        { key: "crew", label: t("admin.daily_trip_assignment.crew_vehicle", "Crew / Vehicle") },
+        { key: "location", label: t("common.location"), defaultVisible: false },
+        { key: "collection_type", label: t("admin.daily_trip_assignment.collection_type", "Collection type"), defaultVisible: false },
+        { key: "time", label: t("admin.daily_trip_assignment.start_time", "Start time") },
+        { key: "status", label: t("common.status"), locked: true },
+      ],
+      [t],
+    ),
+  );
   const [globalFilterValue, setGlobalFilterValue] = useState("");
   const [searchTerm, setSearchTerm] = useState("");
   const [filters, setFilters] = useState<DataTableFilterMeta>({
@@ -519,8 +588,12 @@ export default function DailyTripAssignmentList() {
         const params: Record<string, string> = {};
         if (companyUniqueId) params.company_id = companyUniqueId;
         if (projectId) params.project_id = projectId;
-        if (schedulerDate) params.date = schedulerDate;
-        if (search) params.search = search;
+        if (focusId) {
+          params.unique_id = focusId;
+        } else {
+          if (schedulerDate) params.date = schedulerDate;
+          if (search) params.search = search;
+        }
         if (orderingParam) params.ordering = orderingParam;
         const response = await dailyTripAssignmentApi.readAllwithPaginated(
           page,
@@ -546,7 +619,7 @@ export default function DailyTripAssignmentList() {
         if (requestId === requestIdRef.current) setIsLoading(false);
       }
     },
-    [companyUniqueId, projectId, schedulerDate, isSuperAdmin, t],
+    [companyUniqueId, projectId, schedulerDate, isSuperAdmin, focusId, t],
   );
 
   const loadSchedulerStatus = useCallback(() => {
@@ -591,6 +664,7 @@ export default function DailyTripAssignmentList() {
     projectId,
     schedulerDate,
     isSuperAdmin,
+    focusId,
   ]);
 
   useEffect(() => loadSchedulerStatus(), [loadSchedulerStatus]);
@@ -703,12 +777,14 @@ export default function DailyTripAssignmentList() {
     if (!companyUniqueId && !isSuperAdmin) return [];
     return rawAssignments
       .filter((row) => {
+        if (focusId) return true;
         if (schedulerDate && row.trip_date !== schedulerDate) return false;
         if (
           collectionTypeFilter &&
           getCollectionTypeKey(row) !== collectionTypeFilter
         )
           return false;
+        if (statusFilterValue && row.status !== statusFilterValue) return false;
         return true;
       })
       .map((rec) => ({
@@ -750,6 +826,7 @@ export default function DailyTripAssignmentList() {
     isSuperAdmin,
     schedulerDate,
     collectionTypeFilter,
+    statusFilterValue,
   ]);
 
   const onFilter = (e: DataTableFilterEvent) =>
@@ -765,24 +842,38 @@ export default function DailyTripAssignmentList() {
   const statusTemplate = (row: DailyTripAssignmentRecord) =>
     row.service_notice ? (
       <div className="flex flex-col gap-1">
-        <span className="inline-flex w-fit items-center rounded-full bg-red-100 px-2.5 py-1 text-xs font-semibold text-red-800">
-          No collection today
-        </span>
+        <StatusBadge tone="danger">
+          {t("admin.daily_trip_assignment.no_collection_today", "No collection today")}
+        </StatusBadge>
         <span className="max-w-48 text-xs text-gray-600" title={row.service_notice.reason_text || row.service_notice.reason_label}>
           {row.service_notice.reason_text || row.service_notice.reason_label}
         </span>
       </div>
     ) : (
-      <div className="flex flex-col gap-1">
-        <Badge value={row.status} styleMap={STATUS_STYLES} />
+      <div className="flex flex-col items-start gap-1">
+        <StatusBadge
+          tone={STATUS_TONES[row.status ?? ""] ?? "neutral"}
+          pulse={row.status === "In Progress"}
+        >
+          {row.status ?? "—"}
+        </StatusBadge>
         {row.vehicle_under_breakdown && (
-          <span
-            className="inline-flex w-fit items-center rounded-full bg-red-100 px-2.5 py-1 text-xs font-semibold text-red-800"
-            title="Move this trip to another vehicle, or mark the vehicle repaired, before it can start."
-          >
-            Vehicle under breakdown
-            {row.vehicle?.vehicle_no ? ` · ${row.vehicle.vehicle_no}` : ""}
+          <span title="Move this trip to another vehicle, or mark the vehicle repaired, before it can start.">
+            <StatusBadge tone="danger">
+              Vehicle under breakdown
+              {row.vehicle?.vehicle_no ? ` · ${row.vehicle.vehicle_no}` : ""}
+            </StatusBadge>
           </span>
+        )}
+        {row.breakdown_info?.approval_status === "PENDING" && (
+          <StatusBadge tone="warning" pulse>
+            {t("admin.daily_trip_assignment.breakdown_pending", "Breakdown pending")}
+          </StatusBadge>
+        )}
+        {row.retrip_info?.status === "Pending" && (
+          <StatusBadge tone="warning" pulse>
+            {t("admin.daily_trip_assignment.retrip_pending", "Re-Trip pending")}
+          </StatusBadge>
         )}
       </div>
     );
@@ -1180,6 +1271,38 @@ export default function DailyTripAssignmentList() {
     }
   };
 
+  // Daily operations are deliberately explicit: Start stamps the actual
+  // start time and End closes the same assignment with its end time.  The
+  // server also checks the vehicle/crew queue, so a stale screen cannot start
+  // a later trip before its earlier trip has finished.
+  const changeTripStatus = async (
+    row: DailyTripAssignmentRecord,
+    nextStatus: "In Progress" | "Completed",
+  ) => {
+    try {
+      await api.patch(
+        `${adminEndpoints.dailyTripAssignment}/${row.unique_id}/status/`,
+        { status: nextStatus, expected_status: row.status },
+      );
+      await loadRows(first / rowsPerPage + 1, rowsPerPage, searchTerm, ordering);
+      Swal.fire({
+        icon: "success",
+        title: nextStatus === "In Progress" ? "Trip started" : "Trip closed",
+        text: nextStatus === "In Progress"
+          ? "Actual start time has been recorded."
+          : "Actual end time has been recorded.",
+        timer: 1500,
+        showConfirmButton: false,
+      });
+    } catch (err) {
+      Swal.fire({
+        icon: "error",
+        title: "Unable to update trip",
+        text: extractError(err) ?? String(err),
+      });
+    }
+  };
+
   const actionTemplate = (row: DailyTripAssignmentRecord) => {
     const rowId = row.unique_id ?? String((row as any).id ?? "");
     // One print icon for every row, whatever the trip collects: the
@@ -1212,6 +1335,24 @@ export default function DailyTripAssignmentList() {
       });
     }
 
+    if (row.status === "Scheduled" && canEdit) {
+      extraActions.push({
+        key: "start-trip",
+        label: "Start Trip",
+        icon: <i className="pi pi-play" />,
+        onClick: () => void changeTripStatus(row, "In Progress"),
+      });
+    }
+
+    if (row.status === "In Progress" && canEdit) {
+      extraActions.push({
+        key: "end-trip",
+        label: "End Trip",
+        icon: <i className="pi pi-stop" />,
+        onClick: () => void changeTripStatus(row, "Completed"),
+      });
+    }
+
     if (row.status === "In Progress" && canEdit) {
       extraActions.push({
         key: "close-next-trip",
@@ -1227,15 +1368,9 @@ export default function DailyTripAssignmentList() {
           onEdit={
             rowId
               ? () =>
-                  navigate(ENC_EDIT_PATH(rowId), {
-                    state: {
-                      companyUniqueId: (row.company_unique_id ?? row.company_id) as
-                        | string
-                        | undefined,
-                      projectId: (row.project_unique_id ?? row.project_id) as
-                        | string
-                        | undefined,
-                    },
+                  openAssignmentDrawer(rowId, {
+                    companyId: (row.company_unique_id ?? row.company_id) as string | undefined,
+                    projectId: (row.project_unique_id ?? row.project_id) as string | undefined,
                   })
               : undefined
           }
@@ -1552,7 +1687,7 @@ export default function DailyTripAssignmentList() {
               ],
               ["ID Proof Type", customer.id_proof_type],
               ["ID Number", customer.id_no],
-              ["Property Area (sq. ft.)", customer.sqft],
+              ["Property Area (sq.m)", customer.sqm],
               ["Water Consumption (LPD)", customer.water_consumption_lpd],
               ["Expected Waste (kg/day)", customer.waste_collection_kg_per_day],
               ["Waste Types", customerWasteTypes],
@@ -1651,12 +1786,12 @@ export default function DailyTripAssignmentList() {
           target: { value },
         } as React.ChangeEvent<HTMLInputElement>)
       }
-      searchPlaceholder="Search assignments..."
+      searchPlaceholder={t("admin.daily_trip_assignment.search_placeholder", "Search assignments...")}
     />
   );
 
   const tripDateField = (
-    <FilterSection label="Trip date">
+    <FilterSection label={t("admin.daily_trip_assignment.trip_date", "Trip date")}>
       <input
         type="date"
         value={tripDate.draft.date}
@@ -1668,45 +1803,174 @@ export default function DailyTripAssignmentList() {
     </FilterSection>
   );
 
-  return (
-    <div className="p-3">
-      <div className="mb-6 flex min-w-0 flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0 flex-1">
-          <h1 className="text-2xl font-semibold text-gray-800 mb-1">
-            Daily Trip Plans
-          </h1>
-          <p className="text-sm text-gray-500">
-            Manage daily trip plans with assigned collection points
-          </p>
-        </div>
-        <div className="flex items-center gap-3">
-          {canAdd && (
-            <Button
-              label={isSchedulerRunning ? "Running..." : "Run Scheduler"}
-              icon="pi pi-clock"
-              className="p-button-outlined"
-              disabled={isSchedulerRunning}
-              onClick={runSchedulerNow}
-            />
-          )}
+  const refreshList = () =>
+    void loadRows(first / rowsPerPage + 1, rowsPerPage, searchTerm, ordering);
 
-          {canAdd && (
-            <Button
-              label="New Daily Trip Plan"
-              icon="pi pi-plus"
-              className="p-button-success"
-              onClick={() =>
-                navigate(ENC_NEW_PATH, { state: { companyUniqueId, projectId } })
-              }
-            />
-          )}
+  const stopCount = (row: DailyTripAssignmentRecord) =>
+    (Array.isArray(row.collection_points) ? row.collection_points.length : 0) +
+    (Array.isArray(row.household_collection_points)
+      ? row.household_collection_points.length
+      : 0);
+
+  const staffCode = (row: DailyTripAssignmentRecord) =>
+    row.effective_staff?.display_code ??
+    row.staff_template?.display_code ??
+    row.staff_template_id;
+
+  /* ── Detail panel (everything not in the priority columns) ── */
+  const groupTrip = t("admin.daily_trip_assignment.group_trip", "Trip");
+  const groupCrew = t("admin.daily_trip_assignment.group_crew", "Crew & vehicle");
+  const groupLocation = t("common.location");
+  const groupTiming = t("admin.daily_trip_assignment.group_timing", "Timing");
+  const groupEvents = t("admin.daily_trip_assignment.group_events", "Events");
+
+  const detailFields: DetailField<DailyTripAssignmentRecord>[] = [
+    { key: "trip_plan", label: t("admin.daily_trip_assignment.trip_plan", "Trip plan"), group: groupTrip, value: (row) => row.trip_plan?.display_code ?? row.trip_plan_id },
+    { key: "trip_date", label: t("admin.daily_trip_assignment.trip_date", "Trip date"), group: groupTrip, value: (row) => row.trip_date },
+    { key: "collection_type", label: t("admin.daily_trip_assignment.collection_type", "Collection type"), group: groupTrip, value: (row) => <CollectionTypeBadge rec={row} />, hidden: columnState.isVisible("collection_type") },
+    { key: "stops", label: t("admin.daily_trip_assignment.collection_points_title", "Collection Points"), group: groupTrip, value: (row) => String(stopCount(row)), hidden: columnState.isVisible("collection_type") },
+    { key: "waste_types", label: t("admin.daily_trip_assignment.waste_types", "Waste types"), group: groupTrip, value: (row) => wasteTypeText(row) },
+    { key: "approval_status", label: t("admin.daily_trip_assignment.approval_status", "Approval status"), group: groupTrip, value: (row) => row.approval_status as string | undefined },
+    { key: "remarks", label: t("admin.daily_trip_assignment.remarks", "Remarks"), group: groupTrip, value: (row) => row.remarks, full: true },
+    { key: "staff", label: t("admin.daily_trip_assignment.staff_template", "Staff template"), group: groupCrew, value: (row) => staffCode(row), hidden: columnState.isVisible("crew") },
+    { key: "driver", label: t("admin.daily_trip_assignment.driver", "Driver"), group: groupCrew, value: (row) => row.effective_staff?.driver, hidden: columnState.isVisible("crew") },
+    { key: "operator", label: t("admin.daily_trip_assignment.operator", "Operator"), group: groupCrew, value: (row) => row.effective_staff?.operator, hidden: columnState.isVisible("crew") },
+    { key: "vehicle", label: t("admin.daily_trip_assignment.vehicle", "Vehicle"), group: groupCrew, value: (row) => row.vehicle?.vehicle_no, hidden: columnState.isVisible("crew") },
+    { key: "alt_staff", label: t("admin.daily_trip_assignment.alt_staff_template", "Alternative staff template"), group: groupCrew, value: (row) => row.alt_staff_template?.display_code },
+    { key: "panchayat", label: t("admin.nav.panchayat"), group: groupLocation, value: (row) => row.panchayat?.panchayat_name ?? row.trip_plan?.panchayat?.panchayat_name, hidden: columnState.isVisible("location") },
+    { key: "zone", label: t("admin.nav.zone"), group: groupLocation, value: (row) => zoneText(row), hidden: columnState.isVisible("location") },
+    { key: "ward", label: t("admin.nav.ward"), group: groupLocation, value: (row) => wardText(row), hidden: columnState.isVisible("location") },
+    { key: "scheduled_time", label: t("admin.daily_trip_assignment.start_time", "Start time"), group: groupTiming, value: (row) => row.scheduled_time, hidden: columnState.isVisible("time") },
+    { key: "actual_start", label: t("admin.daily_trip_assignment.actual_start_time", "Actual start time"), group: groupTiming, value: (row) => (row.actual_start_time ? formatTimeOnly(row.actual_start_time) : null), hidden: columnState.isVisible("time") },
+    { key: "actual_end", label: t("admin.daily_trip_assignment.actual_end_time", "Actual end time"), group: groupTiming, value: (row) => (row.actual_end_time ? formatTimeOnly(row.actual_end_time) : null), hidden: columnState.isVisible("time") },
+    { key: "service_notice", label: t("admin.daily_trip_assignment.service_notice", "Service notice"), group: groupEvents, tone: "danger", value: (row) => row.service_notice ? (row.service_notice.reason_text || row.service_notice.reason_label) : null },
+    { key: "breakdown", label: t("admin.daily_trip_assignment.breakdown", "Breakdown"), group: groupEvents, value: (row) => (row.breakdown_info ? <BreakdownCell row={row} /> : null) },
+    { key: "retrip", label: t("admin.daily_trip_assignment.retrip", "Re-Trip"), group: groupEvents, value: (row) => (row.retrip_info ? <RetripCell retrip={row.retrip_info} /> : null) },
+    { key: "delays", label: t("admin.daily_trip_assignment.delays", "Delays"), group: groupEvents, value: (row) => <DelayCell row={row} /> },
+  ];
+
+  const renderStopProgress = (row: DailyTripAssignmentRecord) => {
+    const progress = stopProgress(row);
+    if (progress.total === 0) return null;
+    const pct = (n: number) => `${(n / progress.total) * 100}%`;
+    return (
+      <div className="min-w-0">
+        <div className="mb-1.5 flex flex-wrap items-baseline justify-between gap-2">
+          <h4 className="text-[10.5px] font-bold uppercase tracking-[0.08em] text-green-700 dark:text-green-300">
+            {t("admin.daily_trip_assignment.stop_progress", "Stop progress")}
+          </h4>
+          <span className="text-[12px] font-semibold text-gray-600 dark:text-gray-300">
+            {t("admin.daily_trip_assignment.stop_progress_summary", {
+              defaultValue: "{{done}} collected · {{skipped}} skipped/missed · {{pending}} pending",
+              done: progress.collected,
+              skipped: progress.skipped,
+              pending: progress.pending,
+            })}
+          </span>
+        </div>
+        <div
+          className="flex h-2.5 w-full overflow-hidden rounded-full bg-gray-200 dark:bg-white/10"
+          role="img"
+          aria-label={`${progress.collected}/${progress.total}`}
+        >
+          <div className="h-full bg-success-500" style={{ width: pct(progress.collected) }} />
+          <div className="h-full bg-amber-400" style={{ width: pct(progress.skipped) }} />
         </div>
       </div>
+    );
+  };
 
-      <div className="mb-4 rounded-md border border-gray-200 bg-gray-50 px-4 py-3 text-sm text-gray-700">
+  const inProgressOnPage = rows.filter((row) => row.status === "In Progress").length;
+  const completedOnPage = rows.filter((row) => row.status === "Completed").length;
+  const issuesOnPage = rows.filter(
+    (row) =>
+      row.vehicle_under_breakdown ||
+      row.breakdown_info ||
+      row.retrip_info ||
+      row.service_notice ||
+      row.trip_events?.some((event) => event.kind === "delay"),
+  ).length;
+
+  const pageTitle = t("admin.daily_trip_assignment.list_title", "Daily Trip Plans");
+
+  return (
+    <div className="p-3 sm:p-4">
+      <PageHeader
+        title={pageTitle}
+        subtitle={t("admin.daily_trip_assignment.list_subtitle", "Manage daily trip plans with assigned collection points")}
+        actions={
+          <>
+            <ExportSlot slotRef={setExportSlot} />
+            {canAdd && (
+              <UiButton
+                type="button"
+                variant="outline"
+                className="h-9 rounded-lg px-3.5 text-[13px] font-semibold"
+                disabled={isSchedulerRunning}
+                onClick={runSchedulerNow}
+              >
+                <Clock className="h-4 w-4" aria-hidden />
+                {isSchedulerRunning
+                  ? t("admin.daily_trip_assignment.running", "Running...")
+                  : t("admin.daily_trip_assignment.run_scheduler", "Run Scheduler")}
+              </UiButton>
+            )}
+            <Can action="add">
+              <AddButton
+                label={t("admin.daily_trip_assignment.new_plan", "New Daily Trip Plan")}
+                onClick={() => openAssignmentDrawer(null)}
+              />
+            </Can>
+          </>
+        }
+      />
+
+      <FocusRecordBanner recordId={focusId} onClear={clearFocus} />
+
+      <StatGrid>
+        <StatCard
+          index={0}
+          icon={CalendarClock}
+          tone="primary"
+          label={`${t("common.ui_kit.total")} · ${t("admin.daily_trip_assignment.trips", "Trips")}`}
+          value={totalRecords}
+          loading={isLoading && totalRecords === 0}
+          trend={t("common.ui_kit.across_all_pages")}
+        />
+        <StatCard
+          index={1}
+          icon={PlayCircle}
+          tone="amber"
+          label={t("admin.daily_trip_assignment.status_labels.In Progress", "In Progress")}
+          value={inProgressOnPage}
+          loading={isLoading}
+          trend={t("common.ui_kit.on_this_page")}
+        />
+        <StatCard
+          index={2}
+          icon={CheckCircle2}
+          tone="secondary"
+          label={t("admin.daily_trip_assignment.status_labels.Completed", "Completed")}
+          value={completedOnPage}
+          loading={isLoading}
+          trend={t("common.ui_kit.on_this_page")}
+        />
+        <StatCard
+          index={3}
+          icon={TriangleAlert}
+          tone="red"
+          label={t("admin.daily_trip_assignment.needs_attention", "Needs attention")}
+          value={issuesOnPage}
+          loading={isLoading}
+          trend={t("common.ui_kit.on_this_page")}
+          trendTone={issuesOnPage > 0 ? "red" : "neutral"}
+        />
+      </StatGrid>
+
+      <div className="mb-4 rounded-xl border border-border bg-card px-4 py-3 text-sm text-gray-700 dark:text-gray-300">
         <div className="flex flex-wrap items-center gap-3">
-          <span className="font-semibold text-gray-800">
-            Auto Generate Daily Trips
+          <span className="font-semibold text-gray-800 dark:text-gray-100">
+            {t("admin.daily_trip_assignment.auto_generate_title", "Auto Generate Daily Trips")}
           </span>
           <label className="inline-flex items-center gap-2 text-sm">
             <input
@@ -1716,16 +1980,16 @@ export default function DailyTripAssignmentList() {
               disabled={!canEdit}
               className="h-4 w-4 rounded border-gray-300"
             />
-            Enabled
+            {t("admin.daily_trip_assignment.enabled", "Enabled")}
           </label>
           <label className="inline-flex items-center gap-2 text-sm">
-            Auto generate at
+            {t("admin.daily_trip_assignment.auto_generate_at", "Auto generate at")}
             <input
               type="time"
               value={schedulerRunTime}
               onChange={(event) => setSchedulerRunTime(event.target.value)}
               disabled={!canEdit}
-              className="rounded border px-2 py-1 text-sm"
+              className="h-8 rounded-md border border-input bg-background px-2 text-sm"
             />
           </label>
           {canEdit && (
@@ -1772,9 +2036,11 @@ export default function DailyTripAssignmentList() {
             </span>
           )}
         </div>
-        <p className="mt-2 text-xs text-gray-500">
-          This is the cron-like generation time. Trip start time is managed
-          separately on the Trip Plan or Daily Trip record.
+        <p className="mt-2 text-xs text-gray-500 dark:text-gray-400">
+          {t(
+            "admin.daily_trip_assignment.auto_generate_hint",
+            "This is the cron-like generation time. Trip start time is managed separately on the Trip Plan or Daily Trip record.",
+          )}
         </p>
         {schedulerStatus?.last_error && (
           <p className="mt-2 font-medium text-red-600">
@@ -1783,12 +2049,13 @@ export default function DailyTripAssignmentList() {
         )}
       </div>
 
-      <DataTable
+      <ExpandableDataTable<DailyTripAssignmentRecord>
         loadExportRows={async () =>
           buildExportRows(filteredRows.length > 0 ? filteredRows : rows)
         }
         value={rows}
         exportRows={filteredRows}
+        exportSheetName="Daily Trip Plans"
         onPdfRequest={handleDownloadPdf}
         onValueChange={(value) =>
           setFilteredRows(value as DailyTripAssignmentRecord[])
@@ -1811,6 +2078,7 @@ export default function DailyTripAssignmentList() {
         filterPanel={combineFilters(
           companyProject,
           { ...tripDate, field: tripDateField },
+          statusOption,
           collectionType,
         )}
         documentActions={{
@@ -1825,9 +2093,11 @@ export default function DailyTripAssignmentList() {
         exportable={false}
         stripedRows
         showGridlines
-        fitWidth
         className="p-datatable-sm"
-        emptyMessage="No trip assignments found. Select a company and project to load data."
+        emptyMessage={t(
+          "admin.daily_trip_assignment.empty",
+          "No trip assignments found. Select a company and project to load data.",
+        )}
         globalFilterFields={[
           "unique_id",
           "_trip_plan",
@@ -1870,170 +2140,168 @@ export default function DailyTripAssignmentList() {
             ),
           }));
         }}
+        detailFields={detailFields}
+        renderDetail={renderStopProgress}
+        documentsSlot={exportSlot}
+        toolbarExtras={<ColumnVisibilityMenu state={columnState} compact />}
+        onRefresh={refreshList}
       >
         <Column
           header={t("common.s_no")}
           body={(_: any, { rowIndex }: any) => rowIndex + 1}
-          style={{ width: "4%" }}
+          style={{ width: "4.5rem" }}
         />
         <Column
           field="trip_date"
-          header="Trip"
+          header={t("admin.daily_trip_assignment.group_trip", "Trip")}
           sortable={SORTABLE_FIELDS.has("trip_date")}
-          style={{ width: "17%" }}
           body={(row: DailyTripAssignmentRecord) => (
             <StackCell
-              primary={row.unique_id}
+              primary={<span className="font-semibold">{row.unique_id}</span>}
               lines={[
                 {
-                  label: "Trip Plan",
+                  label: t("admin.daily_trip_assignment.trip_plan", "Trip plan"),
                   value: row.trip_plan?.display_code ?? row.trip_plan_id,
                 },
                 { icon: "pi-calendar", value: row.trip_date },
-                row.breakdown_info && {
-                  label: "Breakdown",
-                  value: <BreakdownCell row={row} />,
-                },
-                row.retrip_info && {
-                  label: "Re-Trip",
-                  value: <RetripCell retrip={row.retrip_info} />,
-                },
-                row.trip_events?.some((e) => e.kind === "delay") && {
-                  label: "Delay",
-                  value: <DelayCell row={row} />,
-                },
               ]}
             />
           )}
         />
-        <Column
-          field="_staff"
-          header="Crew"
-          style={{ width: "15%" }}
-          body={(row: DailyTripAssignmentRecord) => (
-            <StackCell
-              primary={
-                row.effective_staff?.display_code ? (
-                  <span className="font-medium text-amber-700">
-                    {row.effective_staff.display_code}
-                  </span>
-                ) : (
-                  (row.staff_template?.display_code ?? row.staff_template_id)
-                )
-              }
-              lines={[
-                {
-                  icon: "pi-user",
-                  title: "Driver",
-                  value: row.effective_staff?.driver,
-                },
-                {
-                  icon: "pi-users",
-                  title: "Operator",
-                  value: row.effective_staff?.operator,
-                },
-                row.vehicle?.vehicle_no && {
-                  icon: "pi-truck",
-                  title: row.vehicle_under_breakdown
-                    ? "Vehicle under breakdown"
-                    : "Vehicle",
-                  value: (
-                    <span
-                      className={`font-mono font-semibold ${
-                        row.vehicle_under_breakdown ? "text-red-600" : "text-gray-700"
-                      }`}
-                    >
-                      {row.vehicle.vehicle_no}
+        {columnState.isVisible("crew") && (
+          <Column
+            field="_staff"
+            header={t("admin.daily_trip_assignment.crew_vehicle", "Crew / Vehicle")}
+            body={(row: DailyTripAssignmentRecord) => (
+              <StackCell
+                primary={
+                  row.effective_staff?.display_code ? (
+                    <span className="font-medium text-amber-700 dark:text-amber-300">
+                      {row.effective_staff.display_code}
                     </span>
-                  ),
-                },
-              ]}
-            />
-          )}
-        />
-        {locationColumn<DailyTripAssignmentRecord>({
-          header: "Location",
-          style: { width: "15%" },
-          levels: [
-            {
-              label: "Panchayat",
-              value: (row) =>
-                row.panchayat?.panchayat_name ??
-                row.trip_plan?.panchayat?.panchayat_name,
-            },
-            { label: "Zone", value: zoneText },
-            { label: "Ward", value: wardText },
-          ],
-        })}
-
-        <Column
-          field="_collection_type_label"
-          header="Collection Type"
-          filter
-          showFilterMatchModes={false}
-          style={{ width: "15%" }}
-          body={(row: DailyTripAssignmentRecord) => (
-            <StackCell
-              primary={<CollectionTypeBadge rec={row} />}
-              lines={[
-                {
-                  label: "Collection Points",
-                  value: String(
-                    (Array.isArray(row.collection_points)
-                      ? row.collection_points.length
-                      : 0) +
-                      (Array.isArray(row.household_collection_points)
-                        ? row.household_collection_points.length
-                        : 0),
-                  ),
-                },
-              ]}
-            />
-          )}
-        />
-        <Column
-          field="scheduled_time"
-          header="Time"
-          sortable={SORTABLE_FIELDS.has("scheduled_time")}
-          style={{ width: "10%" }}
-          body={(row: DailyTripAssignmentRecord) => (
-            <StackCell
-              primary={row.scheduled_time}
-              lines={[
-                {
-                  icon: "pi-play",
-                  title: "Actual Start",
-                  value: formatTimeOnly(row.actual_start_time),
-                },
-                {
-                  icon: "pi-stop",
-                  title: "Actual End",
-                  value: formatTimeOnly(row.actual_end_time),
-                },
-              ]}
-            />
-          )}
-        />
+                  ) : (
+                    (row.staff_template?.display_code ?? row.staff_template_id)
+                  )
+                }
+                lines={[
+                  {
+                    icon: "pi-user",
+                    title: "Driver",
+                    value: row.effective_staff?.driver,
+                  },
+                  {
+                    icon: "pi-users",
+                    title: "Operator",
+                    value: row.effective_staff?.operator,
+                  },
+                  row.vehicle?.vehicle_no && {
+                    icon: "pi-truck",
+                    title: row.vehicle_under_breakdown
+                      ? "Vehicle under breakdown"
+                      : "Vehicle",
+                    value: (
+                      <span
+                        className={`font-mono font-semibold ${
+                          row.vehicle_under_breakdown ? "text-red-600" : "text-gray-700 dark:text-gray-200"
+                        }`}
+                      >
+                        {row.vehicle.vehicle_no}
+                      </span>
+                    ),
+                  },
+                ]}
+              />
+            )}
+          />
+        )}
+        {columnState.isVisible("location") &&
+          locationColumn<DailyTripAssignmentRecord>({
+            header: t("common.location"),
+            levels: [
+              {
+                label: "Panchayat",
+                value: (row) =>
+                  row.panchayat?.panchayat_name ??
+                  row.trip_plan?.panchayat?.panchayat_name,
+              },
+              { label: "Zone", value: zoneText },
+              { label: "Ward", value: wardText },
+            ],
+          })}
+        {columnState.isVisible("collection_type") && (
+          <Column
+            field="_collection_type_label"
+            header={t("admin.daily_trip_assignment.collection_type", "Collection type")}
+            body={(row: DailyTripAssignmentRecord) => (
+              <StackCell
+                primary={<CollectionTypeBadge rec={row} />}
+                lines={[
+                  {
+                    label: t("admin.daily_trip_assignment.collection_points_title", "Collection Points"),
+                    value: String(stopCount(row)),
+                  },
+                ]}
+              />
+            )}
+          />
+        )}
+        {columnState.isVisible("time") && (
+          <Column
+            field="scheduled_time"
+            header={t("admin.daily_trip_assignment.start_time", "Start time")}
+            sortable={SORTABLE_FIELDS.has("scheduled_time")}
+            style={{ width: "9rem" }}
+            body={(row: DailyTripAssignmentRecord) => (
+              <StackCell
+                primary={row.scheduled_time}
+                lines={[
+                  {
+                    icon: "pi-play",
+                    title: "Actual Start",
+                    value: formatTimeOnly(row.actual_start_time),
+                  },
+                  {
+                    icon: "pi-stop",
+                    title: "Actual End",
+                    value: formatTimeOnly(row.actual_end_time),
+                  },
+                ]}
+              />
+            )}
+          />
+        )}
         <Column
           field="status"
-          header="Status"
-          body={(row: DailyTripAssignmentRecord) => (
-            <div className="flex flex-col gap-1">
-              {statusTemplate(row)}
-            </div>
-          )}
-          filter
-          showFilterMatchModes={false}
+          header={t("common.status")}
+          body={statusTemplate}
           sortable={SORTABLE_FIELDS.has("status")}
-          style={{ width: "17%" }}
+          style={{ width: "11rem" }}
         />
         <Column
           header={t("common.actions")}
           body={actionTemplate}
           exportable={false}
-          style={{ width: "7%" }}
+          style={{ width: "6.5rem", textAlign: "center" }}
         />
-      </DataTable>
+      </ExpandableDataTable>
+
+      {drawer.key > 0 && (
+        <Suspense fallback={null}>
+          <DailyTripAssignmentForm
+            key={drawer.key}
+            variant="drawer"
+            open={drawer.open}
+            recordId={drawer.id}
+            initialCompanyId={drawerScope?.companyId ?? companyUniqueId}
+            initialProjectId={drawerScope?.projectId ?? projectId}
+            onCancel={closeDrawer}
+            onSaved={() => {
+              closeDrawer();
+              void loadRows(first / rowsPerPage + 1, rowsPerPage, searchTerm, ordering);
+            }}
+          />
+        </Suspense>
+      )}
 
       <Dialog
         open={Boolean(retripRow)}

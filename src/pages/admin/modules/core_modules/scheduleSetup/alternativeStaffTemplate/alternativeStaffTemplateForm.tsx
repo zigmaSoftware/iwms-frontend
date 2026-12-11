@@ -20,6 +20,7 @@ import { alternativeStaffTemplateSchema } from "@/schemas/core_modules/scheduleS
 import { requireWhenVisible } from "@/schemas/shared/visibility";
 import { parseWithSchema, type FieldErrors } from "@/schemas/shared/parseFormErrors";
 import { FieldError } from "@/components/form/FieldError";
+import { FormDrawer, FormSection } from "@/components/common/kit";
 
 /* ================= TYPES ================= */
 
@@ -59,10 +60,22 @@ const ALTERNATIVE_STAFF_TEMPLATE_FIELDS: Record<string, string[]> = {
 
 /* ================= COMPONENT ================= */
 
-export default function AlternativeStaffTemplateForm() {
+export type AlternativeStaffTemplateFormProps = {
+  variant?: "page" | "drawer";
+  open?: boolean;
+  recordId?: string | null;
+  initialCompanyId?: string | null;
+  initialProjectId?: string | null;
+  onCancel?: () => void;
+  onSaved?: () => void;
+};
+
+export default function AlternativeStaffTemplateForm({ variant = "page", open = true, recordId, initialCompanyId, initialProjectId, onCancel, onSaved }: AlternativeStaffTemplateFormProps = {}) {
+  const isDrawer = variant === "drawer";
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const { id } = useParams<{ id?: string }>();
+  const params = useParams<{ id?: string }>();
+  const id = isDrawer ? (recordId ?? undefined) : params.id;
   const isEdit = Boolean(id);
   const { showField, filterPayload } = useFieldVisibility(
     "staff-masters",
@@ -88,7 +101,8 @@ export default function AlternativeStaffTemplateForm() {
   const [selectedProjectId, setSelectedProjectId] = useState("");
 
   const location = useLocation();
-  const routeState = location.state as { companyUniqueId?: string; projectId?: string } | null;
+  const pageRouteState = location.state as { companyUniqueId?: string; projectId?: string } | null;
+  const routeState = isDrawer ? { companyUniqueId: initialCompanyId ?? undefined, projectId: initialProjectId ?? undefined } : pageRouteState;
   const {
     companyUniqueId: globalCompanyId,
     projectId: globalProjectId,
@@ -587,13 +601,13 @@ export default function AlternativeStaffTemplateForm() {
       isEdit &&
       formData.approval_status === "APPROVED"
     ) {
-      Swal.fire("Warning", "Approved records cannot be modified.", "warning");
+      Swal.fire(t("common.warning"), t("admin.alternative_staff_template.approved_locked"), "warning");
       return;
     }
 
     // from_date must be <= to_date
     if (formData.from_date && formData.to_date && formData.from_date > formData.to_date) {
-      Swal.fire("Validation Error", "From date must be on or before the To date.", "error");
+      Swal.fire(t("admin.alternative_staff_template.validation_error"), t("admin.alternative_staff_template.error_date_range"), "error");
       return;
     }
 
@@ -612,12 +626,12 @@ export default function AlternativeStaffTemplateForm() {
 
       if (overlapping.length > 0) {
         const confirm = await Swal.fire({
-          title: "Overlap Warning",
-          text: `The selected date range overlaps with ${overlapping.length} existing record(s) for this staff template. Do you want to continue?`,
+          title: t("admin.alternative_staff_template.overlap_title"),
+          text: t("admin.alternative_staff_template.overlap_text", { count: overlapping.length }),
           icon: "warning",
           showCancelButton: true,
-          confirmButtonText: "Yes, continue",
-          cancelButtonText: "Cancel",
+          confirmButtonText: t("admin.alternative_staff_template.yes_continue"),
+          cancelButtonText: t("common.cancel"),
         });
         if (!confirm.isConfirmed) return;
       }
@@ -647,11 +661,12 @@ export default function AlternativeStaffTemplateForm() {
         await alternativeStaffTemplateApi.create(payload);
       }
 
-      Swal.fire("Success", "Saved successfully", "success");
+      Swal.fire(t("common.success"), t("common.saved_success"), "success");
         // sync global filters to match the form selection before returning
         try { onGlobalCompanyChange(selectedCompanyId); } catch {}
         try { setGlobalProjectId(selectedProjectId); } catch {}
-        navigate(
+        if (onSaved) onSaved();
+        else navigate(
           `${ENC_LIST_PATH}?company_unique_id=${encodeURIComponent(
             String(selectedCompanyId || "")
           )}&project_id=${encodeURIComponent(String(selectedProjectId || ""))}`
@@ -662,9 +677,9 @@ export default function AlternativeStaffTemplateForm() {
         err?.response?.data?.non_field_errors?.[0] ||
         err?.response?.data?.staff_template?.[0] ||
         err?.response?.data?.effective_date?.[0] ||
-        "Error occurred";
+        t("common.unexpected_error");
 
-      Swal.fire("Save failed", errorMessage, "error");
+      Swal.fire(t("common.save_failed"), errorMessage, "error");
     } finally {
       setLoading(false);
     }
@@ -730,11 +745,10 @@ export default function AlternativeStaffTemplateForm() {
      RENDER
   ============================ */
 
-  return (
-    <div className="p-3">
+  const formContent = (
       <ComponentCard
-        title={isEdit ? "Edit Alternative Staff" : "Add Alternative Staff"}
-        desc="Configure temporary or permanent staff substitution"
+        title={isEdit ? t("admin.alternative_staff_template.form_title_edit") : t("admin.alternative_staff_template.form_title_add")}
+        desc={t("admin.alternative_staff_template.form_desc")}
       >
         <form onSubmit={handleSubmit} className="space-y-6">
 
@@ -746,13 +760,19 @@ export default function AlternativeStaffTemplateForm() {
             </div>
           )}
 
+          <FormSection
+            index={1}
+            title={t("admin.alternative_staff_template.form_title_add")}
+            description={t("admin.alternative_staff_template.form_desc")}
+            columns={1}
+          >
           <div className="grid md:grid-cols-2 gap-5">
 
             {/* COMPANY — always first so user sets scope before other fields */}
             {showField("company_id") && (
               <div>
                 <Label htmlFor="company_id">
-                  {t("admin.nav.company") || "Company"}
+                  {t("admin.nav.company")}
                   <span className="text-red-500 ml-1">*</span>
                 </Label>
                 <Select
@@ -760,7 +780,7 @@ export default function AlternativeStaffTemplateForm() {
                   value={selectedCompanyId}
                   options={companyOptions}
                   placeholder={
-                    t("admin.nav.company_placeholder") || "Select company"
+                    t("admin.nav.company_placeholder")
                   }
                   onChange={(value) => {
                     setSelectedCompanyId(value);
@@ -781,7 +801,7 @@ export default function AlternativeStaffTemplateForm() {
             {showField("project_id") && (
               <div>
                 <Label htmlFor="project_id">
-                  {t("admin.nav.project") || "Project"}
+                  {t("admin.nav.project")}
                   <span className="text-red-500 ml-1">*</span>
                 </Label>
                 <Select
@@ -789,7 +809,7 @@ export default function AlternativeStaffTemplateForm() {
                   value={selectedProjectId}
                   options={projectOptions}
                   placeholder={
-                    t("admin.nav.project_placeholder") || "Select project"
+                    t("admin.nav.project_placeholder")
                   }
                   onChange={(value) => {
                     setSelectedProjectId(value);
@@ -808,7 +828,7 @@ export default function AlternativeStaffTemplateForm() {
             {/* STAFF TEMPLATE — scoped to selected company + project */}
             {showField("staff_template") && (
               <div>
-                <Label>Staff Template</Label>
+                <Label>{t("admin.alternative_staff_template.staff_template")}</Label>
                 <Select
                   value={formData.staff_template}
                   options={staffTemplateOptionsWithCurrent}
@@ -826,7 +846,7 @@ export default function AlternativeStaffTemplateForm() {
             {showField("from_date") && (
               <div>
                 <Label>
-                  {t("admin.reports.trip_summary.filters.from_date") || "From Date"}
+                  {t("admin.alternative_staff_template.from_date")}
                   <span className="text-red-500 ml-1">*</span>
                 </Label>
                 <InputField
@@ -846,7 +866,7 @@ export default function AlternativeStaffTemplateForm() {
             {showField("to_date") && (
               <div>
                 <Label>
-                  {t("admin.reports.trip_summary.filters.to_date") || "To Date"}
+                  {t("admin.alternative_staff_template.to_date")}
                   <span className="text-red-500 ml-1">*</span>
                 </Label>
                 <InputField
@@ -887,7 +907,7 @@ export default function AlternativeStaffTemplateForm() {
             {showField("driver") && (
               <div>
                 <Label>
-                  {t("admin.staff_template.primary_driver") || "Driver"}
+                  {t("admin.alternative_staff_template.primary_driver")}
                   <span className="text-red-500 ml-1">*</span>
                 </Label>
                 <Select
@@ -908,7 +928,7 @@ export default function AlternativeStaffTemplateForm() {
             {showField("operator") && (
               <div>
                 <Label>
-                  {t("admin.staff_template.primary_operator") || "Operator"}
+                  {t("admin.alternative_staff_template.primary_operator")}
                   <span className="text-red-500 ml-1">*</span>
                 </Label>
                 <Select
@@ -929,7 +949,7 @@ export default function AlternativeStaffTemplateForm() {
             {showField("extra_operator") && (
               <div>
                 <Label>
-                  {t("admin.staff_template.extra_staff") || "Extra Operator"}
+                  {t("admin.alternative_staff_template.extra_staff")}
                 </Label>
                 <MultiSelect
                   value={formData.extra_operator}
@@ -975,8 +995,7 @@ export default function AlternativeStaffTemplateForm() {
             {showField("change_reason") && (
               <div>
                 <Label>
-                  {t("admin.alternative_staff_template.change_reason") ||
-                    "Change Reason"}
+                  {t("admin.alternative_staff_template.change_reason")}
                   <span className="text-red-500 ml-1">*</span>
                 </Label>
                 <InputField
@@ -995,13 +1014,13 @@ export default function AlternativeStaffTemplateForm() {
             )}
 
           </div>
+          </FormSection>
 
           {/* REMARKS */}
           {showField("change_remarks") && (
             <div>
               <Label>
-                {t("admin.alternative_staff_template.change_remarks") ||
-                  "Remarks"}
+                {t("admin.alternative_staff_template.change_remarks")}
               </Label>
               <InputField
                 value={formData.change_remarks}
@@ -1043,6 +1062,11 @@ export default function AlternativeStaffTemplateForm() {
 
         </form>
       </ComponentCard>
-    </div>
   );
+
+  if (isDrawer) {
+    return <FormDrawer open={open} onOpenChange={(next) => !next && (onCancel ? onCancel() : navigate(ENC_LIST_PATH))} title={isEdit ? t("admin.alternative_staff_template.form_title_edit") : t("admin.alternative_staff_template.form_title_add")} description={t("admin.alternative_staff_template.form_desc")} width="lg">{formContent}</FormDrawer>;
+  }
+
+  return <div className="p-3">{formContent}</div>;
 }

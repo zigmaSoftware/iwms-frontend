@@ -1,22 +1,30 @@
 import type { Bin, BinApiRow } from "./types";
-import { getEncryptedRoute } from "@/utils/routeCache";
-import { createCrudRoutePaths } from "@/utils/routePaths";
-import { useEffect, useRef, useState } from "react";
-import { DataTable } from "@/components/common/SafeDataTable";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import {
+  AddButton,
+  ColumnVisibilityMenu,
+  ExpandableDataTable,
+  ExportSlot,
+  PageHeader,
+  StatCard,
+  StatGrid,
+  useColumnVisibility,
+  type DetailField,
+} from "@/components/common/kit";
+import { CheckCircle2, CircleSlash, QrCode, Trash2 } from "lucide-react";
 import { Column } from "primereact/column";
-import { Button } from "primereact/button";
 import { FilterMatchMode } from "primereact/api";
 import type {
   DataTablePageEvent,
   DataTableSortEvent,
   SortOrder,
 } from "primereact/datatable";
-import { useNavigate, useLocation } from "react-router-dom";
+import { useLocation } from "react-router-dom";
 import Swal from "@/lib/notify";
 import { confirmDeleteWithReason, withDeleteReason } from "@/utils/deleteReason";
 import { useTranslation } from "react-i18next";
 
-import "primereact/resources/themes/lara-light-cyan/theme.css";
+import "primereact/resources/themes/lara-light-indigo/theme.css";
 import "primereact/resources/primereact.min.css";
 import "primeicons/primeicons.css";
 
@@ -47,11 +55,8 @@ const toRecordList = (value: unknown): Record<string, unknown>[] => {
   return [];
 };
 
-const { encMasters, encBins } = getEncryptedRoute();
-const { newPath: ENC_NEW_PATH, editPath: ENC_EDIT_PATH } = createCrudRoutePaths(
-  encMasters,
-  encBins,
-);
+// Add/Edit open in a slide-over; loaded on first open only.
+const BinForm = lazy(() => import("./BinForm"));
 
 const BIN_COLUMN_FIELDS: Record<string, string[]> = {
   bin_name: ["bin_name", "name"],
@@ -109,7 +114,18 @@ export default function BinList() {
   });
 
 
-  const navigate = useNavigate();
+  // Bumped by Refresh / after a save to re-run the load effect.
+  const [reloadKey, setReloadKey] = useState(0);
+  // Add/Edit drawer: `key` bumps on every open so the form starts fresh; the
+  // form stays mounted after closing so its slide-out can play.
+  const [formDrawer, setFormDrawer] = useState<{ open: boolean; id: string | null; key: number }>({
+    open: false,
+    id: null,
+    key: 0,
+  });
+  const openFormDrawer = (id: string | null) =>
+    setFormDrawer((current) => ({ open: true, id, key: current.key + 1 }));
+  const closeFormDrawer = () => setFormDrawer((current) => ({ ...current, open: false }));
   const [binRows, setBinRows] = useState<BinApiRow[]>([]);
   const [totalRecords, setTotalRecords] = useState(0);
   const [rowsPerPage, setRowsPerPage] = useState(10);
@@ -197,6 +213,7 @@ export default function BinList() {
     globalFilterValue,
     ordering,
     t,
+    reloadKey,
   ]);
 
   const onPage = (event: DataTablePageEvent) => {
@@ -320,6 +337,12 @@ export default function BinList() {
               : item,
           ),
         );
+        Swal.fire({
+          icon: "success",
+          title: t("common.updated_success"),
+          timer: 1500,
+          showConfirmButton: false,
+        });
       } catch {
         Swal.fire(t("common.error"), t("common.update_status_failed"), "error");
       } finally {
@@ -365,11 +388,7 @@ export default function BinList() {
   const actionBodyTemplate = (row: Bin) => (
     <div className="flex justify-center">
       <ActionMenu
-        onEdit={() =>
-          navigate(ENC_EDIT_PATH(row.unique_id), {
-            state: { companyUniqueId, projectId },
-          })
-        }
+        onEdit={() => openFormDrawer(row.unique_id)}
         onDelete={() => void handleDelete(row.unique_id)}
       />
     </div>
@@ -400,35 +419,153 @@ export default function BinList() {
   const cap = (str?: string) =>
     str ? str.charAt(0).toUpperCase() + str.slice(1).toLowerCase() : "";
 
+  // Optional columns (Columns menu); hidden ones move into the expand panel.
+  const columnState = useColumnVisibility(
+    "bins",
+    useMemo(
+      () => [
+        { key: "bin_name", label: t("admin.nav.bin_master"), locked: true },
+        { key: "bin_capacity", label: t("common.bin_capacity"), defaultVisible: false },
+        { key: "location", label: t("common.location") },
+        { key: "waste_type_name", label: t("common.waste_type") },
+        { key: "qr_code", label: t("admin.bin.qr_label"), defaultVisible: false },
+        { key: "is_active", label: t("common.status"), locked: true },
+      ],
+      [t],
+    ),
+  );
+  const [exportSlot, setExportSlot] = useState<HTMLDivElement | null>(null);
+
+  const locationHidden = columnState.isVisible("location");
+  const detailFields: DetailField<Bin>[] = [
+    {
+      key: "bin_capacity",
+      label: t("common.bin_capacity"),
+      group: t("common.ui_kit.details"),
+      value: (row) => row.bin_capacity,
+      hidden: !showCol("bin_capacity") || columnState.isVisible("bin_capacity"),
+    },
+    {
+      key: "waste_type",
+      label: t("common.waste_type"),
+      group: t("common.ui_kit.details"),
+      value: (row) => cap(wasteTypeTemplate(row)),
+      hidden: !showCol("waste_type_name") || columnState.isVisible("waste_type_name"),
+    },
+    {
+      key: "bin_type",
+      label: t("common.bin_type"),
+      group: t("common.ui_kit.details"),
+      value: (row) => cap(row.bin_type),
+    },
+    {
+      key: "qr_code",
+      label: t("admin.bin.qr_label"),
+      group: t("common.ui_kit.details"),
+      value: (row) => qrTemplate(row),
+      hidden: !showCol("qr_code") || columnState.isVisible("qr_code"),
+    },
+    {
+      key: "panchayat",
+      label: t("common.panchayat"),
+      group: t("common.location"),
+      value: (row) => cap(row.panchayat_name || row.panchayat),
+      hidden: !showCol("panchayat_name") || locationHidden,
+    },
+    {
+      key: "zone",
+      label: t("admin.nav.zone"),
+      group: t("common.location"),
+      value: (row) => cap(row.zone_name),
+      hidden: !showCol("zone_name") || locationHidden,
+    },
+    {
+      key: "ward",
+      label: t("admin.nav.ward"),
+      group: t("common.location"),
+      value: (row) => cap(row.ward_name || row.ward),
+      hidden: !showCol("ward_name") || locationHidden,
+    },
+    {
+      key: "latitude",
+      label: t("common.latitude"),
+      group: t("common.location"),
+      value: (row) => row.latitude,
+    },
+    {
+      key: "longitude",
+      label: t("common.longitude"),
+      group: t("common.location"),
+      value: (row) => row.longitude,
+    },
+    { key: "company", label: t("common.company"), group: t("admin.bin.group_organisation", "Organisation"), value: (row) => row.company_name },
+    { key: "project", label: t("common.project"), group: t("admin.bin.group_organisation", "Organisation"), value: (row) => row.project_name },
+  ];
+
+  const activeOnPage = bins.filter((bin) => bin.is_active).length;
+  const withQrOnPage = bins.filter((bin) => Boolean(bin.bin_qr)).length;
+
   return (
-    <div className="p-3">
-      <div className="flex min-w-0 flex-wrap items-start justify-between gap-3 mb-4">
-        <div className="min-w-0 flex-1">
-          <h1 className="text-2xl font-semibold text-gray-800">
-            {t("admin.nav.bin_master")}
-          </h1>
-          <p className="text-sm text-gray-500">
-            {t("common.manage_item_records", {
-              item: t("admin.nav.bin_master"),
-            })}
-          </p>
-        </div>
+    <div className="p-3 sm:p-4">
+      <PageHeader
+        title={t("admin.nav.bin_master")}
+        subtitle={t("common.manage_item_records", {
+          item: t("admin.nav.bin_master"),
+        })}
+        actions={
+          <>
+            <ExportSlot slotRef={setExportSlot} />
+            <Can action="add">
+              <AddButton
+                label={t("common.add_item", { item: t("admin.nav.bin_creation") })}
+                onClick={() => openFormDrawer(null)}
+              />
+            </Can>
+          </>
+        }
+      />
 
-        <div className="flex items-center gap-3">
-          <Can action="add">
-            <Button
-              label={t("common.add_item", { item: t("admin.nav.bin_creation") })}
-              icon="pi pi-plus"
-              className="p-button-success"
-              onClick={() =>
-                navigate(ENC_NEW_PATH, { state: { companyUniqueId, projectId } })
-              }
-            />
-          </Can>
-        </div>
-      </div>
+      <StatGrid>
+        <StatCard
+          index={0}
+          icon={Trash2}
+          tone="primary"
+          label={`${t("common.ui_kit.total")} · ${t("admin.nav.bin_master")}`}
+          value={totalRecords}
+          loading={isLoading && totalRecords === 0}
+          trend={t("common.ui_kit.across_all_pages")}
+        />
+        <StatCard
+          index={1}
+          icon={CheckCircle2}
+          tone="secondary"
+          label={t("common.ui_kit.active")}
+          value={activeOnPage}
+          loading={isLoading}
+          trend={t("common.ui_kit.on_this_page")}
+        />
+        <StatCard
+          index={2}
+          icon={CircleSlash}
+          tone="amber"
+          label={t("common.ui_kit.inactive")}
+          value={bins.length - activeOnPage}
+          loading={isLoading}
+          trend={t("common.ui_kit.on_this_page")}
+          trendTone={bins.length - activeOnPage > 0 ? "amber" : "neutral"}
+        />
+        <StatCard
+          index={3}
+          icon={QrCode}
+          tone="blue"
+          label={t("admin.bin.stat_with_qr", "With QR code")}
+          value={withQrOnPage}
+          loading={isLoading}
+          trend={t("common.ui_kit.on_this_page")}
+        />
+      </StatGrid>
 
-      <DataTable
+      <ExpandableDataTable<Bin>
         header={
           <FilterBar
             searchValue={globalFilterValue}
@@ -468,39 +605,36 @@ export default function BinList() {
         ]}
         stripedRows
         showGridlines
-        fitWidth
         loading={isLoading}
         className="p-datatable-sm"
+        detailFields={detailFields}
+        documentsSlot={exportSlot}
+        toolbarExtras={<ColumnVisibilityMenu state={columnState} compact />}
+        onRefresh={() => setReloadKey((key) => key + 1)}
       >
         <Column
           header={t("common.s_no")}
           body={indexTemplate}
-          style={{ width: "5%" }}
+          style={{ width: "4.5rem" }}
         />
         {showCol("bin_name") && (
           <Column
             field="bin_name"
             header={t("common.item_name", { item: t("admin.nav.bin_master") })}
             sortable
-            filter
-            showFilterMatchModes={false}
-            body={(row: Bin) => cap(row.bin_name)}
-            style={{ width: "22%" }}
+            body={(row: Bin) => <span className="font-semibold">{cap(row.bin_name)}</span>}
           />
         )}
-        {showCol("bin_capacity") && (
+        {showCol("bin_capacity") && columnState.isVisible("bin_capacity") && (
           <Column
             field="bin_capacity"
             header={t("common.bin_capacity")}
             sortable
-            filter
-            showFilterMatchModes={false}
-            style={{ width: "14%" }}
+            style={{ width: "8rem" }}
           />
         )}
-        {locationColumn<Bin>({
+        {columnState.isVisible("location") && locationColumn<Bin>({
           header: t("common.location"),
-          style: { width: "20%" },
           levels: [
             showCol("panchayat_name") && {
               label: t("common.panchayat"),
@@ -516,23 +650,19 @@ export default function BinList() {
             },
           ],
         })}
-        {showCol("waste_type_name") && (
+        {showCol("waste_type_name") && columnState.isVisible("waste_type_name") && (
           <Column
             field="waste_type_name"
             header={t("common.waste_type")}
             body={(row: Bin) => cap(wasteTypeTemplate(row))}
-            sortable
-            filter
-            showFilterMatchModes={false}
-            style={{ width: "15%" }}
           />
         )}
-        {showCol("qr_code") && (
+        {showCol("qr_code") && columnState.isVisible("qr_code") && (
           <Column
             field="qr_code"
             header={t("admin.bin.qr_label")}
             body={(row: Bin) => qrTemplate(row)}
-            style={{ width: "9%", textAlign: "center" }}
+            style={{ width: "6rem", textAlign: "center" }}
           />
         )}
         {showCol("is_active") && (
@@ -540,16 +670,34 @@ export default function BinList() {
             field="is_active"
             header={t("common.status")}
             body={(row: Bin) => statusBodyTemplate(row)}
-            style={{ width: "8%", textAlign: "center" }}
+            style={{ width: "7.5rem" }}
           />
         )}
         <Column
           field="actions"
           header={t("common.actions")}
           body={(row: Bin) => actionBodyTemplate(row)}
-          style={{ width: "7%", textAlign: "center" }}
+          style={{ width: "6.5rem", textAlign: "center" }}
         />
-      </DataTable>
+      </ExpandableDataTable>
+
+      {formDrawer.key > 0 && (
+        <Suspense fallback={null}>
+          <BinForm
+            key={formDrawer.key}
+            variant="drawer"
+            open={formDrawer.open}
+            recordId={formDrawer.id}
+            initialCompanyId={companyUniqueId}
+            initialProjectId={projectId}
+            onCancel={closeFormDrawer}
+            onSaved={() => {
+              closeFormDrawer();
+              setReloadKey((key) => key + 1);
+            }}
+          />
+        </Suspense>
+      )}
 
       <QrPreviewDialog
         open={Boolean(selectedQrBin)}

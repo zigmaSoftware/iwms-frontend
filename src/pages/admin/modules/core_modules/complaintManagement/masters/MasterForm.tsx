@@ -1,9 +1,10 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { Check } from "lucide-react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import Swal from "@/lib/notify";
 import ComponentCard from "@/components/common/ComponentCard";
-import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -27,6 +28,7 @@ import { CompanyProjectFields } from "@/components/common/CompanyProjectFields";
 import { useCompanyProjectSelection } from "@/hooks/useCompanyProjectSelection";
 import type { ComplaintSlaEscalationLevel } from "@/features/complaintTicketing/types";
 import type { ProjectStaffHierarchyRow } from "@/pages/admin/modules/superadmin/roleManagement/projectStaffHierarchy/types";
+import { FormDrawer, FormSection, ValidatedField } from "@/components/common/kit";
 
 type Props = {
   kind: MasterKind;
@@ -37,6 +39,21 @@ type Props = {
    * the Desk's view-only list.
    */
   moduleSegment?: string;
+  /** "page" (default) = the routed Add/Edit screens; "drawer" = the
+   *  slide-over opened from a list. */
+  variant?: "page" | "drawer";
+  /** Drawer only: whether the panel is open (stays mounted so the close
+   *  animation can play). */
+  open?: boolean;
+  /** Drawer only: the record to edit; omit to add a new one. */
+  recordId?: string | null;
+  /** Drawer only: preselected category for a new subcategory (replaces the
+   *  page route's `?category=` param). */
+  initialCategoryId?: string | null;
+  /** Drawer only: close without saving. */
+  onCancel?: () => void;
+  /** Drawer only: called after a successful create/update. */
+  onSaved?: () => void;
 };
 
 const emptyForm = {
@@ -60,9 +77,21 @@ const emptyForm = {
   is_active: true,
 };
 
-export default function MasterForm({ kind, moduleSegment }: Props) {
+export default function MasterForm({
+  kind,
+  moduleSegment,
+  variant = "page",
+  open = true,
+  recordId,
+  initialCategoryId,
+  onCancel,
+  onSaved,
+}: Props) {
+  const isDrawer = variant === "drawer";
+  const { t } = useTranslation();
   const navigate = useNavigate();
-  const { id } = useParams();
+  const params = useParams();
+  const id = isDrawer ? (recordId ?? undefined) : params.id;
   // Which kinds carry company/project (migrations 0002 and 0003). Priority,
   // status, source, language and module stay global — they are code-keyed
   // vocabularies the routing and SLA resolvers look up by code.
@@ -88,7 +117,12 @@ export default function MasterForm({ kind, moduleSegment }: Props) {
   // "Add Subcategory" button (which links here with `?category=<id>`) should
   // return there with that category still selected, not to the standalone
   // Subcategories list.
-  const prefillCategoryId = kind === "subcategory" ? searchParams.get("category") : null;
+  const prefillCategoryId =
+    kind === "subcategory"
+      ? isDrawer
+        ? (initialCategoryId ?? null)
+        : searchParams.get("category")
+      : null;
   const returnPath = prefillCategoryId
     ? `${createCrudRoutePaths(routeBase, routes.encComplaintCategories).listPath}?selected=${prefillCategoryId}`
     : listPath;
@@ -97,8 +131,8 @@ export default function MasterForm({ kind, moduleSegment }: Props) {
   // they were already looking at. Only applies to a fresh subcategory (an
   // edit load below overwrites `category` with the record's own value).
   const [form, setForm] = useState(() =>
-    kind === "subcategory" && searchParams.get("category")
-      ? { ...emptyForm, category_id: searchParams.get("category") ?? "" }
+    kind === "subcategory" && prefillCategoryId
+      ? { ...emptyForm, category_id: prefillCategoryId }
       : emptyForm,
   );
   const [categories, setCategories] = useState<any[]>([]);
@@ -108,6 +142,8 @@ export default function MasterForm({ kind, moduleSegment }: Props) {
   const [sources, setSources] = useState<any[]>([]);
   const [departments, setDepartments] = useState<any[]>([]);
   const [saving, setSaving] = useState(false);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [submitAttempts, setSubmitAttempts] = useState(0);
   // Per-hierarchy-level resolve windows for the SLA rule. One row per
   // escalation-enabled level of the selected project's ProjectStaffHierarchy
   // — level/role are read-only, and which levels take part (e.g. Driver/
@@ -239,16 +275,26 @@ export default function MasterForm({ kind, moduleSegment }: Props) {
       prev.map((row, i) => (i === index ? { ...row, resolve_within_minutes: value } : row)),
     );
 
-  const setValue = (key: keyof typeof emptyForm, value: string | boolean) =>
+  const setValue = (key: keyof typeof emptyForm, value: string | boolean) => {
     setForm((prev) => ({ ...prev, [key]: value }));
+    setFieldErrors((prev) => (prev[key] ? { ...prev, [key]: "" } : prev));
+  };
 
   const save = async (event: React.FormEvent) => {
     event.preventDefault();
     const result = buildComplaintMasterSchema(kind).safeParse(form);
     if (!result.success) {
+      const errors: Record<string, string> = {};
+      for (const issue of result.error.issues) {
+        const key = issue.path.join(".") || "form";
+        if (!errors[key]) errors[key] = issue.message;
+      }
+      setFieldErrors(errors);
+      setSubmitAttempts((count) => count + 1);
       Swal.fire("Invalid fields", toSwalMessage(result.error), "warning");
       return;
     }
+    setFieldErrors({});
 
     const common = { is_active: form.is_active };
     const payload: Record<string, unknown> =
@@ -307,10 +353,12 @@ export default function MasterForm({ kind, moduleSegment }: Props) {
       // disappears from every company-filtered list, so refuse rather than
       // write a row nobody can find.
       if (!companyUniqueId) {
+        setSubmitAttempts((count) => count + 1);
         Swal.fire("Company required", "Select a company before saving.", "warning");
         return;
       }
       if (!projectId) {
+        setSubmitAttempts((count) => count + 1);
         Swal.fire("Project required", "Select a project before saving.", "warning");
         return;
       }
@@ -323,7 +371,8 @@ export default function MasterForm({ kind, moduleSegment }: Props) {
       if (id) await api.update(id, payload);
       else await api.create(payload);
       Swal.fire("Saved", `${config.title} saved successfully.`, "success");
-      navigate(returnPath);
+      if (onSaved) onSaved();
+      else navigate(returnPath);
     } catch (err) {
       Swal.fire("Error", errorText(err, "Save failed"), "error");
     } finally {
@@ -331,10 +380,33 @@ export default function MasterForm({ kind, moduleSegment }: Props) {
     }
   };
 
-  return (
-    <ComponentCard title={`${id ? "Edit" : "Add"} ${config.title}`}>
-      <form onSubmit={save} className="grid grid-cols-1 gap-5 md:grid-cols-2">
-        {isScoped && (
+  const closeForm = () => {
+    if (onCancel) onCancel();
+    else navigate(returnPath);
+  };
+
+  const err = (key: string) => fieldErrors[key] || undefined;
+  const organisationMissing = submitAttempts > 0 && (!companyUniqueId || !projectId);
+  const detailsHasError = ["code", "name", "category_id", "priority_id"].some((key) => Boolean(fieldErrors[key]));
+  let sectionIndex = 0;
+  const nextIndex = () => {
+    sectionIndex += 1;
+    return sectionIndex;
+  };
+
+  const categoryOptions = scopedCategories.map((item) => ({ value: String(item.unique_id), label: capitalize(item.category_name) }));
+  const priorityOptions = priorities.map((item) => ({ value: String(item.unique_id), label: capitalize(item.priority_name) }));
+
+  const sections = (
+    <div className="space-y-3 sm:space-y-4">
+      {isScoped && (
+        <FormSection
+          index={nextIndex()}
+          title={t("admin.complaint.form.section_organisation", "Organisation")}
+          description={t("admin.complaint.form.section_organisation_desc", "Company and project this record belongs to.")}
+          columns={2}
+          hasError={organisationMissing}
+        >
           <CompanyProjectFields
             companyUniqueId={companyUniqueId}
             projectId={projectId}
@@ -345,88 +417,108 @@ export default function MasterForm({ kind, moduleSegment }: Props) {
             onCompanyChange={onCompanyChange}
             setProjectId={setProjectId}
           />
-        )}
+        </FormSection>
+      )}
+
+      <FormSection
+        index={nextIndex()}
+        title={t("admin.complaint.form.section_details", "Details")}
+        description={
+          kind === "slaRule"
+            ? t("admin.complaint.form.section_sla_details_desc", "Which complaints this rule applies to.")
+            : t("admin.complaint.form.section_details_desc", "Code, name and defaults.")
+        }
+        columns={2}
+        hasError={detailsHasError}
+      >
         {kind === "slaRule" && (
           <>
-            <div>
-              <Label>Category</Label>
+            <ValidatedField label="Category" required error={err("category_id")} shakeSignal={submitAttempts}>
               <FormSelect
                 value={form.category_id}
                 onChange={(v) => setValue("category_id", v)}
-                options={scopedCategories.map((item) => ({ value: String(item.unique_id), label: capitalize(item.category_name) }))}
+                options={categoryOptions}
                 required
                 placeholder={"Select category"}
               />
-            </div>
-            <div>
-              <Label>Priority</Label>
+            </ValidatedField>
+            <ValidatedField label="Priority" required error={err("priority_id")} shakeSignal={submitAttempts}>
               <FormSelect
                 value={form.priority_id}
                 onChange={(v) => setValue("priority_id", v)}
-                options={priorities.map((item) => ({ value: String(item.unique_id), label: capitalize(item.priority_name) }))}
+                options={priorityOptions}
                 required
                 placeholder={"Select priority"}
               />
-            </div>
+            </ValidatedField>
           </>
         )}
         {kind === "subcategory" && (
-          <div>
-            <Label>Category</Label>
+          <ValidatedField label="Category" required error={err("category_id")} shakeSignal={submitAttempts}>
             <FormSelect
               value={form.category_id}
               onChange={(v) => setValue("category_id", v)}
-              options={scopedCategories.map((item) => ({ value: String(item.unique_id), label: capitalize(item.category_name) }))}
+              options={categoryOptions}
               required
               placeholder={"Select category"}
             />
-          </div>
+          </ValidatedField>
         )}
-        {kind !== "slaRule" && <div>
-          <Label>Code</Label>
-          <Input value={form.code} onChange={(e) => setValue("code", e.target.value)} required />
-        </div>}
-        {kind !== "slaRule" && <div>
-          <Label>Name</Label>
-          <Input value={form.name} onChange={(e) => setValue("name", e.target.value)} required />
-        </div>}
+        {kind !== "slaRule" && (
+          <ValidatedField
+            label="Code"
+            required
+            error={err("code")}
+            valid={!fieldErrors.code && form.code.trim().length > 0}
+            shakeSignal={submitAttempts}
+          >
+            <Input value={form.code} onChange={(e) => setValue("code", e.target.value)} required />
+          </ValidatedField>
+        )}
+        {kind !== "slaRule" && (
+          <ValidatedField
+            label="Name"
+            required
+            error={err("name")}
+            valid={!fieldErrors.name && form.name.trim().length > 0}
+            shakeSignal={submitAttempts}
+          >
+            <Input value={form.name} onChange={(e) => setValue("name", e.target.value)} required />
+          </ValidatedField>
+        )}
         {kind === "category" && (
-          <div>
-            <Label>Module</Label>
+          <ValidatedField label="Module">
             <FormSelect
               value={form.module_id}
               onChange={(v) => setValue("module_id", v)}
               options={modules.map((item) => ({ value: String(item.unique_id), label: capitalize(item.module_name) }))}
               placeholder={"None"}
             />
-          </div>
+          </ValidatedField>
         )}
         {["category", "subcategory"].includes(kind) && (
-          <div>
-            <Label>Default Priority</Label>
+          <ValidatedField label="Default Priority">
             <FormSelect
               value={form.default_priority_id}
               onChange={(v) => setValue("default_priority_id", v)}
-              options={priorities.map((item) => ({ value: String(item.unique_id), label: capitalize(item.priority_name) }))}
+              options={priorityOptions}
               placeholder={"None"}
             />
-          </div>
+          </ValidatedField>
         )}
         {kind === "category" && (
-          <div>
-            <Label>Default Department</Label>
+          <ValidatedField label="Default Department">
             <FormSelect
               value={form.default_department_id}
               onChange={(v) => setValue("default_department_id", v)}
               options={departments.map((item) => ({ value: String(item.unique_id), label: capitalize(item.department_name) }))}
               placeholder={"None"}
             />
-          </div>
+          </ValidatedField>
         )}
         {kind === "slaRule" && (
           <>
-            <div>
-              <Label>Subcategory</Label>
+            <ValidatedField label="Subcategory">
               <FormSelect
                 value={form.subcategory_id}
                 onChange={(v) => setValue("subcategory_id", v)}
@@ -435,102 +527,168 @@ export default function MasterForm({ kind, moduleSegment }: Props) {
                   .map((item) => ({ value: String(item.unique_id), label: capitalize(item.subcategory_name) }))}
                 placeholder="Any"
               />
-            </div>
-            <div>
-              <Label>Source</Label>
+            </ValidatedField>
+            <ValidatedField label="Source">
               <FormSelect
                 value={form.source_id}
                 onChange={(v) => setValue("source_id", v)}
                 options={sources.map((item) => ({ value: String(item.unique_id), label: capitalize(item.source_name) }))}
                 placeholder={"Any"}
               />
-            </div>
-            <div className="md:col-span-2">
-              <Label>Escalation Levels</Label>
-              <p className="mt-1 text-xs text-muted-foreground">
-                One row per escalation level of the selected project&apos;s staff hierarchy — levels
-                with Complaint Escalation switched off in Project Staff Hierarchy (e.g. Driver,
-                Operator) are skipped and not shown. A ticket starts at the lowest level and, if not
-                resolved within that level&apos;s time, hops to the next one above it.
-              </p>
-              {!projectId && (
-                <p className="mt-2 text-sm text-muted-foreground">
-                  Select a project above to load its escalation levels.
-                </p>
-              )}
-              {projectId && escalationLevels.length === 0 && (
-                <p className="mt-2 text-sm text-muted-foreground">
-                  This project has no escalation levels yet — set up its Project Staff Hierarchy
-                  (with Complaint Escalation on) first.
-                </p>
-              )}
-              {escalationLevels.length > 0 && (
-                <div className="mt-2 space-y-2">
-                  {escalationLevels.map((row, index) => (
-                    <div key={row.level} className="flex items-center gap-2">
-                      <div className="w-16 text-sm font-medium text-muted-foreground">
-                        L{row.level}
-                      </div>
-                      <div className="w-48 text-sm">{row.staffusertype_name}</div>
-                      <div className="flex-1">
-                        <Input
-                          type="number"
-                          min={1}
-                          placeholder="Resolve within minutes"
-                          value={row.resolve_within_minutes}
-                          onChange={(e) => setEscalationLevelMinutes(index, e.target.value)}
-                        />
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
+            </ValidatedField>
           </>
         )}
         {["module", "category", "priority"].includes(kind) && (
-          <div className="md:col-span-2">
-            <Label>Description</Label>
+          <ValidatedField label="Description" full>
             <Textarea rows={3} value={form.description} onChange={(e) => setValue("description", e.target.value)} />
-          </div>
+          </ValidatedField>
         )}
-        <div className="md:col-span-2 grid grid-cols-1 gap-3 md:grid-cols-4">
+      </FormSection>
+
+      {kind === "slaRule" && (
+        <FormSection
+          index={nextIndex()}
+          title="Escalation Levels"
+          description={t(
+            "admin.complaint.form.section_escalation_desc",
+            "Resolve-within time for each level of the project's staff hierarchy.",
+          )}
+          columns={1}
+          aside={
+            escalationLevels.length > 0 ? (
+              <span className="rounded-full bg-gray-100 px-2 py-0.5 text-[11px] font-semibold text-gray-600 dark:bg-white/10 dark:text-gray-300">
+                {escalationLevels.length}
+              </span>
+            ) : undefined
+          }
+        >
+          <div>
+            <p className="text-xs text-muted-foreground">
+              One row per escalation level of the selected project&apos;s staff hierarchy — levels
+              with Complaint Escalation switched off in Project Staff Hierarchy (e.g. Driver,
+              Operator) are skipped and not shown. A ticket starts at the lowest level and, if not
+              resolved within that level&apos;s time, hops to the next one above it.
+            </p>
+            {!projectId && (
+              <p className="mt-2 text-sm text-muted-foreground">
+                Select a project above to load its escalation levels.
+              </p>
+            )}
+            {projectId && escalationLevels.length === 0 && (
+              <p className="mt-2 text-sm text-muted-foreground">
+                This project has no escalation levels yet — set up its Project Staff Hierarchy
+                (with Complaint Escalation on) first.
+              </p>
+            )}
+            {escalationLevels.length > 0 && (
+              <div className="mt-3 space-y-2">
+                {escalationLevels.map((row, index) => (
+                  <div
+                    key={row.level}
+                    className="flex flex-wrap items-center gap-2 rounded-lg border border-border px-3 py-2 sm:flex-nowrap"
+                  >
+                    <span className="grid h-7 w-9 shrink-0 place-items-center rounded-md bg-green-50 text-xs font-bold text-green-700 dark:bg-green-500/15 dark:text-green-300">
+                      L{row.level}
+                    </span>
+                    <div className="min-w-0 flex-1 truncate text-sm sm:w-48 sm:flex-none">{row.staffusertype_name}</div>
+                    <div className="w-full sm:w-auto sm:flex-1">
+                      <Input
+                        type="number"
+                        min={1}
+                        placeholder="Resolve within minutes"
+                        value={row.resolve_within_minutes}
+                        onChange={(e) => setEscalationLevelMinutes(index, e.target.value)}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </FormSection>
+      )}
+
+      <FormSection
+        index={nextIndex()}
+        title={t("admin.complaint.form.section_settings", "Settings")}
+        description={t("admin.complaint.form.section_settings_desc", "Status and behaviour flags.")}
+        columns={2}
+      >
+        <label className="flex items-center gap-2 text-sm">
+          <Checkbox checked={form.is_active} onCheckedChange={(checked) => setValue("is_active", checked === true)} /> Active
+        </label>
+        {kind === "category" && (
           <label className="flex items-center gap-2 text-sm">
-            <Checkbox checked={form.is_active} onCheckedChange={(checked) => setValue("is_active", checked === true)} /> Active
+            <Checkbox checked={form.requires_location} onCheckedChange={(checked) => setValue("requires_location", checked === true)} /> Requires location
           </label>
-          {kind === "category" && (
-            <label className="flex items-center gap-2 text-sm">
-              <Checkbox checked={form.requires_location} onCheckedChange={(checked) => setValue("requires_location", checked === true)} /> Requires location
-            </label>
-          )}
-          {kind === "category" && (
-            <label className="flex items-center gap-2 text-sm">
-              <Checkbox checked={form.requires_media} onCheckedChange={(checked) => setValue("requires_media", checked === true)} /> Requires media
-            </label>
-          )}
-          {kind === "status" && (
-            <label className="flex items-center gap-2 text-sm">
-              <Checkbox checked={form.is_final} onCheckedChange={(checked) => setValue("is_final", checked === true)} /> Final status
-            </label>
-          )}
-          {kind === "status" && (
-            <label className="flex items-center gap-2 text-sm">
-              <Checkbox checked={form.allow_reopen} onCheckedChange={(checked) => setValue("allow_reopen", checked === true)} /> Allow reopen
-            </label>
-          )}
-          {kind === "slaRule" && (
-            <label className="flex items-center gap-2 text-sm">
-              <Checkbox checked={form.working_hours_only} onCheckedChange={(checked) => setValue("working_hours_only", checked === true)} /> Working hours only
-            </label>
-          )}
-        </div>
-        <div className="md:col-span-2 flex justify-end gap-3">
-          <Button type="button" variant="outline" onClick={() => navigate(returnPath)}>
-            Cancel
-          </Button>
-          <Button type="submit" disabled={saving}>
-            {saving ? "Saving..." : "Save"}
-          </Button>
+        )}
+        {kind === "category" && (
+          <label className="flex items-center gap-2 text-sm">
+            <Checkbox checked={form.requires_media} onCheckedChange={(checked) => setValue("requires_media", checked === true)} /> Requires media
+          </label>
+        )}
+        {kind === "status" && (
+          <label className="flex items-center gap-2 text-sm">
+            <Checkbox checked={form.is_final} onCheckedChange={(checked) => setValue("is_final", checked === true)} /> Final status
+          </label>
+        )}
+        {kind === "status" && (
+          <label className="flex items-center gap-2 text-sm">
+            <Checkbox checked={form.allow_reopen} onCheckedChange={(checked) => setValue("allow_reopen", checked === true)} /> Allow reopen
+          </label>
+        )}
+        {kind === "slaRule" && (
+          <label className="flex items-center gap-2 text-sm">
+            <Checkbox checked={form.working_hours_only} onCheckedChange={(checked) => setValue("working_hours_only", checked === true)} /> Working hours only
+          </label>
+        )}
+      </FormSection>
+    </div>
+  );
+
+  const actions = (
+    <>
+      <Button type="button" variant="outline" onClick={closeForm} className="rounded-lg">
+        Cancel
+      </Button>
+      <Button type="submit" disabled={saving} className="rounded-lg">
+        {saving ? (
+          <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white" aria-hidden />
+        ) : (
+          <Check className="h-4 w-4" aria-hidden />
+        )}
+        {saving ? "Saving..." : "Save"}
+      </Button>
+    </>
+  );
+
+  const title = `${id ? "Edit" : "Add"} ${config.title}`;
+
+  if (isDrawer) {
+    return (
+      <FormDrawer
+        open={open}
+        onOpenChange={(next) => {
+          if (!next) closeForm();
+        }}
+        title={title}
+        description={t("admin.complaint.form.drawer_desc", "Complaint ticketing setup")}
+        width={kind === "slaRule" || kind === "category" ? "lg" : "md"}
+        onSubmit={save}
+        footer={actions}
+      >
+        {sections}
+      </FormDrawer>
+    );
+  }
+
+  return (
+    <ComponentCard title={title}>
+      <form onSubmit={save} noValidate>
+        {sections}
+        {/* Sticky on phones so Save is always reachable */}
+        <div className="sticky bottom-0 z-10 -mx-4 mt-5 flex flex-col-reverse gap-2 border-t border-gray-100 bg-white/95 px-4 py-3 backdrop-blur sm:static sm:mx-0 sm:flex-row sm:justify-end sm:border-0 sm:bg-transparent sm:px-0 sm:py-0 dark:border-white/10 dark:bg-transparent [&>*]:w-full sm:[&>*]:w-auto">
+          {actions}
         </div>
       </form>
     </ComponentCard>

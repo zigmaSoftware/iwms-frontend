@@ -4,13 +4,12 @@ import type { FormState, SelectOption } from "./types";
 import { createCrudRoutePaths } from "@/utils/routePaths";
 import { useEffect, useMemo, useState } from "react";
 import type { FormEvent } from "react";
-import { useLocation, useNavigate, useParams } from "react-router-dom";
 import Swal from "@/lib/notify";
 import { useTranslation } from "react-i18next";
 import { MultiSelect } from "primereact/multiselect";
 
 import ComponentCard from "@/components/common/ComponentCard";
-import Label from "@/components/form/Label";
+import { FormDrawer, useDrawerForm, type DrawerFormProps } from "@/components/common/kit";
 import Select from "@/components/form/Select";
 import { Input } from "@/components/ui/input";
 
@@ -22,18 +21,18 @@ import { useZonePanchayatVisibility } from "@/hooks/useZonePanchayatVisibility";
 import { normalizeList } from "@/utils/forms";
 import { dailyTripAssignmentSchema } from "@/schemas/core_modules/dailyOperations/dailyTripAssignment.schema";
 import { parseWithSchema, type FieldErrors } from "@/schemas/shared/parseFormErrors";
-import { FieldError } from "@/components/form/FieldError";
+import { FormSection, ValidatedField } from "@/components/common/kit";
+import { Button } from "@/components/ui/button";
+import { Check } from "lucide-react";
 import { FormSelect } from "@/components/common/FormSelect";
 
 
 // ─── Static options ───────────────────────────────────────────────────────────
 
-const STATUS_OPTIONS: SelectOption[] = [
-  { value: "Scheduled", label: "Scheduled" },
-  { value: "In Progress", label: "In Progress" },
-  { value: "Completed", label: "Completed" },
-  { value: "Cancelled", label: "Cancelled" },
-];
+// Values are sent to the API as-is; labels are translated at render time.
+const STATUS_VALUES = ["Scheduled", "In Progress", "Completed", "Cancelled"];
+const POINT_STATUS_VALUES = ["Pending", "In Progress", "Collected", "Skipped", "Missed"];
+const STOP_STATUS_VALUES = ["Pending", "Collected", "Not Available", "Collect Later"];
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -157,6 +156,45 @@ const extractError = (error: any): string | null => {
 const binWasteTypeName = (bin: any): string =>
   String(bin?.wastetype_name ?? bin?.waste_type_name ?? bin?.wastetype_id?.waste_type_name ?? "") || "—";
 
+// Bulk generators have no common waste type — each customer has its own.
+const customerWasteTypeList = (customer: any): string[] =>
+  (Array.isArray(customer?.waste_types) ? customer.waste_types : [])
+    .map((w: any) => String(w?.waste_type_name ?? "").trim())
+    .filter(Boolean);
+
+const hasValue = (v: unknown) => v !== null && v !== undefined && String(v).trim() !== "";
+
+// Weight recorded for one waste type at a stop: the matching wet/dry/mixed/
+// sanitary figure, or the stop's total when it has only this one waste type.
+const weightForWasteType = (name: string, stop: any, singleType: boolean): string | null => {
+  const key = name.toLowerCase();
+  const field = key.includes("wet") ? "wet_waste"
+    : key.includes("dry") ? "dry_waste"
+    : key.includes("mixed") ? "mixed_waste"
+    : key.includes("sanitary") ? "sanitary_waste"
+    : null;
+  const value = field && hasValue(stop?.[field]) && Number(stop[field]) > 0
+    ? stop[field]
+    : singleType && hasValue(stop?.collected_weight_kg)
+      ? stop.collected_weight_kg
+      : null;
+  return value === null ? null : `${Number(value).toFixed(2)} kg`;
+};
+
+// "Waste type: weight" lines for a stop (weight shown as — until collected).
+const WasteTypeWeights = ({ names, stop }: { names: string[]; stop?: any }) => {
+  if (names.length === 0) return <>—</>;
+  return (
+    <div className="space-y-0.5">
+      {names.map((name) => (
+        <div key={name} className="whitespace-nowrap">
+          {name}: <span className="font-semibold">{(stop && weightForWasteType(name, stop, names.length === 1)) ?? "—"}</span>
+        </div>
+      ))}
+    </div>
+  );
+};
+
 const pointLabel = (point: DailyTripCollectionPointInline): string =>
   String(
     point.collection_point?.cp_name ??
@@ -170,13 +208,18 @@ const binLabel = (point: DailyTripCollectionPointInline): string =>
 
 // ─── Component ────────────────────────────────────────────────────────────────
 
-export default function DailyTripAssignmentForm() {
+export default function DailyTripAssignmentForm(props: DrawerFormProps = {}) {
   const { t } = useTranslation();
-  const navigate = useNavigate();
-  const { id } = useParams<{ id?: string }>();
-  const location = useLocation();
-  const routeState = location.state as { companyUniqueId?: string; projectId?: string } | null;
-  const isEdit = Boolean(id);
+  const statusLabel = (value: string) =>
+    t(`admin.daily_trip_assignment.status_labels.${value}`, { defaultValue: value });
+  const STATUS_OPTIONS: SelectOption[] = STATUS_VALUES.map((value) => ({ value, label: statusLabel(value) }));
+  const POINT_STATUS_OPTIONS: SelectOption[] = POINT_STATUS_VALUES.map((value) => ({ value, label: statusLabel(value) }));
+  const STOP_STATUS_OPTIONS: SelectOption[] = STOP_STATUS_VALUES.map((value) => ({ value, label: statusLabel(value) }));
+  const { encScheduleOperations, encDailyTripAssignment } = getEncryptedRoute();
+  const { listPath: LIST_PATH } = createCrudRoutePaths(encScheduleOperations, encDailyTripAssignment);
+  // Page (routed) or right-hand sheet (from the list): same form either way.
+  const drawerForm = useDrawerForm(props, LIST_PATH);
+  const { id, isEdit, routeState } = drawerForm;
 
   const {
     companyUniqueId, projectId, projects, companies,
@@ -192,9 +235,6 @@ export default function DailyTripAssignmentForm() {
     companyId: companyUniqueId,
     projectId,
   });
-
-  const { encScheduleOperations, encDailyTripAssignment } = getEncryptedRoute();
-  const { listPath: LIST_PATH } = createCrudRoutePaths(encScheduleOperations, encDailyTripAssignment);
 
   // ── Form & record state ───────────────────────────────────────────────────
   const [formData, setFormData] = useState<FormState>({
@@ -223,6 +263,8 @@ export default function DailyTripAssignmentForm() {
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [recordData, setRecordData] = useState<DailyTripAssignmentRecord | null>(null);
   const [collectionPoints, setCollectionPoints] = useState<DailyTripCollectionPointInline[]>([]);
+  // Wards the trip had when it was loaded — see visibleCollectionPoints.
+  const [loadedWardIds, setLoadedWardIds] = useState<string[]>([]);
   const [householdCollectionPoints, setHouseholdCollectionPoints] = useState<DailyTripHouseholdCollectionInline[]>([]);
   // Track which bins have been assigned per collection point to prevent duplicates
   const [assignedBinsPerCollectionPoint, setAssignedBinsPerCollectionPoint] = useState<Record<string, string[]>>({});
@@ -230,6 +272,7 @@ export default function DailyTripAssignmentForm() {
   const [pendingRecord, setPendingRecord] = useState<DailyTripAssignmentRecord | null>(null);
   const [loadingRecord, setLoadingRecord] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [submitAttempts, setSubmitAttempts] = useState(0);
 
   // ── Dropdown state ────────────────────────────────────────────────────────
   const [fetching, setFetching] = useState(false);
@@ -265,7 +308,7 @@ export default function DailyTripAssignmentForm() {
       .catch((err) => {
         if (cancelled) return;
         setLoadingRecord(false);
-        Swal.fire({ icon: "error", title: t("common.error"), text: extractError(err) ?? "Failed to load record" });
+        Swal.fire({ icon: "error", title: t("common.error"), text: extractError(err) ?? t("admin.daily_trip_assignment.load_record_failed") });
       });
     return () => { cancelled = true; };
   }, [id, isEdit, applyCompanyProjectFromRecord, t]);
@@ -408,7 +451,12 @@ export default function DailyTripAssignmentForm() {
       return;
     }
     const sourceStops: any[] = Array.isArray(plan.plan_collection_points) ? plan.plan_collection_points : [];
-    const needsExpansion = sourceStops.some(
+    const effectiveSourceStops = sourceStops.length > 0
+      ? sourceStops
+      : ["household_collection", "bulk_waste_collection"].includes(String(plan?.collection_type))
+        ? [{ collection_type: plan.collection_type }]
+        : [];
+    const needsExpansion = effectiveSourceStops.some(
       (stop) => ["household_collection", "bulk_waste_collection"].includes(String(stop.collection_type)) && !stop.customer_id,
     );
     if (!needsExpansion) {
@@ -478,10 +526,14 @@ export default function DailyTripAssignmentForm() {
     // Restore collection type flags from the saved record
     const ct = rec.collection_types;
     const recHasBin = ct ? ct.has_bin : (rec.trip_plan?.has_bin ?? true);
-    const recHasHousehold = ct ? ct.has_household : (rec.trip_plan?.has_household ?? false);
+    const recHasHousehold = ct
+      ? (ct.has_household || Boolean(ct.has_bulk))
+      : (rec.trip_plan?.has_household || Boolean(rec.trip_plan?.has_bulk) || false);
     setHasBinStops(recHasBin || (!recHasBin && !recHasHousehold));
     setHasHouseholdStops(recHasHousehold);
 
+    const recordWardIds = getWardIdsFromRecord(rec).length ? getWardIdsFromRecord(rec) : getWardIdsFromRecord(plan);
+    setLoadedWardIds(recordWardIds);
     setFormData({
       trip_plan_id: tripPlanId,
       staff_template_id: selectedStaffTemplateId,
@@ -492,7 +544,7 @@ export default function DailyTripAssignmentForm() {
       ),
       zone_id: getZoneIdFromRecord(rec) || getZoneIdFromRecord(plan),
       panchayat_id: rec.panchayat?.unique_id ?? String(rec.panchayat_id ?? ""),
-      ward_ids: getWardIdsFromRecord(rec).length ? getWardIdsFromRecord(rec) : getWardIdsFromRecord(plan),
+      ward_ids: recordWardIds,
       waste_type_ids: selectedWasteTypeIds,
       household_waste_type_ids: selectedWasteTypeIds,
       trip_date: rec.trip_date ?? "",
@@ -544,8 +596,11 @@ export default function DailyTripAssignmentForm() {
 
     // Derive collection types from the plan's collection points
     const stops: any[] = plan?.plan_collection_points ?? [];
-    const hasBin = stops.some((s: any) => s?.collection_type === "bin_collection");
-    const hasHousehold = stops.some((s: any) => s?.collection_type === "household_collection");
+    const hasBin = stops.some((s: any) => s?.collection_type === "bin_collection") ||
+      (!stops.length && plan?.collection_type === "bin_collection");
+    const hasHousehold = stops.some((s: any) =>
+      ["household_collection", "bulk_waste_collection"].includes(String(s?.collection_type))
+    ) || ["household_collection", "bulk_waste_collection"].includes(String(plan?.collection_type));
     setHasBinStops(hasBin || (!hasBin && !hasHousehold)); // default to bin if unknown
     setHasHouseholdStops(hasHousehold);
 
@@ -637,13 +692,13 @@ export default function DailyTripAssignmentForm() {
     ensureOption(
       tripPlan.map((plan) =>
         assignedTripPlanIds.includes(plan.value) && plan.value !== formData.trip_plan_id
-          ? { ...plan, label: `${plan.label} (Assigned)`, disabled: true }
+          ? { ...plan, label: t("admin.daily_trip_assignment.plan_assigned_suffix", { label: plan.label }), disabled: true }
           : plan
       ),
       formData.trip_plan_id,
       recordData?.trip_plan?.display_code
     ),
-    [tripPlan, formData.trip_plan_id, recordData, assignedTripPlanIds]
+    [tripPlan, formData.trip_plan_id, recordData, assignedTripPlanIds, t]
   );
   const resolvedStaffTemplates = useMemo(() =>
     ensureOption(
@@ -726,15 +781,73 @@ export default function DailyTripAssignmentForm() {
     );
   }, [wasteTypes, formData.waste_type_ids, recordData, hasHouseholdStops]);
 
-  // In edit mode, show only collection points matching the selected wards.
-  // The full list is always sent on save — this is display-only filtering.
+  // In edit mode, hide the stops of a ward the user has just removed from the
+  // selection. Stops whose ward was never one of the trip's wards stay visible:
+  // they were added from another trip (extra collection) and are real work on
+  // this trip. The full list is always sent on save — display-only filtering.
   const visibleCollectionPoints = useMemo(() => {
     if (!isEdit || formData.ward_ids.length === 0) return collectionPoints;
     return collectionPoints.filter((pt) => {
       const ptWard = toEntityId((pt as any).ward_id);
-      return !ptWard || formData.ward_ids.includes(ptWard);
+      if (!ptWard || formData.ward_ids.includes(ptWard)) return true;
+      return !loadedWardIds.includes(ptWard);
     });
-  }, [collectionPoints, formData.ward_ids, isEdit]);
+  }, [collectionPoints, formData.ward_ids, isEdit, loadedWardIds]);
+
+  // ---- Preview (new trip) helpers -------------------------------------
+  // Customers one household/bulk plan stop will expand to — mirrors the
+  // backend (_customers_for_household_stop + TripPlan.apply_qr_scope).
+  const customersForPreviewStop = (plan: any, stop: any): any[] => {
+    if (stop?.customer_id) {
+      return [stop.customer ?? { unique_id: stop.customer_id }];
+    }
+    const isBulk = stop?.collection_type === "bulk_waste_collection";
+    const includeWithQr = plan?.include_with_qr !== false;
+    const includeWithoutQr = plan?.include_without_qr !== false;
+    return previewCustomers
+      .filter((customer) => Boolean(customer.is_bulkwaste_generator) === isBulk)
+      .filter((customer) => customer.is_active !== false)
+      .filter((customer) => {
+        if (isBulk) return true;
+        return customer.is_without_qr ? includeWithoutQr : includeWithQr;
+      });
+  };
+
+  // Daily stop numbers run continuously in route order across all collection
+  // types (each household/bulk stop takes one number per customer), matching
+  // what the backend creates on save. Maps plan stop id -> first number.
+  const previewSequenceStart = (() => {
+    const map = new Map<string, number>();
+    const plan = tripPlanRecords.find(p => (p.unique_id ?? p.id) === formData.trip_plan_id);
+    const planStops: any[] = [...(plan?.plan_collection_points ?? [])]
+      .filter((stop: any) => stop?.is_active !== false)
+      .sort((a: any, b: any) => (Number(a?.sequence) || 0) - (Number(b?.sequence) || 0));
+    let next = 1;
+    // Bins at the same collection point are one stop and share its number.
+    const pointSequence = new Map<string, number>();
+    for (const stop of planStops) {
+      const key = String(stop?.unique_id ?? "");
+      if (stop?.collection_type === "bin_collection") {
+        if (!stop.collection_point_id || !stop.bin_id) continue;
+        const pointKey = String(stop.collection_point_id);
+        if (!pointSequence.has(pointKey)) {
+          pointSequence.set(pointKey, next);
+          next += 1;
+        }
+        map.set(key, pointSequence.get(pointKey)!);
+      } else if (["household_collection", "bulk_waste_collection"].includes(String(stop?.collection_type))) {
+        map.set(key, next);
+        next += customersForPreviewStop(plan, stop).length;
+      }
+    }
+    return map;
+  })();
+
+  // Each collection point is one stop, however many of its bins are listed.
+  const countCollectionPointStops = (points: any[]): number =>
+    new Set(
+      points.map((p: any) => String(p?.collection_point_id ?? p?.collection_point?.unique_id ?? p?.bin_id ?? ""))
+    ).size;
 
   // Keep assigned bins tracking in sync with collectionPoints state
   useEffect(() => {
@@ -764,6 +877,7 @@ export default function DailyTripAssignmentForm() {
     });
     if (!validation.success) {
       setFieldErrors(validation.errors);
+      setSubmitAttempts((count) => count + 1);
       Swal.fire(t("common.warning"), t("common.missing_fields"), "warning");
       return;
     }
@@ -834,7 +948,7 @@ export default function DailyTripAssignmentForm() {
         await dailyTripAssignmentApi.create(payload);
         Swal.fire(t("common.success"), t("common.added_success"), "success");
       }
-      navigate(LIST_PATH, { state: { companyUniqueId, projectId } });
+      drawerForm.finish({ companyUniqueId, projectId });
     } catch (err: any) {
       Swal.fire(t("common.save_failed"), extractError(err) ?? t("common.save_failed_desc"), "error");
     } finally {
@@ -852,18 +966,26 @@ export default function DailyTripAssignmentForm() {
   };
 
   // ── Render ────────────────────────────────────────────────────────────────
-  return (
-    <div className="p-3">
-      <ComponentCard
-        title={isEdit ? "Edit Daily Trip Plan" : "New Daily Trip Plan"}
-        desc="Schedule a daily trip with vehicle, staff, route, and collection points"
-      >
-        <form onSubmit={handleSubmit} className="space-y-6">
-          <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
+  const scheduleHasError = Boolean(
+    fieldErrors.trip_date || fieldErrors.scheduled_time || fieldErrors.trip_plan_id || fieldErrors.staff_template_id,
+  );
+  const coverageHasError = Boolean(fieldErrors.ward_ids);
+  const goBack = () => drawerForm.cancel({ companyUniqueId, projectId });
 
+  const title = isEdit
+    ? t("admin.daily_trip_assignment.form_title_edit")
+    : t("admin.daily_trip_assignment.form_title_new");
+
+  const formBody = (
+        <form onSubmit={handleSubmit} noValidate className="space-y-3 sm:space-y-4">
+          <FormSection
+            index={1}
+            title={t("admin.daily_trip_assignment.section_organisation", "Organisation")}
+            description={t("admin.daily_trip_assignment.section_organisation_desc", "Company and project this trip belongs to.")}
+            columns={2}
+          >
             {/* Company */}
-            <div>
-              <Label>{t("admin.nav.company")}</Label>
+            <ValidatedField label={t("admin.nav.company")}>
               <FormSelect
                 value={companyUniqueId}
                 onChange={(v) => onCompanyChange(v)}
@@ -873,11 +995,10 @@ export default function DailyTripAssignmentForm() {
                     ? t("common.company_from_profile")
                     : t("common.select_item_placeholder", { item: t("admin.nav.company") })}
               />
-            </div>
+            </ValidatedField>
 
             {/* Project */}
-            <div>
-              <Label>{t("admin.nav.project")}</Label>
+            <ValidatedField label={t("admin.nav.project")}>
               <FormSelect
                 value={projectId}
                 onChange={(v) => setProjectId(v)}
@@ -885,13 +1006,25 @@ export default function DailyTripAssignmentForm() {
                 disabled={!companyUniqueId || projects.length === 0}
                 placeholder={companyUniqueId
                     ? t("common.select_item_placeholder", { item: t("admin.nav.project") })
-                    : "Select a company first"}
+                    : t("common.select_company_first")}
               />
-            </div>
+            </ValidatedField>
+          </FormSection>
 
+          <FormSection
+            index={2}
+            title={t("admin.daily_trip_assignment.section_schedule", "Schedule & crew")}
+            description={t("admin.daily_trip_assignment.section_schedule_desc", "When the trip runs, which plan it follows and who works it.")}
+            columns={2}
+            hasError={scheduleHasError}
+          >
             {/* Trip Date */}
-            <div>
-              <Label>Trip Date <span className="text-red-500">*</span></Label>
+            <ValidatedField
+              label={t("admin.daily_trip_assignment.trip_date")}
+              required
+              error={fieldErrors.trip_date || undefined}
+              shakeSignal={submitAttempts}
+            >
               <Input
                 type="date"
                 value={formData.trip_date}
@@ -899,12 +1032,15 @@ export default function DailyTripAssignmentForm() {
                 disabled={!projectId}
                 required
               />
-              <FieldError message={fieldErrors.trip_date} />
-            </div>
+            </ValidatedField>
 
             {/* Start Time */}
-            <div>
-              <Label>Start Time <span className="text-red-500">*</span></Label>
+            <ValidatedField
+              label={t("admin.daily_trip_assignment.start_time")}
+              required
+              error={fieldErrors.scheduled_time || undefined}
+              shakeSignal={submitAttempts}
+            >
               <Input
                 type="time"
                 value={formData.scheduled_time}
@@ -912,104 +1048,116 @@ export default function DailyTripAssignmentForm() {
                 disabled={!projectId}
                 required
               />
-              <FieldError message={fieldErrors.scheduled_time} />
-            </div>
+            </ValidatedField>
 
             {/* Trip Plan */}
-            <div>
-              <Label>Trip Plan <span className="text-red-500">*</span></Label>
+            <ValidatedField
+              label={t("admin.daily_trip_assignment.trip_plan")}
+              required
+              error={fieldErrors.trip_plan_id || undefined}
+              shakeSignal={submitAttempts}
+            >
               <Select
                 value={formData.trip_plan_id}
                 onChange={handleTripPlanChange}
                 options={resolvedTripPlan}
-                placeholder="Select trip plan"
+                placeholder={t("admin.daily_trip_assignment.select_trip_plan")}
                 disabled={fetching || !projectId}
               />
-              <FieldError message={fieldErrors.trip_plan_id} />
-            </div>
+            </ValidatedField>
 
             {/* Staff Template */}
-            <div>
-              <Label>Staff Template <span className="text-red-500">*</span></Label>
+            <ValidatedField
+              label={t("admin.daily_trip_assignment.staff_template")}
+              required
+              error={fieldErrors.staff_template_id || undefined}
+              shakeSignal={submitAttempts}
+            >
               <Select
                 value={formData.staff_template_id}
                 onChange={set("staff_template_id")}
                 options={resolvedStaffTemplates}
-                placeholder="Select staff template"
+                placeholder={t("admin.daily_trip_assignment.select_staff_template")}
                 disabled={fetching || !projectId}
               />
-              <FieldError message={fieldErrors.staff_template_id} />
-            </div>
+            </ValidatedField>
 
             {/* Alternative Staff Template — only shown when alternatives exist for the selected staff template */}
             {altStaffOptions.length > 0 && (
-              <div className="md:col-span-2">
-                <Label>
-                  Alternative Staff Template{" "}
-                  <span className="text-xs font-normal text-gray-400">(Optional — auto-resolved from date range if left blank)</span>
-                </Label>
+              <ValidatedField
+                full
+                label={t("admin.daily_trip_assignment.alt_staff_template")}
+                hint={t("admin.daily_trip_assignment.alt_staff_template_hint")}
+              >
                 <Select
                   value={formData.alt_staff_template_id}
                   onChange={set("alt_staff_template_id")}
                   options={resolvedAltStaffOptions}
-                  placeholder="Select alternative staff template"
+                  placeholder={t("admin.daily_trip_assignment.select_alt_staff_template")}
                   disabled={fetching || !projectId}
                 />
-              </div>
+              </ValidatedField>
             )}
 
             {/* Effective Staff Banner */}
             {formData.staff_template_id && formData.trip_date && (
-              <div className="md:col-span-2">
+              <div className="sm:col-span-full">
                 <div className={`rounded-lg border px-4 py-2.5 text-sm font-medium ${
                   resolvedAltStaff
-                    ? "border-amber-300 bg-amber-50 text-amber-800"
-                    : "border-green-300 bg-green-50 text-green-800"
+                    ? "border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-300"
+                    : "border-success-300 bg-success-50 text-success-800 dark:border-success-500/40 dark:bg-success-500/10 dark:text-success-300"
                 }`}>
                   {resolvedAltStaff
-                    ? `Alt staff active: ${resolvedAltStaff.display_code ?? resolvedAltStaff.unique_id}`
-                    : `Base staff template: ${resolvedStaffTemplates.find((s) => s.value === formData.staff_template_id)?.label ?? ""}`}
+                    ? t("admin.daily_trip_assignment.alt_staff_active", { code: resolvedAltStaff.display_code ?? resolvedAltStaff.unique_id })
+                    : t("admin.daily_trip_assignment.base_staff_template", { label: resolvedStaffTemplates.find((s) => s.value === formData.staff_template_id)?.label ?? "" })}
                 </div>
               </div>
             )}
+          </FormSection>
 
+          <FormSection
+            index={3}
+            title={t("admin.daily_trip_assignment.section_coverage", "Coverage & waste types")}
+            description={t("admin.daily_trip_assignment.section_coverage_desc", "Area served by this trip and the waste streams it collects.")}
+            columns={2}
+            hasError={coverageHasError}
+          >
             {/* Zone — shown when trip plan has a zone (auto-filled, read-only) */}
             {formData.zone_id && (
-              <div>
-                <Label>Zone</Label>
+              <ValidatedField label={t("common.zone")}>
                 <Select
                   value={formData.zone_id}
                   onChange={handleZoneChange}
                   options={resolvedZones}
-                  placeholder="Select zone"
-                  
+                  placeholder={t("common.select_item_placeholder", { item: t("common.zone") })}
                 />
-              </div>
+              </ValidatedField>
             )}
 
             {/* Panchayat — shown when trip plan has a panchayat (auto-filled) */}
             {formData.panchayat_id && (
-              <div>
-                <Label>PLB (Participating Local Bodies)</Label>
+              <ValidatedField label={t("admin.nav.panchayat")}>
                 <Select
                   value={formData.panchayat_id}
                   onChange={(value) =>
                     setFormData((prev) => ({ ...prev, panchayat_id: value, ward_ids: [] }))
                   }
                   options={resolvedPanchayats}
-                  placeholder="Select PLB"
+                  placeholder={t("admin.daily_trip_assignment.select_plb")}
                   disabled={fetching || !projectId}
                 />
-              </div>
+              </ValidatedField>
             )}
 
             {/* Wards — shown when zone or panchayat is set */}
             {(formData.zone_id || formData.panchayat_id) && (
-              <div>
-                <Label>
-                  Wards <span className="text-red-500">*</span>
-                  <span className="ml-1 text-xs font-normal text-gray-400">(select one or more)</span>
-                </Label>
+              <ValidatedField
+                label={t("admin.daily_trip_assignment.wards")}
+                required
+                hint={t("admin.daily_trip_assignment.select_one_or_more")}
+                error={fieldErrors.ward_ids || undefined}
+                shakeSignal={submitAttempts}
+              >
                 <MultiSelect
                   value={formData.ward_ids}
                   onChange={(e) => {
@@ -1020,30 +1168,33 @@ export default function DailyTripAssignmentForm() {
                   options={resolvedWards}
                   optionLabel="label"
                   optionValue="value"
-                  placeholder="Select wards"
+                  placeholder={t("admin.daily_trip_assignment.select_wards")}
                   display="chip"
                   className="w-full"
                   disabled={fetching || !projectId}
                 />
-                <FieldError message={fieldErrors.ward_ids} />
-              </div>
+              </ValidatedField>
             )}
 
             {/* Fallback — no trip plan selected yet: let user manually pick Zone or Panchayat */}
             {!formData.trip_plan_id && !formData.zone_id && !formData.panchayat_id && (
-              <div>
-                <Label>Zone / PLB <span className="text-red-500">*</span></Label>
-                <p className="mt-1 text-xs text-gray-400">Select a trip plan to auto-fill zone or PLB.</p>
-              </div>
+              <ValidatedField
+                label={t("admin.daily_trip_assignment.zone_plb")}
+                required
+                error={fieldErrors.ward_ids || undefined}
+                shakeSignal={submitAttempts}
+              >
+                <p className="text-xs text-gray-400">{t("admin.daily_trip_assignment.select_plan_autofill")}</p>
+              </ValidatedField>
             )}
 
             {/* Waste Types */}
             {(hasBinStops || hasHouseholdStops) && (
-              <div>
-                <Label>
-                  Waste Types <span className="text-red-500">*</span>
-                  <span className="ml-1 text-xs font-normal text-gray-400">(select one or more)</span>
-                </Label>
+              <ValidatedField
+                label={t("admin.daily_trip_assignment.waste_types")}
+                required
+                hint={t("admin.daily_trip_assignment.select_one_or_more")}
+              >
                 <MultiSelect
                   value={formData.waste_type_ids}
                   onChange={(e) => {
@@ -1058,7 +1209,7 @@ export default function DailyTripAssignmentForm() {
                   optionLabel="label"
                   optionValue="value"
                   maxSelectedLabels={3}
-                  placeholder="Select waste types"
+                  placeholder={t("admin.daily_trip_assignment.select_waste_types")}
                   disabled={fetching}
                   className="!flex !h-10 !w-full !items-center !rounded-md !border !border-gray-300 !bg-white !px-3 !py-2 !text-sm !shadow-none focus:!ring-2 focus:!ring-blue-500 disabled:!opacity-50"
                   pt={{
@@ -1068,48 +1219,51 @@ export default function DailyTripAssignmentForm() {
                     dropdownIcon: { className: "!h-4 !w-4 !opacity-50" },
                   }}
                 />
-              </div>
+              </ValidatedField>
             )}
+          </FormSection>
 
+          <FormSection
+            index={4}
+            title={t("admin.daily_trip_assignment.section_status", "Status & remarks")}
+            description={t("admin.daily_trip_assignment.section_status_desc", "Progress of the trip and any notes for the crew.")}
+            columns={2}
+          >
             {/* Status — edit only */}
             {isEdit && (
-              <div>
-                <Label>Status</Label>
+              <ValidatedField label={t("common.status")}>
                 <Select
                   value={formData.status}
                   onChange={set("status")}
                   options={STATUS_OPTIONS}
-                  placeholder="Select status"
+                  placeholder={t("common.select_status")}
                 />
-              </div>
+              </ValidatedField>
             )}
 
             {isEdit && (
-              <div>
-                <Label>Actual Start Time</Label>
+              <ValidatedField label={t("admin.daily_trip_assignment.actual_start_time")}>
                 <Input value={actualStartTime || "—"} disabled className="bg-gray-50" />
-              </div>
+              </ValidatedField>
             )}
 
             {isEdit && (
-              <div>
-                <Label>Actual End Time</Label>
+              <ValidatedField label={t("admin.daily_trip_assignment.actual_end_time")}>
                 <Input value={actualEndTime || "—"} disabled className="bg-gray-50" />
-              </div>
+              </ValidatedField>
             )}
 
             {/* Remarks */}
-            <div className="md:col-span-2">
-              <Label>Remarks</Label>
+            <ValidatedField full label={t("admin.daily_trip_assignment.remarks")}>
               <textarea
                 value={formData.remarks}
                 onChange={(e) => set("remarks")(e.target.value)}
                 rows={3}
-                placeholder="Optional remarks..."
+                placeholder={t("admin.daily_trip_assignment.remarks_placeholder")}
                 className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
               />
-            </div>
-          </div>
+            </ValidatedField>
+          </FormSection>
 
           {isEdit && (collectionPoints.length > 0 || householdCollectionPoints.length > 0) && (() => {
             const binWeight = collectionPoints.reduce(
@@ -1121,57 +1275,56 @@ export default function DailyTripAssignmentForm() {
             return (
               <div className="rounded-lg border border-gray-200 bg-white p-4 flex flex-wrap items-center gap-6">
                 <div>
-                  <p className="text-xs text-gray-400 uppercase tracking-wide">Total Weight</p>
-                  <p className="text-xl font-bold text-gray-900">{(binWeight + householdWeight).toFixed(2)} kg</p>
+                  <p className="text-xs text-gray-400 uppercase tracking-wide">{t("admin.daily_trip_assignment.total_weight")}</p>
+                  <p className="text-xl font-bold text-gray-900">{t("admin.daily_trip_assignment.kg_value", { value: (binWeight + householdWeight).toFixed(2) })}</p>
                 </div>
                 <div>
-                  <p className="text-xs text-gray-400 uppercase tracking-wide">Bin Weight</p>
-                  <p className="text-sm font-semibold text-gray-700">{binWeight.toFixed(2)} kg</p>
+                  <p className="text-xs text-gray-400 uppercase tracking-wide">{t("admin.daily_trip_assignment.bin_weight")}</p>
+                  <p className="text-sm font-semibold text-gray-700">{t("admin.daily_trip_assignment.kg_value", { value: binWeight.toFixed(2) })}</p>
                 </div>
                 <div>
-                  <p className="text-xs text-gray-400 uppercase tracking-wide">Household Weight</p>
-                  <p className="text-sm font-semibold text-gray-700">{householdWeight.toFixed(2)} kg</p>
+                  <p className="text-xs text-gray-400 uppercase tracking-wide">{t("admin.daily_trip_assignment.household_weight")}</p>
+                  <p className="text-sm font-semibold text-gray-700">{t("admin.daily_trip_assignment.kg_value", { value: householdWeight.toFixed(2) })}</p>
                 </div>
               </div>
             );
           })()}
 
-          <div className="rounded-lg border border-gray-200">
-            <div className="flex items-center justify-between border-b border-gray-200 px-4 py-3">
-              <div>
-                <h2 className="text-base font-semibold text-gray-800">Daily Trip Collection Points</h2>
-                <p className="text-xs text-gray-500">
-                  {isEdit
-                    ? "Generated from the selected TripPlan and saved with this daily trip plan."
-                    : "Collection points will be generated from the selected TripPlan after saving."}
-                </p>
-              </div>
-              {(visibleCollectionPoints.length > 0 || (!isEdit && formData.trip_plan_id)) && (
-                <span className="rounded-full bg-gray-100 px-3 py-1 text-xs font-semibold text-gray-700">
-                  {collectionPoints.length > 0
-                    ? `${visibleCollectionPoints.length} points`
-                    : `${(tripPlanRecords.find(p => (p.unique_id ?? p.id) === formData.trip_plan_id)?.plan_collection_points ?? []).filter((s: any) => s.collection_type === "bin_collection" && s.bin_id).length} points (preview)`}
-                </span>
-              )}
-            </div>
+          <FormSection
+            index={5}
+            title={t("admin.daily_trip_assignment.collection_points_title")}
+            description={isEdit
+              ? t("admin.daily_trip_assignment.collection_points_desc_edit")
+              : t("admin.daily_trip_assignment.collection_points_desc_new")}
+            columns={1}
+            bodyClassName="gap-0 p-0 sm:p-0"
+            aside={(visibleCollectionPoints.length > 0 || (!isEdit && formData.trip_plan_id)) ? (
+              <span className="rounded-full bg-gray-100 px-3 py-1 text-xs font-semibold text-gray-700 dark:bg-white/10 dark:text-gray-200">
+                {collectionPoints.length > 0
+                  ? t("admin.daily_trip_assignment.stops_count", { count: countCollectionPointStops(visibleCollectionPoints) })
+                  : t("admin.daily_trip_assignment.stops_count_preview", { count: countCollectionPointStops((tripPlanRecords.find(p => (p.unique_id ?? p.id) === formData.trip_plan_id)?.plan_collection_points ?? []).filter((s: any) => s.collection_type === "bin_collection" && s.bin_id && s.is_active !== false)) })}
+              </span>
+            ) : undefined}
+          >
 
             {visibleCollectionPoints.length === 0 ? (
               (() => {
                 const plan = tripPlanRecords.find(p => (p.unique_id ?? p.id) === formData.trip_plan_id);
-                const previewStops: any[] = (plan?.plan_collection_points ?? []).filter(
-                  (s: any) => s.collection_type === "bin_collection" && s.bin_id
-                );
+                const previewStops: any[] = (plan?.plan_collection_points ?? [])
+                  .filter((s: any) => s.collection_type === "bin_collection" && s.bin_id && s.is_active !== false)
+                  .map((s: any) => ({ ...s, sequence: previewSequenceStart.get(String(s.unique_id ?? "")) ?? s.sequence }))
+                  .sort((a: any, b: any) => (Number(a.sequence) || 0) - (Number(b.sequence) || 0));
                 if (!isEdit && previewStops.length > 0) {
                   return (
                     <div className="overflow-x-auto">
                       <table className="min-w-full divide-y divide-gray-200 text-sm">
                         <thead className="bg-gray-50 text-left text-xs font-semibold uppercase text-gray-500">
                           <tr>
-                            <th className="px-4 py-3">Seq</th>
-                            <th className="px-4 py-3">Collection Point</th>
-                            <th className="px-4 py-3">Bin</th>
-                            <th className="px-4 py-3">Waste Type</th>
-                            <th className="px-4 py-3">Status</th>
+                            <th className="px-4 py-3">{t("admin.daily_trip_assignment.seq")}</th>
+                            <th className="px-4 py-3">{t("admin.daily_trip_assignment.collection_point")}</th>
+                            <th className="px-4 py-3">{t("admin.daily_trip_assignment.bin")}</th>
+                            <th className="px-4 py-3">{t("common.waste_type")}</th>
+                            <th className="px-4 py-3">{t("common.status")}</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-gray-100 bg-white">
@@ -1180,25 +1333,29 @@ export default function DailyTripAssignmentForm() {
                               <td className="px-4 py-3">{stop.sequence ?? i + 1}</td>
                               <td className="px-4 py-3">{stop.collection_point?.cp_name ?? stop.collection_point_id ?? "—"}</td>
                               <td className="px-4 py-3">{stop.bin?.bin_name ?? stop.bin_id ?? "—"}</td>
-                              <td className="px-4 py-3">{binWasteTypeName(stop.bin)}</td>
                               <td className="px-4 py-3">
-                                <span className="inline-flex items-center rounded-full bg-yellow-100 px-2 py-0.5 text-xs font-medium text-yellow-800">Pending</span>
+                                {binWasteTypeName(stop.bin) === "—"
+                                  ? "—"
+                                  : <WasteTypeWeights names={[binWasteTypeName(stop.bin)]} />}
+                              </td>
+                              <td className="px-4 py-3">
+                                <span className="inline-flex items-center rounded-full bg-yellow-100 px-2 py-0.5 text-xs font-medium text-yellow-800">{statusLabel("Pending")}</span>
                               </td>
                             </tr>
                           ))}
                         </tbody>
                       </table>
-                      <p className="px-4 py-2 text-xs text-gray-400 italic">These collection points will be created when you save.</p>
+                      <p className="px-4 py-2 text-xs text-gray-400 italic">{t("admin.daily_trip_assignment.points_created_on_save")}</p>
                     </div>
                   );
                 }
                 return (
                   <div className="px-4 py-6 text-sm text-gray-500">
                     {isEdit
-                      ? "No collection points are attached to this daily trip plan."
+                      ? t("admin.daily_trip_assignment.no_points_attached")
                       : formData.trip_plan_id
-                        ? "No bin collection stops found in the selected trip plan."
-                        : "Select a trip plan to preview collection points."}
+                        ? t("admin.daily_trip_assignment.no_bin_stops_in_plan")
+                        : t("admin.daily_trip_assignment.select_plan_preview_points")}
                   </div>
                 );
               })()
@@ -1207,13 +1364,13 @@ export default function DailyTripAssignmentForm() {
                 <table className="min-w-full divide-y divide-gray-200 text-sm">
                   <thead className="bg-gray-50 text-left text-xs font-semibold uppercase text-gray-500">
                     <tr>
-                      <th className="px-4 py-3">Seq</th>
-                      <th className="px-4 py-3">Collection Point</th>
-                      <th className="px-4 py-3">Bin</th>
-                      <th className="px-4 py-3">Waste Type</th>
-                      <th className="px-4 py-3">Weight (kg)</th>
-                      <th className="px-4 py-3">Collected</th>
-                      <th className="px-4 py-3">Status</th>
+                      <th className="px-4 py-3">{t("admin.daily_trip_assignment.seq")}</th>
+                      <th className="px-4 py-3">{t("admin.daily_trip_assignment.collection_point")}</th>
+                      <th className="px-4 py-3">{t("admin.daily_trip_assignment.bin")}</th>
+                      <th className="px-4 py-3">{t("common.waste_type")}</th>
+                      <th className="px-4 py-3">{t("admin.daily_trip_assignment.weight_kg")}</th>
+                      <th className="px-4 py-3">{t("common.collected")}</th>
+                      <th className="px-4 py-3">{t("common.status")}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-gray-100 bg-white">
@@ -1239,10 +1396,16 @@ export default function DailyTripAssignmentForm() {
                         <td className="px-4 py-3 font-medium text-gray-800">{pointLabel(point)}</td>
                         <td className="px-4 py-3 text-gray-600">{binLabel(point)}</td>
                         <td className="px-4 py-3 text-gray-600">
-                          {(point as any).waste_type_name ??
-                            binWasteTypeName(
-                              bins.find((bin) => String(bin?.unique_id ?? bin?.id ?? "") === currentBinId)
-                            )}
+                          {(() => {
+                            const name = (point as any).waste_type_name ??
+                              binWasteTypeName(
+                                bins.find((bin) => String(bin?.unique_id ?? bin?.id ?? "") === currentBinId)
+                              );
+                            // A bin holds one waste type, so its weight is the bin's collected weight.
+                            return name && name !== "—"
+                              ? <WasteTypeWeights names={[name]} stop={point} />
+                              : "—";
+                          })()}
                         </td>
                         <td className="px-4 py-3">
                           <Input
@@ -1266,7 +1429,7 @@ export default function DailyTripAssignmentForm() {
                           <FormSelect
                             value={point.status ?? "Pending"}
                             onChange={(v) => updatePoint({ status: v, is_collected: v === "Collected" })}
-                            options={[{ value: "Pending", label: "Pending" }, { value: "In Progress", label: "In Progress" }, { value: "Collected", label: "Collected" }, { value: "Skipped", label: "Skipped" }, { value: "Missed", label: "Missed" }]}
+                            options={POINT_STATUS_OPTIONS}
                             placeholder={null}
                           />
                         </td>
@@ -1277,32 +1440,55 @@ export default function DailyTripAssignmentForm() {
                 </table>
               </div>
             )}
-          </div>
+          </FormSection>
 
           {/* Daily Trip Household Collection Points */}
-          {hasHouseholdStops && (
-            <div className="rounded-lg border border-purple-200">
+          {/* Customer stops are split into Household and Bulk Waste sections
+              (same design); each section only lists its own collection type. */}
+          {hasHouseholdStops && (["household_collection", "bulk_waste_collection"] as const).map((kind) => {
+            const isBulkSection = kind === "bulk_waste_collection";
+            const ofKind = (stop: any) => String(stop?.collection_type ?? "household_collection") === kind;
+            const sectionPlan = tripPlanRecords.find(p => (p.unique_id ?? p.id) === formData.trip_plan_id);
+            const sectionSourceStops: any[] = Array.isArray(sectionPlan?.plan_collection_points) ? sectionPlan.plan_collection_points : [];
+            const planHasKind = sectionSourceStops.length > 0
+              ? sectionSourceStops.some(ofKind)
+              : String(sectionPlan?.collection_type) === kind;
+            const kindStops = householdCollectionPoints.filter(ofKind);
+            // Hide a section the trip doesn't use (keep Household for the
+            // empty message when the trip has no customer stops at all).
+            const showSection = isEdit
+              ? kindStops.length > 0 || (!isBulkSection && householdCollectionPoints.length === 0)
+              : planHasKind || (!isBulkSection && !sectionSourceStops.some((s: any) => ["household_collection", "bulk_waste_collection"].includes(String(s?.collection_type))));
+            if (!showSection) return null;
+            return (
+            <div key={kind} className="rounded-lg border border-purple-200">
               <div className="flex items-center justify-between border-b border-purple-200 bg-purple-50 px-4 py-3">
                 <div>
-                  <h2 className="text-base font-semibold text-purple-800">Daily Trip Household Collection Points</h2>
+                  <h2 className="text-base font-semibold text-purple-800">
+                    {isBulkSection
+                      ? t("admin.daily_trip_assignment.bulk_points_title")
+                      : t("admin.daily_trip_assignment.household_points_title")}
+                  </h2>
                   <p className="text-xs text-purple-600">
                     {isEdit
-                      ? "Per-customer household stops generated from the selected Trip Plan."
-                      : "Household stops will be generated from the selected Trip Plan after saving."}
+                      ? t("admin.daily_trip_assignment.customer_points_desc_edit")
+                      : t("admin.daily_trip_assignment.customer_points_desc_new")}
                   </p>
                 </div>
                 {isEdit ? (
-                  householdCollectionPoints.length > 0 && (
+                  kindStops.length > 0 && (
                     <span className="rounded-full bg-purple-100 px-3 py-1 text-xs font-semibold text-purple-700">
-                      {householdCollectionPoints.length} stops
+                      {t("admin.daily_trip_assignment.stops_count", { count: kindStops.length })}
                     </span>
                   )
                 ) : (() => {
                   const plan = tripPlanRecords.find(p => (p.unique_id ?? p.id) === formData.trip_plan_id);
-                  const count = (plan?.plan_collection_points ?? []).filter((s: any) => s.collection_type === "household_collection" && s.customer_id).length;
+                  const count = (plan?.plan_collection_points ?? [])
+                    .filter((s: any) => ofKind(s) && s.is_active !== false)
+                    .reduce((sum: number, s: any) => sum + customersForPreviewStop(plan, s).length, 0);
                   return count > 0 ? (
                     <span className="rounded-full bg-purple-100 px-3 py-1 text-xs font-semibold text-purple-700">
-                      {count} stops (preview)
+                      {t("admin.daily_trip_assignment.stops_count_preview", { count })}
                     </span>
                   ) : null;
                 })()}
@@ -1311,22 +1497,26 @@ export default function DailyTripAssignmentForm() {
               {!isEdit && (() => {
                 const plan = tripPlanRecords.find(p => (p.unique_id ?? p.id) === formData.trip_plan_id);
                 const sourceStops: any[] = Array.isArray(plan?.plan_collection_points) ? plan.plan_collection_points : [];
-                const effectiveSourceStops = sourceStops.length > 0
+                const effectiveSourceStops = (sourceStops.length > 0
                   ? sourceStops
                   : ["household_collection", "bulk_waste_collection"].includes(String(plan?.collection_type))
                     ? [{ collection_type: plan?.collection_type }]
-                    : [];
-                const previewStopsWithCustomers = sourceStops.filter((s: any) => s.customer_id);
+                    : []
+                ).filter(ofKind);
+                const previewStopsWithCustomers = sourceStops
+                  .filter((s: any) => s.customer_id && ofKind(s) && s.is_active !== false)
+                  .map((s: any) => ({ ...s, sequence: previewSequenceStart.get(String(s.unique_id ?? "")) ?? s.sequence }));
                 const needsExpansion = effectiveSourceStops.some((stop: any) =>
                   ["household_collection", "bulk_waste_collection"].includes(String(stop.collection_type)) && !stop.customer_id,
                 );
                 const previewHouseholdStops: any[] = needsExpansion && previewCustomers.length > 0
                   ? effectiveSourceStops
-                      .filter((stop) => ["household_collection", "bulk_waste_collection"].includes(String(stop.collection_type)))
-                      .flatMap((stop) => {
-                        const isBulk = stop.collection_type === "bulk_waste_collection";
-                        return previewCustomers
-                          .filter((customer) => Boolean(customer.is_bulkwaste_generator) === isBulk)
+                      .filter((stop: any) =>
+                        ["household_collection", "bulk_waste_collection"].includes(String(stop.collection_type)) &&
+                        !stop.customer_id && stop.is_active !== false)
+                      .flatMap((stop: any) => {
+                        const startSequence = previewSequenceStart.get(String(stop.unique_id ?? "")) ?? stop.sequence ?? 1;
+                        return customersForPreviewStop(plan, stop)
                           .map((customer, index) => ({
                             ...stop,
                             unique_id: String(stop.unique_id ?? "preview") + "-" + String(customer.unique_id ?? customer.id ?? ""),
@@ -1338,16 +1528,18 @@ export default function DailyTripAssignmentForm() {
                               street: customer.street,
                               ward_id: customer.ward_id,
                               ward_name: customer.ward_name,
+                              waste_types: customer.waste_types,
                             },
-                            sequence: (stop.sequence ?? 1) + index,
+                            sequence: startSequence + index,
                           }));
                       })
                   : [];
-                const allPreviewStops = [...previewStopsWithCustomers, ...previewHouseholdStops];
+                const allPreviewStops = [...previewStopsWithCustomers, ...previewHouseholdStops]
+                  .sort((a: any, b: any) => (Number(a.sequence) || 0) - (Number(b.sequence) || 0));
                 if (allPreviewStops.length === 0) {
                   return (
                     <div className="px-4 py-6 text-sm text-gray-500">
-                      {formData.trip_plan_id ? "No household stops found in the selected trip plan." : "Select a trip plan to preview household stops."}
+                      {formData.trip_plan_id ? t("admin.daily_trip_assignment.no_customer_stops_in_plan") : t("admin.daily_trip_assignment.select_plan_preview_stops")}
                     </div>
                   );
                 }
@@ -1356,10 +1548,21 @@ export default function DailyTripAssignmentForm() {
                     <table className="min-w-full divide-y divide-gray-200 text-sm">
                       <thead className="bg-purple-50 text-left text-xs font-semibold uppercase text-purple-600">
                         <tr>
-                          <th className="px-4 py-3">Seq</th>
-                          <th className="px-4 py-3">Customer</th>
-                          <th className="px-4 py-3">Address</th>
-                          <th className="px-4 py-3">Status</th>
+                          <th className="px-4 py-3">{t("admin.daily_trip_assignment.seq")}</th>
+                          <th className="px-4 py-3">{t("common.customer")}</th>
+                          <th className="px-4 py-3">{t("common.address")}</th>
+                          <th className="px-4 py-3">{t("admin.daily_trip_assignment.weight_kg")}</th>
+                          {isBulkSection ? (
+                            <th className="px-4 py-3">{t("common.waste_type")}</th>
+                          ) : (
+                            <>
+                              <th className="px-4 py-3">{t("admin.daily_trip_assignment.wet_kg")}</th>
+                              <th className="px-4 py-3">{t("admin.daily_trip_assignment.dry_kg")}</th>
+                              <th className="px-4 py-3">{t("admin.daily_trip_assignment.mixed_kg")}</th>
+                              <th className="px-4 py-3">{t("admin.daily_trip_assignment.sanitary_kg")}</th>
+                            </>
+                          )}
+                          <th className="px-4 py-3">{t("common.status")}</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-gray-100 bg-white">
@@ -1368,40 +1571,58 @@ export default function DailyTripAssignmentForm() {
                             <td className="px-4 py-3">{stop.sequence ?? i + 1}</td>
                             <td className="px-4 py-3">{stop.customer?.customer_name ?? stop.customer_id ?? "—"}</td>
                             <td className="px-4 py-3 text-xs">{[stop.customer?.building_no, stop.customer?.street].filter(Boolean).join(", ") || "—"}</td>
+                            {/* Weights are recorded during collection — empty in the preview. */}
+                            <td className="px-4 py-3">—</td>
+                            {isBulkSection ? (
+                              <td className="px-4 py-3"><WasteTypeWeights names={customerWasteTypeList(stop.customer)} /></td>
+                            ) : (
+                              <>
+                                <td className="px-4 py-3">—</td>
+                                <td className="px-4 py-3">—</td>
+                                <td className="px-4 py-3">—</td>
+                                <td className="px-4 py-3">—</td>
+                              </>
+                            )}
                             <td className="px-4 py-3">
-                              <span className="inline-flex items-center rounded-full bg-yellow-100 px-2 py-0.5 text-xs font-medium text-yellow-800">Pending</span>
+                              <span className="inline-flex items-center rounded-full bg-yellow-100 px-2 py-0.5 text-xs font-medium text-yellow-800">{statusLabel("Pending")}</span>
                             </td>
                           </tr>
                         ))}
                       </tbody>
                     </table>
-                    <p className="px-4 py-2 text-xs italic text-gray-400">These household stops will be created when you save.</p>
+                    <p className="px-4 py-2 text-xs italic text-gray-400">{t("admin.daily_trip_assignment.stops_created_on_save")}</p>
                   </div>
                 );
               })()}
 
               {isEdit && (
-                householdCollectionPoints.length === 0 ? (
-                  <div className="px-4 py-6 text-sm text-gray-500">No household collection stops are attached to this daily trip plan.</div>
+                kindStops.length === 0 ? (
+                  <div className="px-4 py-6 text-sm text-gray-500">{t("admin.daily_trip_assignment.no_customer_stops_attached")}</div>
                 ) : (
                   <div className="overflow-x-auto">
                     <table className="min-w-full divide-y divide-gray-200 text-sm">
                       <thead className="bg-purple-50 text-left text-xs font-semibold uppercase text-purple-600">
                         <tr>
-                          <th className="px-4 py-3">Seq</th>
-                          <th className="px-4 py-3">Customer</th>
-                          <th className="px-4 py-3">Address</th>
-                          <th className="px-4 py-3">Weight (kg)</th>
-                          <th className="px-4 py-3">Wet (kg)</th>
-                          <th className="px-4 py-3">Dry (kg)</th>
-                          <th className="px-4 py-3">Mixed (kg)</th>
-                          <th className="px-4 py-3">Sanitary (kg)</th>
-                          <th className="px-4 py-3">Collected</th>
-                          <th className="px-4 py-3">Status</th>
+                          <th className="px-4 py-3">{t("admin.daily_trip_assignment.seq")}</th>
+                          <th className="px-4 py-3">{t("common.customer")}</th>
+                          <th className="px-4 py-3">{t("common.address")}</th>
+                          <th className="px-4 py-3">{t("admin.daily_trip_assignment.weight_kg")}</th>
+                          {isBulkSection ? (
+                            <th className="px-4 py-3">{t("common.waste_type")}</th>
+                          ) : (
+                            <>
+                              <th className="px-4 py-3">{t("admin.daily_trip_assignment.wet_kg")}</th>
+                              <th className="px-4 py-3">{t("admin.daily_trip_assignment.dry_kg")}</th>
+                              <th className="px-4 py-3">{t("admin.daily_trip_assignment.mixed_kg")}</th>
+                              <th className="px-4 py-3">{t("admin.daily_trip_assignment.sanitary_kg")}</th>
+                            </>
+                          )}
+                          <th className="px-4 py-3">{t("common.collected")}</th>
+                          <th className="px-4 py-3">{t("common.status")}</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-gray-100 bg-white">
-                        {householdCollectionPoints.map((stop, index) => {
+                        {kindStops.map((stop, index) => {
                           const stopKey = stop.unique_id ?? stop.customer_id;
                           const updateStop = (patch: Partial<DailyTripHouseholdCollectionInline>) =>
                             setHouseholdCollectionPoints((prev) => prev.map((item) =>
@@ -1417,10 +1638,16 @@ export default function DailyTripAssignmentForm() {
                               <td className="px-4 py-3">
                                 <Input type="number" min={0} step="0.01" value={String(stop.collected_weight_kg ?? "")} onChange={(e) => updateStop({ collected_weight_kg: e.target.value })} className="h-9 w-28" />
                               </td>
-                              <td className="px-4 py-3 text-gray-600">{stop.wet_waste ?? "—"}</td>
-                              <td className="px-4 py-3 text-gray-600">{stop.dry_waste ?? "—"}</td>
-                              <td className="px-4 py-3 text-gray-600">{stop.mixed_waste ?? "—"}</td>
-                              <td className="px-4 py-3 text-gray-600">{stop.sanitary_waste ?? "—"}</td>
+                              {isBulkSection ? (
+                                <td className="px-4 py-3 text-gray-600"><WasteTypeWeights names={customerWasteTypeList(stop.customer)} stop={stop} /></td>
+                              ) : (
+                                <>
+                                  <td className="px-4 py-3 text-gray-600">{stop.wet_waste ?? "—"}</td>
+                                  <td className="px-4 py-3 text-gray-600">{stop.dry_waste ?? "—"}</td>
+                                  <td className="px-4 py-3 text-gray-600">{stop.mixed_waste ?? "—"}</td>
+                                  <td className="px-4 py-3 text-gray-600">{stop.sanitary_waste ?? "—"}</td>
+                                </>
+                              )}
                               <td className="px-4 py-3">
                                 <input type="checkbox" checked={Boolean(stop.is_collected)} onChange={(e) => updateStop({ is_collected: e.target.checked, status: e.target.checked ? "Collected" : "Pending" })} className="h-4 w-4 rounded border-gray-300" />
                               </td>
@@ -1428,12 +1655,7 @@ export default function DailyTripAssignmentForm() {
                                 <FormSelect
                                   value={stop.status ?? "Pending"}
                                   onChange={(v) => updateStop({ status: v, is_collected: v === "Collected" })}
-                                  options={[
-                                    { value: "Pending", label: "Pending" },
-                                    { value: "Collected", label: "Collected" },
-                                    { value: "Not Available", label: "Not Available" },
-                                    { value: "Collect Later", label: "Collect Later" },
-                                  ]}
+                                  options={STOP_STATUS_OPTIONS}
                                   placeholder={null}
                                 />
                               </td>
@@ -1446,26 +1668,46 @@ export default function DailyTripAssignmentForm() {
                 )
               )}
             </div>
-          )}
+            );
+          })}
 
-          {/* Actions */}
-          <div className="flex justify-end gap-3">
-            <button
-              type="submit"
-              disabled={isSubmitting || loadingRecord || fetching}
-              className="rounded-lg bg-green-custom px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-50"
-            >
-              {isSubmitting ? t("common.saving") : isEdit ? t("common.update") : t("common.save")}
-            </button>
-            <button
-              type="button"
-              onClick={() => navigate(LIST_PATH, { state: { companyUniqueId, projectId } })}
-              className="rounded-lg border border-gray-300 px-5 py-2.5 text-sm font-semibold text-gray-600"
-            >
+          {/* Actions — sticky on phones so Save is always reachable */}
+          <div className="sticky bottom-0 z-10 -mx-4 mt-5 flex flex-col-reverse gap-2 border-t border-gray-100 bg-white/95 px-4 py-3 backdrop-blur sm:static sm:mx-0 sm:flex-row sm:justify-end sm:border-0 sm:bg-transparent sm:px-0 sm:py-0 dark:border-white/10 dark:bg-transparent [&>*]:w-full sm:[&>*]:w-auto">
+            <Button type="button" variant="outline" onClick={goBack} className="rounded-lg">
               {t("common.cancel")}
-            </button>
+            </Button>
+            <Button type="submit" disabled={isSubmitting || loadingRecord || fetching} className="rounded-lg">
+              {isSubmitting ? (
+                <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white" aria-hidden />
+              ) : (
+                <Check className="h-4 w-4" aria-hidden />
+              )}
+              {isSubmitting ? t("common.saving") : isEdit ? t("common.update") : t("common.save")}
+            </Button>
           </div>
         </form>
+  );
+
+  if (drawerForm.isDrawer) {
+    return (
+      <FormDrawer
+        open={drawerForm.open}
+        onOpenChange={(next) => {
+          if (!next) goBack();
+        }}
+        title={title}
+        description={t("admin.daily_trip_assignment.form_desc")}
+        width="full"
+      >
+        {formBody}
+      </FormDrawer>
+    );
+  }
+
+  return (
+    <div className="p-3">
+      <ComponentCard title={title} desc={t("admin.daily_trip_assignment.form_desc")}>
+        {formBody}
       </ComponentCard>
     </div>
   );
