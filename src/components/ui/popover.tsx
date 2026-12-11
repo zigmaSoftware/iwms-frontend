@@ -19,9 +19,14 @@ const PopoverContent = React.forwardRef<
       align={align}
       sideOffset={sideOffset}
       className={cn(
-        "z-[80] w-72 rounded-md border bg-popover p-0 text-popover-foreground shadow-md outline-none data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2",
+        "pointer-events-auto z-[80] w-72 rounded-md border bg-popover p-0 text-popover-foreground shadow-md outline-none data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2",
         className,
       )}
+      // Portalled to <body>, outside an open Dialog / FormDrawer. Radix sets
+      // `pointer-events: none` on <body> while such a modal is open and the
+      // popover inherits it, so every option was un-hoverable and
+      // un-clickable (Trip plan, Staff template, ...). `pointer-events-auto`
+      // (in the class list) restores them.
       // Portalled outside an open Dialog / FormDrawer, whose scroll lock
       // cancels wheel/touch scrolling anywhere outside the dialog, so lists
       // here only scrolled by dragging the scrollbar. Keep the events inside
