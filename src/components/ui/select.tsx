@@ -231,7 +231,11 @@ const SelectContent = React.forwardRef<HTMLDivElement, SelectContentProps>(
       >
         <Command
           filter={(itemValue, search) => {
-            const item = items.find((i) => i.value === itemValue);
+            // cmdk lowercases item values before calling this, so match
+            // case-insensitively (ids like "STC-65dd…" have uppercase).
+            const item = items.find(
+              (i) => i.value.trim().toLowerCase() === itemValue.toLowerCase(),
+            );
             const text = (item?.keywords ?? itemValue).toLowerCase();
             return text.includes(search.toLowerCase()) ? 1 : 0;
           }}
@@ -245,8 +249,10 @@ const SelectContent = React.forwardRef<HTMLDivElement, SelectContentProps>(
                   key={item.value}
                   value={item.value}
                   disabled={item.disabled}
-                  onSelect={(currentValue) => {
-                    onValueChange?.(currentValue);
+                  onSelect={() => {
+                    // Use the original value: cmdk hands back a lowercased
+                    // copy, which breaks mixed-case ids (e.g. "STC-…").
+                    onValueChange?.(item.value);
                     setOpen(false);
                   }}
                 >
