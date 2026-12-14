@@ -55,6 +55,11 @@ export type TripExtraCollectionRecord = {
 
 /** One candidate from GET …/extra-collection-requests/{id}/nearby-stops/. */
 export interface NearbyStop {
+  eligible?: boolean;
+  unavailable_reason?: string | null;
+  collection_point_id?: string;
+  collection_point_name?: string;
+
   stop_id: string;
   stop_type: "bin" | "household";
   name: string;
@@ -71,6 +76,13 @@ export interface NearbyStop {
 }
 
 export interface NearbyStopsResponse {
+  areas?: { id: string; name: string; kind: string }[];
+  wards?: { id: string; name: string }[];
+  default_area?: string;
+  selected_area?: string;
+  has_next?: boolean;
+  target_error?: string | null;
+
   reference_point: { latitude: number; longitude: number } | null;
   reference_source: "request" | "last_collected_stop" | null;
   radius_km: number | null;

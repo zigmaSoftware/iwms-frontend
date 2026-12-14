@@ -117,6 +117,15 @@ function ReviewDialog({
   onDecided: (message: string) => void;
 }) {
   const [radius, setRadius] = useState("5");
+  const [manual, setManual] = useState(false);
+  const [area, setArea] = useState('');
+  const [ward, setWard] = useState('');
+  const [search, setSearch] = useState('');
+  const [showUnavailable, setShowUnavailable] = useState(false);
+  const [page, setPage] = useState(1);
+  const [selectedDetails, setSelectedDetails] = useState<Record<string, NearbyStop>>({});
+  const [reload, setReload] = useState(0);
+
   const [nearby, setNearby] = useState<NearbyStopsResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -126,14 +135,16 @@ function ReviewDialog({
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
-    api
-      .get(`${BASE}/${row.unique_id}/nearby-stops/`, { params: { radius_km: radius } })
+    const timer = window.setTimeout(() => { void api
+      .get(`${BASE}/${row.unique_id}/${manual ? 'manual-stops' : 'nearby-stops'}/`, { params: manual
+        ? { area, ward, term: search, page, show_unavailable: showUnavailable } : { radius_km: radius } })
       .then((response) => {
         if (cancelled) return;
         const data = (response?.data ?? response) as NearbyStopsResponse;
         setNearby(data);
-        // Keep only selections that are still on the list.
-        setSelected((prev) => new Set(data.stops.filter((s) => prev.has(s.stop_id)).map((s) => s.stop_id)));
+        if (manual && area === '' && data.selected_area) setArea(data.selected_area);
+        const blocked = new Set(data.stops.filter((s) => s.eligible === false || s.waste_type_match === false).map((s) => s.stop_id));
+        setSelected((prev) => new Set([...prev].filter((id) => !blocked.has(id))));
       })
       .catch((err: unknown) => {
         if (!cancelled) Swal.fire("Error", extractError(err), "error");
@@ -141,23 +152,34 @@ function ReviewDialog({
       .finally(() => {
         if (!cancelled) setLoading(false);
       });
-    return () => {
-      cancelled = true;
-    };
-  }, [row.unique_id, radius]);
+    }, 250);
+    return () => { cancelled = true; window.clearTimeout(timer); };
+  }, [row.unique_id, radius, manual, area, ward, search, page, showUnavailable, reload]);
 
   const stops = nearby?.stops ?? [];
-  const toggle = (id: string) =>
+  const toggle = (id: string) => {
+    const detail = stops.find((s) => s.stop_id === id);
+    if (detail) setSelectedDetails((previous) => ({...previous, [id]: detail}));
     setSelected((prev) => {
       const next = new Set(prev);
       if (next.has(id)) next.delete(id);
-      else next.add(id);
+      else if (next.size < 50) next.add(id);
       return next;
     });
+  };
 
-  const crewsLosing = new Set(stops.filter((s) => selected.has(s.stop_id)).map((s) => s.assignment_id));
+  const chosen = [...selected].map((id) => selectedDetails[id]).filter(Boolean);
+  const crewsLosing = new Set(chosen.map((s) => s.assignment_id).filter(Boolean));
 
   const decide = async (kind: "assign" | "decline") => {
+    if (kind === 'assign') {
+      const confirmation = await Swal.fire({
+        title: `Assign ${selected.size} stops?`,
+        text: chosen.map((s) => `${s.collection_point_name || ''} ${s.name}: ${s.assignment_id ? 'transfer from '+(s.vehicle_no || s.assignment_id) : 'new stop'}`).join('; ') + '. Affected crews will be notified. Load weight may be unknown.',
+        showCancelButton: true, confirmButtonText: 'Assign',
+      });
+      if (!confirmation.isConfirmed) return;
+    }
     setBusy(kind);
     try {
       if (kind === "assign") {
@@ -172,7 +194,7 @@ function ReviewDialog({
       }
     } catch (err: unknown) {
       Swal.fire("Error", extractError(err), "error");
-      if ((err as ApiError)?.response?.status === 409) onClose();
+      setReload((n) => n + 1);
     } finally {
       setBusy(null);
     }
@@ -194,7 +216,7 @@ function ReviewDialog({
         icon="pi pi-check"
         className="p-button-success"
         loading={busy === "assign"}
-        disabled={busy !== null || selected.size === 0}
+        disabled={busy !== null || loading || !!nearby?.target_error || selected.size === 0}
         onClick={() => void decide("assign")}
       />
     </div>
@@ -207,6 +229,7 @@ function ReviewDialog({
     >
       <input
         type="checkbox"
+        disabled={busy !== null || stop.eligible === false || stop.waste_type_match === false}
         checked={selected.has(stop.stop_id)}
         onChange={() => toggle(stop.stop_id)}
         className="mt-0.5 h-4 w-4"
@@ -228,8 +251,9 @@ function ReviewDialog({
           )}
         </span>
         <span className="mt-0.5 block text-xs text-gray-500 dark:text-gray-400">
-          Now on {stop.vehicle_no ?? stop.assignment_id}
-          {stop.crew ? ` · ${stop.crew}` : ""} · trip {stop.assignment_status}
+          {stop.eligible === false ? stop.unavailable_reason : stop.assignment_id
+            ? `Transfer from ${stop.vehicle_no || stop.assignment_id}${stop.crew ? ' · '+stop.crew : ''} · ${stop.assignment_status}`
+            : 'Unassigned · will be added to this trip'}
         </span>
       </span>
       <span className="shrink-0 text-xs font-semibold text-gray-600 dark:text-gray-300">
@@ -273,12 +297,33 @@ function ReviewDialog({
           ))}
         </div>
 
+        <div className="flex gap-2">
+          <Button label="Nearby" className={!manual ? '' : 'p-button-outlined'} disabled={busy !== null} onClick={() => { setManual(false); setSelected(new Set()); setSelectedDetails({}); setPage(1); }} />
+          <Button label="Choose manually" className={manual ? '' : 'p-button-outlined'} disabled={busy !== null} onClick={() => { setManual(true); setSelected(new Set()); setSelectedDetails({}); setPage(1); }} />
+        </div>
+        {manual && <div className="space-y-3">
+          <label className="block text-sm">PLB / Zone
+            <select aria-label="PLB or Zone" className="w-full rounded border p-2" value={area} onChange={(e) => { setArea(e.target.value); setWard(''); setPage(1); }}>
+              <option value="">Requester's area</option>
+              <option value="all">All permitted areas</option>
+              {nearby?.areas?.map((a) => <option key={a.id} value={a.id}>{a.kind} · {a.name}</option>)}
+            </select>
+          </label>
+          {!!nearby?.wards?.length && <label className="block text-sm">Ward
+            <select aria-label="Ward" className="w-full rounded border p-2" value={ward} onChange={(e) => {setWard(e.target.value); setPage(1);}}>
+              <option value="">All wards</option>{nearby.wards.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
+            </select>
+          </label>}
+          <input aria-label="Search collection point or bin" placeholder="Search collection point or bin" className="w-full rounded border p-2" value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} />
+          <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={showUnavailable} onChange={(e) => {setShowUnavailable(e.target.checked); setPage(1);}} />Show unavailable bins</label>
+        </div>}
+        {nearby?.target_error && <p className="text-sm text-red-700">{nearby.target_error}</p>}
         <div>
           <div className="mb-2 flex flex-wrap items-center justify-between gap-3">
             <p className="text-sm font-medium text-gray-700">
-              Nearby stops on other trips ({selected.size} of {stops.length} selected)
+              {manual ? 'Collection points' : 'Nearby stops on other trips'} · {selected.size} selected (maximum 50)
             </p>
-            <div className="w-28">
+            {!manual && <div className="w-28">
               <FormSelect
                 value={radius}
                 onChange={(value) => setRadius(String(value || "5"))}
@@ -286,32 +331,43 @@ function ReviewDialog({
                 searchable={false}
                 disabled={!nearby?.reference_point}
               />
-            </div>
+            </div>}
           </div>
           <p className="mb-2 flex items-center gap-1 text-xs text-gray-500">
             <MapPin className="h-3.5 w-3.5" />
-            {nearby?.reference_point
+            {manual ? 'Choose bins to add or transfer. GPS is optional; load weight may be unknown.' : nearby?.reference_point
               ? nearby.reference_source === "request"
                 ? "Distance from where the vehicle was when it asked."
                 : "Distance from the crew's last collected stop."
               : "The vehicle's position is unknown, so every pending stop on other trips is listed."}
           </p>
           <div className="max-h-72 divide-y overflow-y-auto rounded-lg border border-gray-200">
-            {loading && <div className="p-3 text-xs text-gray-400">Finding nearby stops…</div>}
+            {loading && <div className="p-3 text-xs text-gray-400">{manual ? 'Finding collection points…' : 'Finding nearby stops…'}</div>}
             {!loading && stops.length === 0 && (
               <div className="p-3 text-xs text-gray-400">
-                No pending stops on other trips within this distance. Widen the distance, or choose
-                Not assigned to send the crew for weighment.
+                {manual ? 'No bins match these filters. Try another area or search, or show unavailable bins to see why.' : 'No pending stops on other trips within this distance. Widen the distance, or choose Not assigned to send the crew for weighment.'}
               </div>
             )}
-            {!loading && stops.map(stopRow)}
+            {!loading && (manual ? [...new Set(stops.map((s) => s.collection_point_id))].map((cpId) => {
+              const bins = stops.filter((s) => s.collection_point_id === cpId);
+              return <details key={cpId} className="p-2"><summary className="cursor-pointer font-medium">{bins[0]?.collection_point_name} · {bins.length} bins</summary>{bins.map(stopRow)}</details>;
+            }) : stops.map(stopRow))}
           </div>
         </div>
 
+        {manual && <div className="flex justify-between">
+          <Button label="Previous" disabled={page === 1 || loading} onClick={() => setPage((p) => p - 1)} />
+          <span>Page {page}</span><Button label="Next" disabled={!nearby?.has_next || loading} onClick={() => setPage((p) => p + 1)} />
+        </div>}
         {selected.size > 0 && (
           <div className="rounded-lg border border-green-100 bg-green-50 p-3 text-xs text-green-800">
             {selected.size} stop(s) will be added to {row.vehicle_no ?? row.assignment_unique_id}'s running
             trip and removed from {crewsLosing.size} other crew trip(s). Both crews get a notification.
+            <div className="mt-2 flex flex-wrap gap-1">
+              {chosen.map((stop) => <button type="button" key={stop.stop_id} onClick={() => toggle(stop.stop_id)} className="rounded border border-green-300 bg-white px-2 py-1 text-left" aria-label={`Remove ${stop.name}`}>
+                {stop.name} ×
+              </button>)}
+            </div>
           </div>
         )}
 
